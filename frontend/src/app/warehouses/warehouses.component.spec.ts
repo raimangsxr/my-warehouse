@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { of } from 'rxjs';
 
 import { environment } from '../core/environment';
+import { APP_VERSION } from '../core/app-version';
 import { testWarehouse } from '../../testing/fixtures';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { NotificationService } from '../services/notification.service';
@@ -48,20 +49,30 @@ describe('WarehousesComponent', () => {
     httpMock.verify();
   });
 
-  function createComponent(): WarehousesComponent {
+  function createFixture() {
     const fixture = TestBed.createComponent(WarehousesComponent);
-    const component = fixture.componentInstance;
     fixture.detectChanges();
 
     httpMock.expectOne(`${environment.apiBaseUrl}/auth/me`).flush({
       id: 'user-1', email: 'user@example.com', display_name: 'User', default_warehouse_id: null
     });
     httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/overview`).flush([]);
-    return component;
+    return fixture;
+  }
+
+  function createComponent(): WarehousesComponent {
+    return createFixture().componentInstance;
   }
 
   it('should create', () => {
     expect(createComponent()).toBeTruthy();
+  });
+
+  it('shows the compiled app version in the footer', () => {
+    const fixture = createFixture();
+    const footer = fixture.nativeElement.querySelector('.app-version-footer') as HTMLElement | null;
+
+    expect(footer?.textContent?.trim()).toBe(`Versión ${APP_VERSION}`);
   });
 
   it('allows delete only for warehouses where the user is administrator', () => {

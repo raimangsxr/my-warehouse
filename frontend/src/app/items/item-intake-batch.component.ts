@@ -1098,7 +1098,7 @@ export class ItemIntakeBatchComponent implements OnInit, OnDestroy {
     if (!this.batch) {
       return 'Lote';
     }
-    return this.batch.name || `Lote ${this.batch.id.slice(0, 8)}`;
+    return this.batch.name?.trim() ? this.batch.name : 'Lote sin nombre';
   }
 
   daysSinceCreated(createdAt: string): number {

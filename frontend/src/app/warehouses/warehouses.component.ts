@@ -12,6 +12,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 
+import { APP_VERSION } from '../core/app-version';
 import { AuthService } from '../services/auth.service';
 import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
@@ -126,11 +127,14 @@ import { WarehouseDeleteDialogComponent, WarehouseDeleteDialogData } from './war
           </mat-card-content>
         </mat-card>
       </div>
+
+      <footer class="app-version-footer">Versión {{ appVersion }}</footer>
     </div>
   `,
   styles: [`
     .warehouses-page { display: grid; gap: 14px; }
     .warehouses-page .page-header { margin-bottom: 2px; }
+    .app-version-footer { color: var(--text-3); font-size: .75rem; text-align: center; }
     .warehouse-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px; }
     .warehouse-card { display: grid; align-content: start; gap: 14px; padding: 16px; border: 1px solid var(--border-soft); border-radius: 14px; background: #fff; box-shadow: 0 4px 14px rgba(31, 41, 55, .06); }
     .warehouse-heading { display: flex; align-items: flex-start; gap: 10px; }
@@ -165,6 +169,7 @@ export class WarehousesComponent implements OnInit {
   inviteLink = '';
   inviteToken = '';
   warehouses: WarehouseOverview[] = [];
+  readonly appVersion = APP_VERSION;
   readonly canCreateWarehouse = this.warehouseService.canCreateWarehouse;
 
   readonly form = this.fb.nonNullable.group({ name: ['', [Validators.required, Validators.maxLength(120)]] });

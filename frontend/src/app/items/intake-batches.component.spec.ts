@@ -124,12 +124,16 @@ describe('IntakeBatchesComponent', () => {
     expect(component.countByUiStatus(batch, 'saved')).toBe(4);
   });
 
-  it('builds batch title from name or id prefix', async () => {
+  it('builds batch title from a nonblank name or neutral fallback', async () => {
     const fixture = await createComponent();
     const component = fixture.componentInstance;
 
     expect(component.batchTitle(testIntakeBatch({ name: 'Morning intake' }))).toBe('Morning intake');
-    expect(component.batchTitle(testIntakeBatch({ id: 'abcdef12-3456', name: null }))).toBe('Lote abcdef12');
+    for (const name of [null, '', '   ']) {
+      const title = component.batchTitle(testIntakeBatch({ id: 'abcdef12-3456', name }));
+      expect(title).toBe('Lote sin nombre');
+      expect(title).not.toContain('abcdef12');
+    }
   });
 
   it('shows the destination box beside the batch title when available', async () => {
@@ -148,8 +152,21 @@ describe('IntakeBatchesComponent', () => {
     const rows = fixture.nativeElement.querySelectorAll('.batch-row') as NodeListOf<HTMLElement>;
     expect(rows[0].querySelector('.batch-title')?.textContent).toContain('Morning intake');
     expect(rows[0].querySelector('.batch-title')?.textContent).toContain('Caja: Garage');
-    expect(rows[1].querySelector('.batch-title')?.textContent).toContain('Lote abcdef12');
+    expect(rows[1].querySelector('.batch-title')?.textContent).toContain('Lote sin nombre');
+    expect(rows[1].querySelector('.batch-title')?.textContent).not.toContain('abcdef12');
     expect(rows[1].querySelector('.batch-title')?.textContent).not.toContain('Caja:');
+  });
+
+  it('uses the neutral fallback in the delete confirmation for an unnamed batch', async () => {
+    const fixture = await createComponent();
+    const component = fixture.componentInstance;
+    const batch = testIntakeBatch({ id: 'abcdef12-3456', name: null });
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    component.deleteBatch(batch);
+
+    expect(window.confirm).toHaveBeenCalledWith('¿Eliminar el lote "Lote sin nombre"? Esta acción no se puede deshacer.');
+    vi.mocked(window.confirm).mockRestore();
   });
 
   it('creates a batch via HTTP and navigates to detail', async () => {
