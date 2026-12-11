@@ -47,6 +47,8 @@ export class PwaService {
       return;
     }
 
+    void this.purgeLegacyMediaCaches();
+
     window.addEventListener('beforeinstallprompt', (event) => {
       event.preventDefault();
       this.ngZone.run(() => {
@@ -110,6 +112,26 @@ export class PwaService {
       queueMicrotask(() => {
         void this.checkForUpdate();
       });
+    }
+  }
+
+  private async purgeLegacyMediaCaches(): Promise<void> {
+    if (!('caches' in window)) return;
+    try {
+      for (const name of await caches.keys()) {
+        if (name.includes(':data:media:')) {
+          await caches.delete(name);
+          continue;
+        }
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) {
+          if (new URL(request.url).pathname.startsWith('/media/')) {
+            await cache.delete(request);
+          }
+        }
+      }
+    } catch {
+      // CacheStorage may be unavailable in private browsing; media uses the API route.
     }
   }
 

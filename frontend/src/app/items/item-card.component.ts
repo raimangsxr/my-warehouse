@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -12,7 +13,7 @@ import { Item } from '../services/item.service';
 @Component({
   selector: 'app-item-card',
   standalone: true,
-  imports: [CommonModule, RouterLink, MatButtonModule, MatCheckboxModule, MatIconModule, MatMenuModule, MatTooltipModule],
+  imports: [PrivateMediaDirective, CommonModule, RouterLink, MatButtonModule, MatCheckboxModule, MatIconModule, MatMenuModule, MatTooltipModule],
   template: `
     <article class="product-card">
       <div class="product-card-main">
@@ -35,7 +36,7 @@ import { Item } from '../services/item.service';
           (keydown.enter)="emitAvatarKey($event)"
           (keydown.space)="emitAvatarKey($event)"
         >
-          <img *ngIf="item.photo_url" [src]="item.photo_url" [alt]="'Foto de ' + item.name" loading="lazy" />
+          <img *ngIf="item.photo_url" [privateMedia]="item.photo_url" [alt]="'Foto de ' + item.name" loading="lazy" />
           <mat-icon *ngIf="!item.photo_url">inventory_2</mat-icon>
         </div>
 

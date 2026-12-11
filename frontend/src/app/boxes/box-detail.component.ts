@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -31,6 +32,7 @@ type DetailViewMode = 'cards' | 'list';
   standalone: true,
   imports: [
     CommonModule,
+    PrivateMediaDirective,
     FormsModule,
     ReactiveFormsModule,
     RouterLink,
@@ -195,7 +197,7 @@ type DetailViewMode = 'cards' | 'list';
         (mouseleave)="onPreviewMouseLeave()"
         (click)="$event.stopPropagation()"
       >
-        <img [src]="avatarPreviewUrl" [alt]="'Vista ampliada de ' + avatarPreviewName" />
+        <img [privateMedia]="avatarPreviewUrl" [alt]="'Vista ampliada de ' + avatarPreviewName" />
         <div class="avatar-preview-modal-actions" *ngIf="avatarPreviewModal">
           <button
             mat-flat-button

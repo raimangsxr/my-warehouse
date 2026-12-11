@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import auth, boxes, intake, items, photos, settings, sync, tags, transfer, warehouses
+from app.api.v1.endpoints import auth, boxes, intake, items, photos, private_media, settings, sync, tags, transfer, warehouses
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
@@ -11,6 +11,7 @@ api_router.include_router(boxes.qr_router)
 api_router.include_router(items.router)
 api_router.include_router(intake.router)
 api_router.include_router(photos.router)
+api_router.include_router(private_media.router)
 api_router.include_router(settings.router)
 api_router.include_router(tags.router)
 api_router.include_router(sync.router)

@@ -31,22 +31,28 @@ async def upload_photo(
     if not ext:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported image content type")
 
-    payload = await file.read()
-    if not payload:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file")
-    if len(payload) > _MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image exceeds 10MB limit")
-
     warehouse_dir = Path(settings.media_root) / warehouse_id
     warehouse_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{uuid.uuid4()}.{ext}"
     target = warehouse_dir / filename
-    target.write_bytes(payload)
+    size = 0
+    try:
+        with target.open("xb") as output:
+            while chunk := await file.read(min(1024 * 1024, _MAX_UPLOAD_BYTES - size + 1)):
+                size += len(chunk)
+                if size > _MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=400, detail="Image exceeds 10MB limit")
+                output.write(chunk)
+            if size == 0:
+                raise HTTPException(status_code=400, detail="Empty file")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
 
     relative_url = f"{settings.media_url_path.rstrip('/')}/{warehouse_id}/{filename}"
     photo_url = f"{str(request.base_url).rstrip('/')}{relative_url}"
     return PhotoUploadResponse(
         photo_url=photo_url,
         content_type=content_type,
-        size_bytes=len(payload),
+        size_bytes=size,
     )

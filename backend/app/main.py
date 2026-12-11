@@ -3,7 +3,6 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.api import api_router
 from app.core.config import settings
@@ -40,9 +39,16 @@ app.include_router(api_router, prefix=settings.api_prefix)
 
 media_root = Path(settings.media_root)
 media_root.mkdir(parents=True, exist_ok=True)
-app.mount(settings.media_url_path, StaticFiles(directory=str(media_root)), name="media")
+@app.middleware("http")
+async def protect_media_cache(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(f"{settings.api_prefix}/private-media/") or request.url.path.startswith(f"{settings.media_url_path.rstrip('/')}/"):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Vary"] = "Authorization"
+    return response
 logger.info("API started app=%s api_prefix=%s log_level=%s", settings.app_name, settings.api_prefix, settings.log_level)
-logger.debug("Media mount configured at path=%s root=%s", settings.media_url_path, media_root)
+logger.debug("Private media root=%s", media_root)
 
 
 @app.get("/health")

@@ -38,6 +38,24 @@ describe('PwaService', () => {
     expect(service.currentVersionLabel()).toBeTruthy();
   });
 
+  it('purges historical media caches on startup', async () => {
+    const removeCache = vi.fn(async () => true);
+    const removeEntry = vi.fn(async (_request: Request) => true);
+    const mediaRequest = new Request('https://app.example/media/warehouse/photo.png');
+    const keepRequest = new Request('https://app.example/icons/icon.png');
+    const storage = {
+      keys: vi.fn(async () => ['ngsw:/:data:media:cache', 'other-cache']),
+      delete: removeCache,
+      open: vi.fn(async () => ({ keys: async () => [mediaRequest, keepRequest], delete: removeEntry }))
+    };
+    vi.stubGlobal('caches', storage);
+    TestBed.inject(PwaService);
+    await vi.waitFor(() => expect(removeEntry).toHaveBeenCalledWith(mediaRequest));
+    expect(removeCache).toHaveBeenCalledWith('ngsw:/:data:media:cache');
+    expect(removeEntry.mock.calls.map(([request]) => request.url)).not.toContain(keepRequest.url);
+    vi.unstubAllGlobals();
+  });
+
   it('returns unavailable when install prompt is missing', async () => {
     const service = TestBed.inject(PwaService);
     await expect(service.promptInstall()).resolves.toBe('unavailable');
