@@ -128,6 +128,15 @@ export class SyncService {
   }
 
   async forceSync(warehouseId: string): Promise<SyncSummary> {
+    const pushed = await this.pushQueue(warehouseId);
+    if (!this.isOnline()) {
+      return pushed;
+    }
+    const pulled = await this.pull(warehouseId);
+    return { ...pushed, conflicts: pulled.conflicts.length, lastSeq: pulled.last_seq };
+  }
+
+  async pushQueue(warehouseId: string): Promise<SyncSummary> {
     const queueBefore = await this.getQueueCount(warehouseId);
 
     if (!this.isOnline()) {
@@ -175,7 +184,6 @@ export class SyncService {
       await this.replaceConflicts(warehouseId, pushResponse.conflicts);
     }
 
-    const pullResponse = await this.pull(warehouseId);
     const queueAfter = await this.getQueueCount(warehouseId);
 
     return {
@@ -183,8 +191,8 @@ export class SyncService {
       queueCountAfter: queueAfter,
       applied,
       skipped,
-      conflicts: pullResponse.conflicts.length,
-      lastSeq: pullResponse.last_seq,
+      conflicts,
+      lastSeq: await this.getSinceSeq(warehouseId),
     };
   }
 

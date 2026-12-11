@@ -7,12 +7,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_warehouse_administrator
+from app.api.deps import get_current_user, require_warehouse_administrator, require_warehouse_membership
 from app.db.session import get_db
 from app.models.box import Box
 from app.models.change_log import ChangeLog
 from app.models.item import Item
 from app.models.item_favorite import ItemFavorite
+from app.models.membership import WAREHOUSE_ROLE_ADMINISTRATOR
 from app.models.processed_command import ProcessedCommand
 from app.models.stock_movement import StockMovement
 from app.models.sync_conflict import SyncConflict
@@ -348,7 +349,9 @@ def _apply_sync_command(
         return None
 
     if command_type in {"item.update", "item.delete", "item.restore", "item.favorite", "item.unfavorite"}:
-        item = _get_item(db, warehouse_id, entity_id or "", include_deleted=True)
+        item = _get_item(
+            db, warehouse_id, entity_id or "", include_deleted=command_type not in {"item.favorite", "item.unfavorite"}
+        )
 
         if command_type in {"item.update", "item.delete", "item.restore"}:
             conflict = _check_version_conflict(
@@ -492,8 +495,26 @@ def push_commands(
     skipped_command_ids: list[str] = []
     conflicts: list[SyncConflictResponse] = []
 
-    # Path-parameter-free endpoint: enforce membership with request warehouse_id.
-    require_warehouse_administrator(payload.warehouse_id, current_user=current_user, db=db)
+    # Authorize the whole batch before applying any command, including duplicates.
+    membership = require_warehouse_membership(payload.warehouse_id, current_user=current_user, db=db)
+    if membership.role != WAREHOUSE_ROLE_ADMINISTRATOR:
+        allowed_types = {"stock.adjust", "item.favorite", "item.unfavorite"}
+        if any(command.type.strip().lower() not in allowed_types for command in payload.commands):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Command type requires administrator role")
+
+    # Command IDs are global; a foreign retry must not expose another warehouse's conflict.
+    for command in payload.commands:
+        processed_warehouse = db.scalar(
+            select(ProcessedCommand.warehouse_id).where(ProcessedCommand.command_id == command.command_id)
+        )
+        conflict_warehouse = db.scalar(
+            select(SyncConflict.warehouse_id).where(SyncConflict.command_id == command.command_id)
+        )
+        if any(
+            warehouse_id is not None and warehouse_id != payload.warehouse_id
+            for warehouse_id in (processed_warehouse, conflict_warehouse)
+        ):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Command ID belongs to another warehouse")
 
     seen_in_request: set[str] = set()
     for command in payload.commands:

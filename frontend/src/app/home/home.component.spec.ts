@@ -6,6 +6,8 @@ import { testItem } from '../../testing/fixtures';
 import { environment } from '../core/environment';
 import { createStandaloneComponent } from '../../testing/component-test-helpers';
 import { NotificationService } from '../services/notification.service';
+import { SyncService } from '../services/sync.service';
+import { WarehouseService } from '../services/warehouse.service';
 import { HomeComponent } from './home.component';
 
 describe('HomeComponent', () => {
@@ -202,4 +204,77 @@ describe('HomeComponent', () => {
 
     expect(notificationService.success).toHaveBeenCalledWith('Favoritos del lote actualizados.');
   });
+
+  it.each([0, 400, 403, 404, 409, 500])('classifies favorite and stock failures with status %i', async (status) => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+    const sync = TestBed.inject(SyncService);
+    const notifications = TestBed.inject(NotificationService);
+    const enqueue = vi.spyOn(sync, 'enqueueCommand').mockResolvedValue();
+    const error = vi.spyOn(notifications, 'error');
+    component.items = [testItem({ id: 'item-failure', stock: 3, is_favorite: false })];
+
+    component.toggleFavorite(component.items[0]);
+    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/favorite`)
+      .flush({}, { status, statusText: 'failure' });
+    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 1 : 0));
+    if (status === 0) await vi.waitFor(() => expect(component.items[0].is_favorite).toBe(true));
+    else expect(component.items[0].is_favorite).toBe(false);
+
+    component.adjustStock(component.items[0], 1);
+    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/stock/adjust`)
+      .flush({}, { status, statusText: 'failure' });
+    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 2 : 0));
+    if (status === 0) await vi.waitFor(() => expect(component.items[0].stock).toBe(4));
+    else expect(component.items[0].stock).toBe(3);
+    expect(error).toHaveBeenCalledTimes(status === 0 ? 0 : 2);
+  });
+
+  it('lets a contributor send pending commands without administrative pull', async () => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+    TestBed.inject(WarehouseService).selectedWarehouseRole.set('contributor');
+    const sync = TestBed.inject(SyncService);
+    const push = vi.spyOn(sync, 'pushQueue').mockResolvedValue({
+      queueCountBefore: 2, queueCountAfter: 0, applied: 2, skipped: 0, conflicts: 0, lastSeq: 0
+    });
+    const pull = vi.spyOn(sync, 'pull');
+    component.syncQueueCount = 2;
+    fixture.detectChanges();
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector('[aria-label="Enviar comandos pendientes"]');
+    expect(button.disabled).toBe(false);
+    button.click();
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith('wh-test'));
+    await vi.waitFor(() => expect(component.syncQueueCount).toBe(0));
+    expect(pull).not.toHaveBeenCalled();
+    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
+  });
+
+  it('keeps the queue visible after a rejected manual push', async () => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+    const sync = TestBed.inject(SyncService);
+    vi.spyOn(sync, 'pushQueue').mockRejectedValue(new Error('Forbidden'));
+    vi.spyOn(sync, 'getQueueCount').mockResolvedValue(2);
+    component.syncQueueCount = 2;
+    await component.sendPendingCommands();
+    expect(component.syncQueueCount).toBe(2);
+    expect(TestBed.inject(WarehouseService).selectedWarehouseRole()).not.toBe('administrator');
+  });
+
+
+  it('does not present an offline manual attempt as sent', async () => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+    const sync = TestBed.inject(SyncService);
+    vi.spyOn(sync, 'isOnline').mockReturnValue(false);
+    const push = vi.spyOn(sync, 'pushQueue');
+    const error = vi.spyOn(TestBed.inject(NotificationService), 'error');
+    component.syncQueueCount = 1;
+    await component.sendPendingCommands();
+    expect(push).not.toHaveBeenCalled();
+    expect(component.syncQueueCount).toBe(1);
+    expect(error).toHaveBeenCalledWith('Sin conexión: los comandos siguen pendientes.');
+  });
+
 });

@@ -170,4 +170,31 @@ describe('SyncService', () => {
     expect(summary.queueCountAfter).toBe(0);
     expect(summary.lastSeq).toBe(99);
   });
+
+  it('pushQueue sends two contributor commands without pull and removes confirmed commands', async () => {
+    await service.enqueueCommand('wh-1', { command_id: 'stock-1', type: 'stock.adjust', entity_id: 'item-1', payload: { delta: 1 } });
+    await service.enqueueCommand('wh-1', { command_id: 'favorite-1', type: 'item.favorite', entity_id: 'item-1', payload: {} });
+    const pending = service.pushQueue('wh-1');
+    await vi.waitFor(() => {
+      const req = httpMock.expectOne(`${environment.apiBaseUrl}/sync/push`);
+      expect(req.request.body.commands.map((command: { type: string }) => command.type).sort()).toEqual(['item.favorite', 'stock.adjust']);
+      req.flush({ applied_command_ids: ['stock-1', 'favorite-1'], skipped_command_ids: [], conflicts: [], last_seq: 10 });
+    });
+    const result = await pending;
+    expect(result.applied).toBe(2);
+    expect(result.queueCountAfter).toBe(0);
+    httpMock.expectNone((request) => request.url.includes('/sync/pull'));
+  });
+
+  it('pushQueue retains commands when the server rejects the batch', async () => {
+    await service.enqueueCommand('wh-1', { command_id: 'stock-rejected', type: 'stock.adjust', entity_id: 'item-1', payload: { delta: 1 } });
+    const pending = service.pushQueue('wh-1');
+    await vi.waitFor(() => {
+      httpMock.expectOne(`${environment.apiBaseUrl}/sync/push`).flush({}, { status: 403, statusText: 'Forbidden' });
+    });
+    await expect(pending).rejects.toBeTruthy();
+    expect(await service.getQueueCount('wh-1')).toBe(1);
+    httpMock.expectNone((request) => request.url.includes('/sync/pull'));
+  });
+
 });

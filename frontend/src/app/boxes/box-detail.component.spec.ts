@@ -4,10 +4,12 @@ import { HttpTestingController } from '@angular/common/http/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { environment } from '../core/environment';
-import { testBox } from '../../testing/fixtures';
+import { testBox, testItem } from '../../testing/fixtures';
 import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
+import { SyncService } from '../services/sync.service';
+import { NotificationService } from '../services/notification.service';
 import { BoxDetailComponent } from './box-detail.component';
 
 describe('BoxDetailComponent', () => {
@@ -81,4 +83,29 @@ describe('BoxDetailComponent', () => {
 
     expect(printService.printLabel).toHaveBeenCalledWith(component.box);
   });
+
+  it.each([0, 400, 403, 404, 409, 500])('classifies favorite and stock failures with status %i', async (status) => {
+    const fixture = await createComponent();
+    const component = fixture.componentInstance;
+    const enqueue = vi.spyOn(TestBed.inject(SyncService), 'enqueueCommand').mockResolvedValue();
+    const error = vi.spyOn(TestBed.inject(NotificationService), 'error');
+    const item = { ...testItem({ id: 'item-failure', stock: 3, is_favorite: false }), box_path_ids: ['box-1'] };
+    component.items = [item];
+
+    component.toggleFavorite(item);
+    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/favorite`)
+      .flush({}, { status, statusText: 'failure' });
+    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 1 : 0));
+    if (status === 0) await vi.waitFor(() => expect(component.items[0].is_favorite).toBe(true));
+    else expect(component.items[0].is_favorite).toBe(false);
+
+    component.adjustStock(component.items[0], 1);
+    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/stock/adjust`)
+      .flush({}, { status, statusText: 'failure' });
+    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 2 : 0));
+    if (status === 0) await vi.waitFor(() => expect(component.items[0].stock).toBe(4));
+    else expect(component.items[0].stock).toBe(3);
+    expect(error).toHaveBeenCalledTimes(status === 0 ? 0 : 2);
+  });
+
 });
