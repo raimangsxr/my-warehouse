@@ -21,6 +21,7 @@ import { Box, BoxItem, BoxService } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
 import { ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
+import { isConnectivityFailure } from '../services/offline-error';
 import { SettingsService } from '../services/settings.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
@@ -487,7 +488,11 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
       next: (updated) => {
         this.upsertItem(updated);
       },
-      error: async () => {
+      error: async (error: unknown) => {
+        if (!isConnectivityFailure(error)) {
+          this.notificationService.error('No se pudo actualizar el favorito.');
+          return;
+        }
         await this.syncService.enqueueCommand(this.selectedWarehouseId!, {
           command_id: commandId,
           type: nextFavorite ? 'item.favorite' : 'item.unfavorite',
@@ -510,7 +515,11 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
       next: (updated) => {
         this.upsertItem(updated);
       },
-      error: async () => {
+      error: async (error: unknown) => {
+        if (!isConnectivityFailure(error)) {
+          this.notificationService.error('No se pudo ajustar el stock.');
+          return;
+        }
         await this.syncService.enqueueCommand(this.selectedWarehouseId!, {
           command_id: commandId,
           type: 'stock.adjust',

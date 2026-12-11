@@ -21,6 +21,7 @@ import { ItemCardComponent } from '../items/item-card.component';
 import { ItemListComponent } from '../items/item-list.component';
 import { Item, ItemService, TagCloudEntry } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
+import { isConnectivityFailure } from '../services/offline-error';
 import { SettingsService } from '../services/settings.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
@@ -76,6 +77,11 @@ type HomeViewMode = 'cards' | 'list';
           <mat-icon>add</mat-icon>
         </button>
       </header>
+
+      <button mat-stroked-button type="button" (click)="sendPendingCommands()"
+        [disabled]="syncSending || !syncQueueCount" aria-label="Enviar comandos pendientes">
+        Enviar pendientes ({{ syncQueueCount }})
+      </button>
 
       <mat-card class="surface-card">
         <mat-card-content>
@@ -935,6 +941,8 @@ export class HomeComponent implements OnInit, OnDestroy {
   private readonly viewModeStorageKey = 'home_view_mode';
 
   errorMessage = '';
+  syncQueueCount = 0;
+  syncSending = false;
   loadingItems = false;
   items: Item[] = [];
   boxes: BoxMoveOption[] = [];
@@ -981,6 +989,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.loadBoxes();
     this.loadTagsCloud();
     this.loadItems();
+    void this.refreshQueueCount();
 
     this.filtersForm.valueChanges
       .pipe(
@@ -1138,6 +1147,34 @@ export class HomeComponent implements OnInit, OnDestroy {
     return entry.tag;
   }
 
+  private async refreshQueueCount(): Promise<void> {
+    if (this.selectedWarehouseId) {
+      this.syncQueueCount = await this.syncService.getQueueCount(this.selectedWarehouseId);
+    }
+  }
+
+  async sendPendingCommands(): Promise<void> {
+    if (!this.selectedWarehouseId || this.syncSending) {
+      return;
+    }
+    if (!this.syncService.isOnline()) {
+      this.notificationService.error('Sin conexión: los comandos siguen pendientes.');
+      return;
+    }
+    this.syncSending = true;
+    try {
+      const summary = await this.syncService.pushQueue(this.selectedWarehouseId);
+      this.syncQueueCount = summary.queueCountAfter;
+      this.loadItems();
+      this.notificationService.success(`Envío completado. Aplicados: ${summary.applied}; pendientes: ${summary.queueCountAfter}.`);
+    } catch {
+      await this.refreshQueueCount();
+      this.notificationService.error('No se pudieron enviar los comandos pendientes. La cola se conserva.');
+    } finally {
+      this.syncSending = false;
+    }
+  }
+
   toggleFavorite(item: Item): void {
     if (!this.selectedWarehouseId) {
       return;
@@ -1149,13 +1186,18 @@ export class HomeComponent implements OnInit, OnDestroy {
       next: (updated) => {
         this.upsertItem(updated);
       },
-      error: async () => {
+      error: async (error: unknown) => {
+        if (!isConnectivityFailure(error)) {
+          this.notificationService.error('No se pudo actualizar el favorito.');
+          return;
+        }
         await this.syncService.enqueueCommand(this.selectedWarehouseId!, {
           command_id: commandId,
           type: nextFavorite ? 'item.favorite' : 'item.unfavorite',
           entity_id: item.id,
           payload: {}
         });
+        await this.refreshQueueCount();
         this.upsertItem({ ...item, is_favorite: nextFavorite });
         this.setActionInfo('Sin conexión: favorito en cola para sincronizar.');
       }
@@ -1172,13 +1214,18 @@ export class HomeComponent implements OnInit, OnDestroy {
       next: (updated) => {
         this.upsertItem(updated);
       },
-      error: async () => {
+      error: async (error: unknown) => {
+        if (!isConnectivityFailure(error)) {
+          this.notificationService.error('No se pudo ajustar el stock.');
+          return;
+        }
         await this.syncService.enqueueCommand(this.selectedWarehouseId!, {
           command_id: commandId,
           type: 'stock.adjust',
           entity_id: item.id,
           payload: { delta }
         });
+        await this.refreshQueueCount();
         this.upsertItem({ ...item, stock: item.stock + delta });
         this.setActionInfo('Sin conexión: ajuste de stock en cola para sincronizar.');
       }
