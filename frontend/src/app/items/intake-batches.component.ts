@@ -286,7 +286,7 @@ export class IntakeBatchesComponent implements OnInit, OnDestroy {
   }
 
   batchTitle(batch: IntakeBatch): string {
-    return batch.name || `Lote ${batch.id.slice(0, 8)}`;
+    return batch.name?.trim() ? batch.name : 'Lote sin nombre';
   }
 
   statusLabel(status: IntakeBatch['status']): string {

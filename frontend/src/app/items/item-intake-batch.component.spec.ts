@@ -24,7 +24,7 @@ describe('ItemIntakeBatchComponent', () => {
     httpMock?.verify();
   });
 
-  async function createComponent(batchId = 'batch-test') {
+  async function createComponent(batchId = 'batch-test', batchName: string | null = 'Test lot') {
     await TestBed.configureTestingModule({
       imports: [ItemIntakeBatchComponent],
       providers: [
@@ -44,7 +44,7 @@ describe('ItemIntakeBatchComponent', () => {
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/intake/batches/${batchId}`);
     req.flush({
-      batch: testIntakeBatch({ id: batchId, name: 'Test lot' }),
+      batch: testIntakeBatch({ id: batchId, name: batchName }),
       drafts: [testIntakeDraft()]
     });
 
@@ -54,6 +54,19 @@ describe('ItemIntakeBatchComponent', () => {
   it('should create', async () => {
     const fixture = await createComponent();
     expect(fixture.componentInstance).toBeTruthy();
+  });
+
+  it('builds the batch title from a nonblank name or neutral fallback', async () => {
+    const fixture = await createComponent('abcdef12-3456');
+    const component = fixture.componentInstance;
+
+    expect(component.batchTitle()).toBe('Test lot');
+    for (const name of [null, '', '   ']) {
+      component.batch = testIntakeBatch({ id: 'abcdef12-3456', name });
+      const title = component.batchTitle();
+      expect(title).toBe('Lote sin nombre');
+      expect(title).not.toContain('abcdef12');
+    }
   });
 
   it('links back to the batch list', async () => {
@@ -102,7 +115,7 @@ describe('ItemIntakeBatchComponent', () => {
   });
 
   it('deletes batch after confirmation', async () => {
-    const fixture = await createComponent('batch-del');
+    const fixture = await createComponent('batch-del', null);
     const component = fixture.componentInstance;
     const notificationService = TestBed.inject(NotificationService);
     vi.spyOn(notificationService, 'success');
@@ -110,6 +123,7 @@ describe('ItemIntakeBatchComponent', () => {
     component.deleteBatch();
 
     expect(window.confirm).toHaveBeenCalled();
+    expect(window.confirm).toHaveBeenCalledWith('¿Eliminar el lote "Lote sin nombre"? Esta acción no se puede deshacer.');
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/intake/batches/batch-del`);
     expect(req.request.method).toBe('DELETE');

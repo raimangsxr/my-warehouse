@@ -1,0 +1,30 @@
+- generic [ref=e5]:
+  - generic [ref=e6]:
+    - heading "Controla tu inventario en segundos" [level=1] [ref=e7]
+    - paragraph [ref=e8]: Busca artículos por nombre, ruta de caja o QR y mantén stock/favoritos sincronizados entre miembros.
+  - generic [ref=e9]:
+    - generic [ref=e11]:
+      - generic [ref=e12]: Iniciar sesión
+      - generic [ref=e13]: Accede a tus warehouses compartidos
+    - generic [ref=e15]:
+      - generic [ref=e18]:
+        - generic [ref=e19]:
+          - text: Email
+          - generic [aria-hidden] [ref=e20]: "*"
+        - img [aria-hidden] [ref=e22]: mail
+        - textbox "Email" [ref=e24]
+      - generic [ref=e28]:
+        - generic [ref=e29]:
+          - text: Password
+          - generic [aria-hidden] [ref=e30]: "*"
+        - img [aria-hidden] [ref=e32]: lock
+        - textbox "Password" [ref=e34]
+      - generic [ref=e37]:
+        - checkbox "Mantener sesión en este dispositivo" [ref=e40] [cursor=pointer]
+        - generic [ref=e41] [cursor=pointer]: Mantener sesión en este dispositivo
+      - button "Entrar" [disabled]
+    - generic [ref=e42]:
+      - link "Crear cuenta" [ref=e43] [cursor=pointer]:
+        - /url: /signup
+      - link "Recuperar contraseña" [ref=e47] [cursor=pointer]:
+        - /url: /forgot-password

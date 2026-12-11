@@ -1,0 +1,67 @@
+- generic [active] [ref=f1e1]:
+  - generic [ref=f1e4]:
+    - generic [ref=f1e7]:
+      - generic [ref=f1e8]:
+        - paragraph [ref=f1e9]: my-warehouse
+        - paragraph [ref=f1e10]: Inventario multiusuario con QR
+      - separator [ref=f1e11]
+      - navigation [ref=f1e12]:
+        - link "Warehouses" [ref=f1e13] [cursor=pointer]:
+          - /url: /app/warehouses
+          - img [aria-hidden] [ref=f1e14]: warehouse
+        - link "Inicio" [ref=f1e16] [cursor=pointer]:
+          - /url: /app/home
+          - img [aria-hidden] [ref=f1e17]: home
+        - link "Cajas" [ref=f1e19] [cursor=pointer]:
+          - /url: /app/boxes
+          - img [aria-hidden] [ref=f1e20]: inventory_2
+        - link "Lotes" [ref=f1e22] [cursor=pointer]:
+          - /url: /app/batches
+          - img [aria-hidden] [ref=f1e23]: collections
+        - link "Escanear QR" [ref=f1e25] [cursor=pointer]:
+          - /url: /app/scan
+          - img [aria-hidden] [ref=f1e26]: qr_code_scanner
+        - link "Papelera" [ref=f1e28] [cursor=pointer]:
+          - /url: /app/trash
+          - img [aria-hidden] [ref=f1e29]: delete
+        - link "Actividad" [ref=f1e31] [cursor=pointer]:
+          - /url: /app/activity
+          - img [aria-hidden] [ref=f1e32]: history
+    - generic [ref=f1e35]:
+      - generic [ref=f1e36]:
+        - generic [ref=f1e37]: my-warehouse
+        - button "Cambiar warehouse" [ref=f1e38]:
+          - img [aria-hidden] [ref=f1e39]: warehouse
+          - generic [ref=f1e40]: wh-test · Contribuidor
+        - button "Escanear QR" [ref=f1e43] [cursor=pointer]:
+          - img [aria-hidden] [ref=f1e44]: qr_code_scanner
+        - button "Ir a lotes" [ref=f1e47] [cursor=pointer]:
+          - img [aria-hidden] [ref=f1e48]: collections
+        - button "Añadir artículo por foto" [ref=f1e51] [cursor=pointer]:
+          - img [aria-hidden] [ref=f1e52]: photo_camera
+        - button "Abrir perfil de Mi perfil" [ref=f1e55] [cursor=pointer]:
+          - img [aria-hidden] [ref=f1e56]: account_circle
+      - main [ref=f1e59]:
+        - generic [ref=f1e61]:
+          - generic [ref=f1e63]:
+            - heading "Tus warehouses" [level=1] [ref=f1e64]
+            - paragraph [ref=f1e65]: Cambia de espacio o elige dónde quieres entrar por defecto
+          - generic [ref=f1e67]:
+            - generic [ref=f1e68]: No se pudieron cargar los warehouses.
+            - generic [ref=f1e69]: No tienes warehouses todavía. Crea el primero para empezar.
+          - generic [ref=f1e72]:
+            - heading "Crear warehouse" [level=2] [ref=f1e73]
+            - paragraph [ref=f1e74]: Serás Administrador del nuevo espacio
+            - generic [ref=f1e75]:
+              - generic [ref=f1e78]:
+                - generic [ref=f1e79]:
+                  - text: Nombre
+                  - generic [aria-hidden] [ref=f1e80]: "*"
+                - img [aria-hidden] [ref=f1e82]: inventory_2
+                - textbox "Nombre" [ref=f1e84]
+              - button "Crear warehouse" [disabled]
+          - generic [ref=f1e86]: Versión 1.2.3
+  - generic [ref=f1e93]:
+    - generic [ref=f1e94]: No se pudieron cargar los warehouses.
+    - button [ref=f1e96]:
+      - generic [ref=f1e97]: Cerrar

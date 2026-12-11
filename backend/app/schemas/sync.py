@@ -21,7 +21,6 @@ class SyncPushRequest(BaseModel):
 class SyncConflictResolution(str, Enum):
     keep_server = "keep_server"
     keep_client = "keep_client"
-    merge = "merge"
 
 
 class SyncConflictResponse(BaseModel):
