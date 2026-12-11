@@ -41,16 +41,6 @@
         "maxAge": "30d",
         "timeout": "5s"
       }
-    },
-    {
-      "name": "media",
-      "urls": ["/media/**"],
-      "cacheConfig": {
-        "strategy": "performance",
-        "maxSize": 80,
-        "maxAge": "7d",
-        "timeout": "5s"
-      }
     }
   ],
   "navigationUrls": [

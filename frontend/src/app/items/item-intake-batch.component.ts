@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -49,6 +50,7 @@ const AUTO_REFRESH_INTERVAL_MS = 5000;
   standalone: true,
   imports: [
     CommonModule,
+    PrivateMediaDirective,
     FormsModule,
     RouterLink,
     MatCardModule,
@@ -189,7 +191,7 @@ const AUTO_REFRESH_INTERVAL_MS = 5000;
                   tabindex="0"
                   role="button"
                 >
-                  <img [src]="draft.photo_url" [alt]="draftTitle(draft)" />
+                  <img [privateMedia]="draft.photo_url" [alt]="draftTitle(draft)" />
                   <div class="status-item-copy">
                     <span class="status-item-title">{{ draftTitle(draft) }}</span>
                     <span class="status-item-meta">{{ draft.description || 'Pendiente de análisis' }}</span>
@@ -215,7 +217,7 @@ const AUTO_REFRESH_INTERVAL_MS = 5000;
                   tabindex="0"
                   role="button"
                 >
-                  <img [src]="draft.photo_url" [alt]="draftTitle(draft)" />
+                  <img [privateMedia]="draft.photo_url" [alt]="draftTitle(draft)" />
                   <div class="status-item-copy">
                     <span class="status-item-title">{{ draftTitle(draft) }}</span>
                     <span class="status-item-meta">{{ draft.description || 'Listo para guardar' }}</span>
@@ -270,7 +272,7 @@ const AUTO_REFRESH_INTERVAL_MS = 5000;
                   tabindex="0"
                   role="button"
                 >
-                  <img [src]="draft.photo_url" [alt]="draftTitle(draft)" />
+                  <img [privateMedia]="draft.photo_url" [alt]="draftTitle(draft)" />
                   <div class="status-item-copy">
                     <span class="status-item-title">{{ draftTitle(draft) }}</span>
                     <span class="status-item-meta">{{ draft.error_message || 'Revisión requerida' }}</span>
@@ -296,7 +298,7 @@ const AUTO_REFRESH_INTERVAL_MS = 5000;
                   tabindex="0"
                   role="button"
                 >
-                  <img [src]="draft.photo_url" [alt]="draftTitle(draft)" />
+                  <img [privateMedia]="draft.photo_url" [alt]="draftTitle(draft)" />
                   <div class="status-item-copy">
                     <span class="status-item-title">{{ draftTitle(draft) }}</span>
                     <span class="status-item-meta">{{ draft.description || 'Artículo guardado en inventario' }}</span>
@@ -358,7 +360,7 @@ const AUTO_REFRESH_INTERVAL_MS = 5000;
           </div>
 
           <div class="editor-grid">
-            <img [src]="draft.photo_url" [alt]="draftTitle(draft)" class="editor-photo" />
+            <img [privateMedia]="draft.photo_url" [alt]="draftTitle(draft)" class="editor-photo" />
 
             <div>
               <div class="inline-actions chips-row">
