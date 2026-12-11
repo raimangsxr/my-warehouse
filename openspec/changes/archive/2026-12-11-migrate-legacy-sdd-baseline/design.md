@@ -24,10 +24,10 @@ OpenSpec 2.3 es la única metodología SDD vigente. `openspec/config.yaml` conti
 
 1. **Metodología única.** Usar OpenSpec 2.3 con el schema estándar `spec-driven`. La configuración del proyecto conserva solo ese schema; las reglas de CI y la revisión humana se gestionan fuera de hooks personalizados.
 2. **Cuatro agentes.** Codex, Cursor y OpenCode usan las skills del árbol compartido `.agents/skills/`; Claude Code enlaza sus skills desde `.claude/skills/` al mismo árbol. `.agents/skills/.openspec-target` registra `codex`, `cursor`, `opencode` y `claude own-files`. Las skills oficiales `openspec-propose`, `openspec-apply-change` y `openspec-archive-change` están presentes.
-3. **Verificación estática, no runtime.** `openspec --version` informa 2.3.0; `openspec update --dry-run --json` no detectó cambios, notas ni fallos; `openspec context --json` resuelve el root del proyecto. Esto confirma los archivos y el root compartido, pero no la detección/invocación real dentro de cada interfaz. Esa comprobación queda separada en la tarea 3.4.
+3. **Verificación estática, no runtime.** `openspec --version` informa 2.3.0; `openspec update --dry-run --json` no detectó cambios, notas ni fallos; `openspec context --json` resuelve el root del proyecto. Esto confirma los archivos y el root compartido. Codex está probado; Claude Code, Cursor y OpenCode quedan con prueba runtime aplazada y no bloqueante.
 4. **Retirada intencionada del SDD anterior.** `specs/` y `AGENTS.md` se eliminaron del checkout, y existe backup. Los nombres de archivos, contratos y changes antiguos que aparecen abajo solo permiten rastrear la procedencia; no restablecen el flujo anterior.
 5. **Cambios de producto separados.** Los hallazgos funcionales R04-S01 de `ai-and-intake` y R05-S01 de `pwa-and-mobile-ux` se corrigieron en changes independientes archivados. Sus expedientes históricos se conservaron en el backup.
-6. **Cierre con evidencia.** `openspec validate --all --strict` valida estructura, no equivalencia de comportamiento. La matriz, los checks CI y la revisión humana deben resolverse antes de sincronizar las diez capacidades y archivar.
+6. **Cierre con evidencia.** `openspec validate --all --strict` valida estructura, no equivalencia de comportamiento. La matriz y los checks CI están documentados; la revisión del propietario y la aceptación de riesgos siguen pendientes antes de sincronizar y archivar.
 
 ## Trazabilidad de las delta specs
 
@@ -46,9 +46,9 @@ Las siguientes rutas son nombres de origen tal como existían en el SDD respalda
 
 ## Risks / Trade-offs
 
-- La `verification-matrix.md` registra 47/73 escenarios `VALIDADO`, 24/73 `IMPLEMENTADO_SIN_TEST`, 1 `DIVERGENTE` y 1 `NO_IMPLEMENTADO` en su snapshot posterior a la reparación de Vitest. Las correcciones FUNC-01/FUNC-02 se archivaron después; reconciliar esas filas y totales sigue pendiente en la tarea 2.11.
-- La comprobación estática de las cuatro integraciones no prueba que cada interfaz cargue o invoque sus skills; queda pendiente la ejecución runtime de la tarea 3.4.
-- La compatibilidad API `merge`, la estrategia de secretos Kubernetes y los escenarios runtime de Compose/Kubernetes/release aún requieren decisión o evidencia.
+- La `verification-matrix.md` registra 50/73 escenarios `VALIDADO` y 23/73 `IMPLEMENTADO_SIN_TEST`, sin divergentes ni no implementados. Los 23 quedan como backlog de prueba directa y no bloquean el cierre metodológico.
+- Codex está probado; Claude Code, Cursor y OpenCode están instalados, con prueba runtime aplazada y no bloqueante.
+- `merge` fue retirado por un change archivado. Kubernetes está fuera del alcance de este cierre; sus placeholders siguen como riesgo conocido. Los escenarios runtime de Compose y release sin prueba directa permanecen en el backlog, sin exigir nuevas pruebas para esta migración.
 - OpenSpec strict no sustituye pruebas, cobertura, revisión de seguridad/autorización ni aprobación humana.
 
 ## Rollback

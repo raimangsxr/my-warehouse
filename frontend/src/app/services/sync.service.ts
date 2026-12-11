@@ -191,7 +191,7 @@ export class SyncService {
   async resolveConflict(
     warehouseId: string,
     conflictId: string,
-    resolution: 'keep_server' | 'keep_client' | 'merge',
+    resolution: 'keep_server' | 'keep_client',
     payload: Record<string, unknown> = {}
   ): Promise<void> {
     await firstValueFrom(

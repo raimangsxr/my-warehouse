@@ -19,6 +19,8 @@ Los documentos históricos identifican el flujo anterior como Spec Kit. Esa menc
 
 ### New Capabilities
 
+Las siete capacidades sin spec canónica se crearán al sincronizar. `ai-and-intake`, `offline-and-sync` y `runtime-and-release` ya tienen specs canónicas por changes archivados; sus deltas se fusionarán de forma aditiva, conservando los requisitos consolidados.
+
 - `identity-and-profile`: autenticación, preferencias de sesión y perfil.
 - `warehouse-lifecycle`: selección, creación, predeterminado y borrado.
 - `memberships-and-invitations`: roles y control de miembros/invitados.
@@ -34,9 +36,9 @@ Los documentos históricos identifican el flujo anterior como Spec Kit. Esa menc
 
 - No implica cambios en `backend/`, `frontend/` o `deploy/` dentro de este change.
 - `openspec/config.yaml` conserva únicamente `schema: spec-driven`; no define contexto, reglas, operaciones ni lifecycle actions personalizados.
-- Las integraciones OpenSpec 2.3 están verificadas estáticamente en disco. La carga e invocación en las interfaces de los cuatro agentes requiere una comprobación runtime separada.
+- Las integraciones OpenSpec 2.3 están verificadas estáticamente en disco; Codex se probó en esta migración. La prueba runtime de Claude Code, Cursor y OpenCode queda aplazada y no bloquea el cierre metodológico.
 - Los nombres de rutas `specs/...` usados en el diseño son referencias históricas del backup; no describen archivos activos del checkout.
-- La aprobación humana y los checks de CI, cobertura y seguridad siguen siendo requisitos para aceptar y archivar el baseline.
+- Los cuatro quality gates del PR #11 están en verde. La revisión del propietario y la aceptación explícita de los riesgos documentados siguen pendientes antes de sincronizar y archivar. No se exigen nuevas pruebas funcionales para cerrar la migración.
 
 ## Non-Goals
 

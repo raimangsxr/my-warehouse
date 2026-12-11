@@ -1,8 +1,10 @@
+# pwa-and-mobile-ux Specification
+
 ## Purpose
 
 Define la experiencia web instalable y movil, la visibilidad de version, la navegacion y las acciones disponibles segun el perfil.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Indicadores de instalacion y actualizacion PWA
 El sistema SHALL mostrar a toda persona autenticada el estado basico de instalacion, version y actualizacion de la aplicacion.
@@ -36,3 +38,9 @@ El sistema SHALL conservar acciones principales visibles y acceso a acciones sec
 - **WHEN** una persona utiliza teclado para navegar acciones de articulo
 - **THEN** las acciones siguen etiquetadas y utilizables con foco.
 
+### Requirement: Respuestas de API autenticadas fuera de la cache PWA
+El Service Worker SHALL mantener las respuestas de `/api/**` fuera de sus grupos de cache, incluidas las respuestas de solicitudes autenticadas.
+
+#### Scenario: Respuesta de API autenticada
+- **WHEN** una persona autenticada solicita un recurso de `/api/**` con el Service Worker activo
+- **THEN** la respuesta no se almacena en la cache del Service Worker.

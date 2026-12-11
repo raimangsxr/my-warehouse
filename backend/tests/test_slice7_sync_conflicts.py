@@ -121,6 +121,154 @@ def test_sync_push_pull_and_conflict_resolution(client):
     assert item_after.json()["name"] == "Battery Pack Client"
 
 
+def test_sync_resolve_rejects_merge_without_side_effects(client):
+    headers = signup_and_login(client, "slice7-merge-rejected@example.com")
+    warehouse_id = create_warehouse(client, headers)
+    box_id = create_box(client, headers, warehouse_id)
+
+    created_item = client.post(
+        f"/api/warehouses/{warehouse_id}/items",
+        json={"box_id": box_id, "name": "Battery Pack"},
+        headers=headers,
+    )
+    assert created_item.status_code == 201
+    item_id = created_item.json()["id"]
+    base_version = created_item.json()["version"]
+
+    server_update = client.patch(
+        f"/api/warehouses/{warehouse_id}/items/{item_id}",
+        json={"name": "Battery Pack Server"},
+        headers=headers,
+    )
+    assert server_update.status_code == 200
+    server_version = server_update.json()["version"]
+
+    conflict_push = client.post(
+        "/api/sync/push",
+        json={
+            "warehouse_id": warehouse_id,
+            "device_id": "device-merge",
+            "commands": [
+                {
+                    "command_id": str(uuid.uuid4()),
+                    "type": "item.update",
+                    "entity_id": item_id,
+                    "base_version": base_version,
+                    "payload": {"name": "Battery Pack Client"},
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert conflict_push.status_code == 200
+    conflict_id = conflict_push.json()["conflicts"][0]["id"]
+
+    before_pull = client.get(
+        "/api/sync/pull",
+        params={"warehouse_id": warehouse_id, "since_seq": 0},
+        headers=headers,
+    )
+    assert before_pull.status_code == 200
+    seq_before = before_pull.json()["last_seq"]
+    assert any(conflict["id"] == conflict_id for conflict in before_pull.json()["conflicts"])
+
+    rejected = client.post(
+        "/api/sync/resolve",
+        json={
+            "warehouse_id": warehouse_id,
+            "conflict_id": conflict_id,
+            "resolution": "merge",
+            "payload": {},
+        },
+        headers=headers,
+    )
+    assert rejected.status_code == 422
+
+    item_after = client.get(f"/api/warehouses/{warehouse_id}/items/{item_id}", headers=headers)
+    assert item_after.status_code == 200
+    assert item_after.json()["name"] == "Battery Pack Server"
+    assert item_after.json()["version"] == server_version
+
+    after_pull = client.get(
+        "/api/sync/pull",
+        params={"warehouse_id": warehouse_id, "since_seq": seq_before},
+        headers=headers,
+    )
+    assert after_pull.status_code == 200
+    assert after_pull.json()["changes"] == []
+    assert after_pull.json()["last_seq"] == seq_before
+    open_conflict = next(conflict for conflict in after_pull.json()["conflicts"] if conflict["id"] == conflict_id)
+    assert open_conflict["status"] == "open"
+
+
+def test_sync_conflict_resolution_openapi_lists_only_supported_values(client):
+    response = client.get("/openapi.json")
+
+    assert response.status_code == 200
+    resolution_schema = response.json()["components"]["schemas"]["SyncConflictResolution"]
+    assert resolution_schema["enum"] == ["keep_server", "keep_client"]
+
+
+def test_sync_resolve_keep_server_preserves_server_state(client):
+    headers = signup_and_login(client, "slice7-keep-server@example.com")
+    warehouse_id = create_warehouse(client, headers)
+    box_id = create_box(client, headers, warehouse_id)
+
+    created_item = client.post(
+        f"/api/warehouses/{warehouse_id}/items",
+        json={"box_id": box_id, "name": "Socket Set"},
+        headers=headers,
+    )
+    assert created_item.status_code == 201
+    item_id = created_item.json()["id"]
+    base_version = created_item.json()["version"]
+
+    server_update = client.patch(
+        f"/api/warehouses/{warehouse_id}/items/{item_id}",
+        json={"name": "Socket Set Server"},
+        headers=headers,
+    )
+    assert server_update.status_code == 200
+    server_version = server_update.json()["version"]
+
+    conflict_push = client.post(
+        "/api/sync/push",
+        json={
+            "warehouse_id": warehouse_id,
+            "device_id": "device-keep-server",
+            "commands": [
+                {
+                    "command_id": str(uuid.uuid4()),
+                    "type": "item.update",
+                    "entity_id": item_id,
+                    "base_version": base_version,
+                    "payload": {"name": "Socket Set Client"},
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert conflict_push.status_code == 200
+    conflict_id = conflict_push.json()["conflicts"][0]["id"]
+
+    resolved = client.post(
+        "/api/sync/resolve",
+        json={
+            "warehouse_id": warehouse_id,
+            "conflict_id": conflict_id,
+            "resolution": "keep_server",
+        },
+        headers=headers,
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["conflict"]["status"] == "resolved"
+
+    item_after = client.get(f"/api/warehouses/{warehouse_id}/items/{item_id}", headers=headers)
+    assert item_after.status_code == 200
+    assert item_after.json()["name"] == "Socket Set Server"
+    assert item_after.json()["version"] == server_version
+
+
 def test_sync_push_idempotency_skips_processed_command(client):
     headers = signup_and_login(client, "slice7-idempotent@example.com")
     warehouse_id = create_warehouse(client, headers)

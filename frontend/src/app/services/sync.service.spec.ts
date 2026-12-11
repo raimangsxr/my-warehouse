@@ -101,6 +101,30 @@ describe('SyncService', () => {
     await resolvePromise;
   });
 
+  it('resolveConflict posts keep_client then pulls', async () => {
+    const resolvePromise = service.resolveConflict('wh-1', 'conflict-2', 'keep_client');
+    await new Promise((r) => setTimeout(r, 0));
+
+    const resolveReq = httpMock.expectOne(`${environment.apiBaseUrl}/sync/resolve`);
+    expect(resolveReq.request.body).toEqual({
+      warehouse_id: 'wh-1',
+      conflict_id: 'conflict-2',
+      resolution: 'keep_client',
+      payload: {}
+    });
+    resolveReq.flush({});
+
+    await new Promise((r) => setTimeout(r, 0));
+
+    const pullReq = httpMock.expectOne(
+      (request) => request.url === `${environment.apiBaseUrl}/sync/pull`
+    );
+    expect(pullReq.request.params.get('warehouse_id')).toBe('wh-1');
+    pullReq.flush({ changes: [], conflicts: [], last_seq: 11 });
+
+    await resolvePromise;
+  });
+
   it('forceSync online pushes queued commands then pulls', async () => {
     const warehouseId = 'wh-force-sync';
     await service.enqueueCommand(warehouseId, {
