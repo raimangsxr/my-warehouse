@@ -1,0 +1,74 @@
+{
+  "generated_at": "2026-12-12T18:26:03.074841+00:00",
+  "postgres_version": "PostgreSQL 16.14 (Debian 16.14-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "dataset": {
+    "active_items": 10000,
+    "boxes": 42,
+    "warehouse_id": "b3f05afb-b835-594b-b443-9a398faa3999",
+    "path_match_box_id": "0716c432-be54-5b4c-a229-0201f5369525"
+  },
+  "warmup_requests_per_query": 5,
+  "handler": "FastAPI TestClient GET /api/warehouses/{warehouse_id}/items",
+  "cases": {
+    "title": {
+      "query": "bench-title",
+      "iterations": 30,
+      "p50_ms": 136.461,
+      "p95_ms": 144.401,
+      "result_count": 1,
+      "ordered_ids": [
+        "b4c79307-4f4e-53a5-acda-529769a7eb7d"
+      ]
+    },
+    "description": {
+      "query": "bench-description",
+      "iterations": 30,
+      "p50_ms": 137.284,
+      "p95_ms": 147.67,
+      "result_count": 1,
+      "ordered_ids": [
+        "a4c46c7e-ef87-53e1-9598-66623951c991"
+      ]
+    },
+    "alias": {
+      "query": "bench-alias",
+      "iterations": 30,
+      "p50_ms": 138.369,
+      "p95_ms": 149.746,
+      "result_count": 1,
+      "ordered_ids": [
+        "277188c4-72c9-58a6-a4c5-4f149fc8ae41"
+      ]
+    },
+    "tag": {
+      "query": "bench-tag",
+      "iterations": 30,
+      "p50_ms": 137.257,
+      "p95_ms": 145.651,
+      "result_count": 1,
+      "ordered_ids": [
+        "b7a7fde8-6f64-56df-bcab-b40236fc1ba7"
+      ]
+    },
+    "location": {
+      "query": "bench-location",
+      "iterations": 30,
+      "p50_ms": 137.726,
+      "p95_ms": 147.499,
+      "result_count": 1,
+      "ordered_ids": [
+        "c4f2944e-80fc-57b0-a395-8d422d404a98"
+      ]
+    },
+    "box_path": {
+      "query": "bench-path-box",
+      "iterations": 30,
+      "p50_ms": 137.107,
+      "p95_ms": 148.82,
+      "result_count": 1,
+      "ordered_ids": [
+        "a8fda68e-874d-5471-b893-e245d33e08ed"
+      ]
+    }
+  }
+}

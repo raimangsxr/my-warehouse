@@ -10,8 +10,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged, takeUntil } from 'rxjs/operators';
+import { EMPTY, of, Subject, timer } from 'rxjs';
+import { catchError, distinctUntilChanged, switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { generateUuid } from '../core/uuid';
 import { ItemCardComponent } from '../items/item-card.component';
@@ -334,6 +334,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
   readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
   private readonly viewModeStorageKey = 'box_detail_view_mode';
   private readonly destroy$ = new Subject<void>();
+  private readonly itemLoadRequests$ = new Subject<boolean>();
 
   box: Box | null = null;
   items: BoxItem[] = [];
@@ -374,6 +375,34 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
 
     this.viewMode = this.readStoredViewMode();
     this.syncViewportState();
+    this.itemLoadRequests$
+      .pipe(
+        switchMap((debounced) => {
+          return (debounced ? timer(300) : of(0)).pipe(
+            switchMap(() => {
+              if (!this.selectedWarehouseId || !this.box) {
+                return EMPTY;
+              }
+              const q = this.searchForm.controls.q.value.trim();
+              return this.boxService.listRecursiveItems(this.selectedWarehouseId, this.box.id, q).pipe(
+                tap((items) => {
+                  this.items = items;
+                  this.boxPathIdsByItemId = items.reduce((acc, item) => {
+                    acc[item.id] = item.box_path_ids;
+                    return acc;
+                  }, {} as Record<string, string[]>);
+                }),
+                catchError(() => {
+                  this.notificationService.error('No se pudieron cargar los artículos de la caja.');
+                  return EMPTY;
+                })
+              );
+            })
+          );
+        }),
+        takeUntil(this.destroy$)
+      )
+      .subscribe();
 
     this.boxService.get(this.selectedWarehouseId, boxId).subscribe({
       next: (box) => {
@@ -387,8 +416,8 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     });
 
     this.searchForm.controls.q.valueChanges
-      .pipe(debounceTime(300), distinctUntilChanged(), takeUntil(this.destroy$))
-      .subscribe(() => this.loadItems());
+      .pipe(distinctUntilChanged(), takeUntil(this.destroy$))
+      .subscribe(() => this.queueItemLoad(true));
   }
 
   ngOnDestroy(): void {
@@ -425,19 +454,11 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     if (!this.selectedWarehouseId || !this.box) {
       return;
     }
-    const q = this.searchForm.controls.q.value.trim();
-    this.boxService.listRecursiveItems(this.selectedWarehouseId, this.box.id, q).subscribe({
-      next: (items) => {
-        this.items = items;
-        this.boxPathIdsByItemId = items.reduce((acc, item) => {
-          acc[item.id] = item.box_path_ids;
-          return acc;
-        }, {} as Record<string, string[]>);
-      },
-      error: () => {
-        this.notificationService.error('No se pudieron cargar los artículos de la caja.');
-      }
-    });
+    this.queueItemLoad(false);
+  }
+
+  private queueItemLoad(debounced: boolean): void {
+    this.itemLoadRequests$.next(debounced);
   }
 
   clearSearch(): void {

@@ -1,9 +1,10 @@
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Integer, JSON, String
+from sqlalchemy import ForeignKey, Integer, JSON, String, Text, event
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.services.search import build_search_document
 
 
 class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -17,6 +18,7 @@ class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     physical_location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    search_document: Mapped[str | None] = mapped_column(Text, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(nullable=True, index=True)
 
@@ -24,3 +26,15 @@ class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     box = relationship("Box", back_populates="items")
     favorites = relationship("ItemFavorite", back_populates="item", cascade="all, delete-orphan")
     stock_movements = relationship("StockMovement", back_populates="item", cascade="all, delete-orphan")
+
+
+@event.listens_for(Item, "before_insert")
+@event.listens_for(Item, "before_update")
+def refresh_item_search_document(_mapper, _connection, item: Item) -> None:
+    item.search_document = build_search_document(
+        name=item.name,
+        description=item.description,
+        aliases=item.aliases,
+        tags=item.tags,
+        physical_location=item.physical_location,
+    )

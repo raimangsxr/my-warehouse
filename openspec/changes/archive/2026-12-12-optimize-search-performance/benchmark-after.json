@@ -1,0 +1,104 @@
+{
+  "generated_at": "2026-12-12T19:44:52.122413+00:00",
+  "postgres_version": "PostgreSQL 16.14 (Debian 16.14-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "dataset": {
+    "active_items": 10000,
+    "boxes": 42,
+    "warehouse_id": "b3f05afb-b835-594b-b443-9a398faa3999",
+    "path_match_box_id": "0716c432-be54-5b4c-a229-0201f5369525"
+  },
+  "warmup_requests_per_query": 5,
+  "handler": "FastAPI TestClient GET /api/warehouses/{warehouse_id}/items",
+  "explain_10k_selective_description": [
+    "Seq Scan on items  (cost=0.00..445.00 rows=1 width=37) (actual time=0.005..1.350 rows=1 loops=1)",
+    "  Filter: (((search_document ~~ '%bench-description%'::text) OR (search_document IS NULL)) AND ((warehouse_id)::text = 'b3f05afb-b835-594b-b443-9a398faa3999'::text))",
+    "  Rows Removed by Filter: 9999",
+    "  Buffers: shared hit=295",
+    "Planning:",
+    "  Buffers: shared hit=65",
+    "Planning Time: 0.145 ms",
+    "Execution Time: 1.356 ms"
+  ],
+  "explain_20k_selective_description": [
+    "Bitmap Heap Scan on items  (cost=347.13..354.82 rows=2 width=37) (actual time=0.298..0.299 rows=1 loops=1)",
+    "  Recheck Cond: ((search_document ~~ '%bench-description%'::text) OR (((warehouse_id)::text = 'b3f05afb-b835-594b-b443-9a398faa3999'::text) AND (search_document IS NULL)))",
+    "  Filter: ((warehouse_id)::text = 'b3f05afb-b835-594b-b443-9a398faa3999'::text)",
+    "  Heap Blocks: exact=1",
+    "  Buffers: shared hit=74",
+    "  ->  BitmapOr  (cost=347.13..347.13 rows=2 width=0) (actual time=0.296..0.296 rows=0 loops=1)",
+    "        Buffers: shared hit=73",
+    "        ->  Bitmap Index Scan on ix_items_search_document_trgm  (cost=0.00..343.00 rows=2 width=0) (actual time=0.295..0.295 rows=1 loops=1)",
+    "              Index Cond: (search_document ~~ '%bench-description%'::text)",
+    "              Buffers: shared hit=71",
+    "        ->  Bitmap Index Scan on ix_items_warehouse_search_document_null  (cost=0.00..4.13 rows=1 width=0) (actual time=0.001..0.001 rows=0 loops=1)",
+    "              Index Cond: ((warehouse_id)::text = 'b3f05afb-b835-594b-b443-9a398faa3999'::text)",
+    "              Buffers: shared hit=2",
+    "Planning:",
+    "  Buffers: shared hit=66",
+    "Planning Time: 0.126 ms",
+    "Execution Time: 0.307 ms"
+  ],
+  "explain_probe_active_items": 20000,
+  "cases": {
+    "title": {
+      "query": "bench-title",
+      "iterations": 30,
+      "p50_ms": 5.455,
+      "p95_ms": 6.538,
+      "result_count": 1,
+      "ordered_ids": [
+        "b4c79307-4f4e-53a5-acda-529769a7eb7d"
+      ]
+    },
+    "description": {
+      "query": "bench-description",
+      "iterations": 30,
+      "p50_ms": 6.299,
+      "p95_ms": 6.854,
+      "result_count": 1,
+      "ordered_ids": [
+        "a4c46c7e-ef87-53e1-9598-66623951c991"
+      ]
+    },
+    "alias": {
+      "query": "bench-alias",
+      "iterations": 30,
+      "p50_ms": 5.607,
+      "p95_ms": 7.097,
+      "result_count": 1,
+      "ordered_ids": [
+        "277188c4-72c9-58a6-a4c5-4f149fc8ae41"
+      ]
+    },
+    "tag": {
+      "query": "bench-tag",
+      "iterations": 30,
+      "p50_ms": 5.892,
+      "p95_ms": 6.901,
+      "result_count": 1,
+      "ordered_ids": [
+        "b7a7fde8-6f64-56df-bcab-b40236fc1ba7"
+      ]
+    },
+    "location": {
+      "query": "bench-location",
+      "iterations": 30,
+      "p50_ms": 5.772,
+      "p95_ms": 6.724,
+      "result_count": 1,
+      "ordered_ids": [
+        "c4f2944e-80fc-57b0-a395-8d422d404a98"
+      ]
+    },
+    "box_path": {
+      "query": "bench-path-box",
+      "iterations": 30,
+      "p50_ms": 5.488,
+      "p95_ms": 6.11,
+      "result_count": 1,
+      "ordered_ids": [
+        "a8fda68e-874d-5471-b893-e245d33e08ed"
+      ]
+    }
+  }
+}

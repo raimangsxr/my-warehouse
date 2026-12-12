@@ -26,7 +26,7 @@ def create_box(client, headers, warehouse_id: str) -> str:
     return res.json()["id"]
 
 
-def test_sync_push_pull_and_conflict_resolution(client):
+def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_document_current):
     headers = signup_and_login(client, "slice7-sync@example.com")
     warehouse_id = create_warehouse(client, headers)
     box_id = create_box(client, headers, warehouse_id)
@@ -42,7 +42,14 @@ def test_sync_push_pull_and_conflict_resolution(client):
                     "command_id": str(uuid.uuid4()),
                     "type": "item.create",
                     "entity_id": offline_item_id,
-                    "payload": {"box_id": box_id, "name": "Battery Pack"},
+                    "payload": {
+                        "box_id": box_id,
+                        "name": "Battery Pack",
+                        "description": "Pack recargable",
+                        "physical_location": "Shelf B",
+                        "tags": ["battery"],
+                        "aliases": ["power cell"],
+                    },
                 },
                 {
                     "command_id": str(uuid.uuid4()),
@@ -59,6 +66,7 @@ def test_sync_push_pull_and_conflict_resolution(client):
     assert len(push_body["applied_command_ids"]) == 2
     assert push_body["conflicts"] == []
     assert push_body["last_seq"] >= 1
+    assert_item_search_document_current(offline_item_id)
 
     pull = client.get(
         "/api/sync/pull",
@@ -119,6 +127,7 @@ def test_sync_push_pull_and_conflict_resolution(client):
     item_after = client.get(f"/api/warehouses/{warehouse_id}/items/{offline_item_id}", headers=headers)
     assert item_after.status_code == 200
     assert item_after.json()["name"] == "Battery Pack Client"
+    assert_item_search_document_current(offline_item_id)
 
 
 def test_sync_resolve_rejects_merge_without_side_effects(client):

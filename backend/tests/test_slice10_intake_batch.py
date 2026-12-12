@@ -60,7 +60,7 @@ def wait_for_batch_detail(
     raise AssertionError(f"Timed out waiting for batch condition. Last payload: {last_payload}")
 
 
-def test_intake_batch_full_lifecycle(client):
+def test_intake_batch_full_lifecycle(client, assert_item_search_document_current):
     headers = signup_and_login(client, "slice10-intake@example.com")
     warehouse_id = create_warehouse(client, headers)
     box_id = create_box(client, headers, warehouse_id)
@@ -137,6 +137,8 @@ def test_intake_batch_full_lifecycle(client):
     assert sorted(item["stock"] for item in items.json()) == [2, 4]
     assert all(item["photo_url"] for item in items.json())
     assert all(f"/media/{warehouse_id}/items/" in item["photo_url"] for item in items.json())
+    for item in items.json():
+        assert_item_search_document_current(item["id"])
     assert not intake_dir.exists()
 
 

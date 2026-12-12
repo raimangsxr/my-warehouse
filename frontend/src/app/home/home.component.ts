@@ -11,8 +11,8 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged, takeUntil } from 'rxjs/operators';
+import { EMPTY, of, Subject, timer } from 'rxjs';
+import { catchError, distinctUntilChanged, finalize, switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { BoxService } from '../services/box.service';
 import { generateUuid } from '../core/uuid';
@@ -907,6 +907,8 @@ export class HomeComponent implements OnInit, OnDestroy {
   readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
   readonly isAdministrator = this.warehouseService.isSelectedWarehouseAdministrator;
   private readonly destroy$ = new Subject<void>();
+  private readonly itemLoadRequests$ = new Subject<boolean>();
+  private itemLoadVersion = 0;
   private readonly viewModeStorageKey = 'home_view_mode';
 
   errorMessage = '';
@@ -954,18 +956,54 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     this.viewMode = this.readStoredViewMode();
     this.syncViewportState();
+    this.itemLoadRequests$
+      .pipe(
+        switchMap((debounced) => {
+          const requestVersion = ++this.itemLoadVersion;
+          this.loadingItems = true;
+          return (debounced ? timer(300) : of(0)).pipe(
+            switchMap(() => {
+              if (!this.selectedWarehouseId) {
+                return EMPTY;
+              }
+              const raw = this.filtersForm.getRawValue();
+              return this.itemService
+                .list(this.selectedWarehouseId, {
+                  q: raw.q,
+                  tag: this.activeTag || undefined,
+                  favoritesOnly: raw.favoritesOnly,
+                  stockZero: raw.stockZero
+                })
+                .pipe(
+                  tap((items) => {
+                    this.items = items;
+                    this.selectedItemIds.clear();
+                  }),
+                  catchError(() => {
+                    this.errorMessage = 'No se pudieron cargar los artículos.';
+                    return EMPTY;
+                  })
+                );
+            }),
+            finalize(() => {
+              if (requestVersion === this.itemLoadVersion) {
+                this.loadingItems = false;
+              }
+            })
+          );
+        }),
+        takeUntil(this.destroy$)
+      )
+      .subscribe();
+
     this.loadBoxes();
     this.loadTagsCloud();
     this.loadItems();
     void this.refreshQueueCount();
 
     this.filtersForm.valueChanges
-      .pipe(
-        debounceTime(300),
-        distinctUntilChanged((a, b) => JSON.stringify(a) === JSON.stringify(b)),
-        takeUntil(this.destroy$)
-      )
-      .subscribe(() => this.loadItems());
+      .pipe(distinctUntilChanged((a, b) => JSON.stringify(a) === JSON.stringify(b)), takeUntil(this.destroy$))
+      .subscribe(() => this.itemLoadRequests$.next(true));
   }
 
   ngOnDestroy(): void {
@@ -1077,27 +1115,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     if (!this.selectedWarehouseId) {
       return;
     }
-
-    const raw = this.filtersForm.getRawValue();
-    this.loadingItems = true;
-    this.itemService
-      .list(this.selectedWarehouseId, {
-        q: raw.q,
-        tag: this.activeTag || undefined,
-        favoritesOnly: raw.favoritesOnly,
-        stockZero: raw.stockZero
-      })
-      .subscribe({
-        next: (items) => {
-          this.loadingItems = false;
-          this.items = items;
-          this.selectedItemIds.clear();
-        },
-        error: () => {
-          this.loadingItems = false;
-          this.errorMessage = 'No se pudieron cargar los artículos.';
-        }
-      });
+    this.itemLoadRequests$.next(false);
   }
 
   toggleTag(tag: string): void {

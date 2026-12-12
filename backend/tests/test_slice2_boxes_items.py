@@ -72,7 +72,7 @@ def test_boxes_tree_move_delete_restore(client):
     assert restore_root.status_code == 200
 
 
-def test_items_favorites_stock_and_batch(client):
+def test_items_favorites_stock_and_batch(client, assert_item_search_document_current):
     headers = auth_headers(client)
     warehouse_id = create_warehouse(client, headers)
 
@@ -101,6 +101,21 @@ def test_items_favorites_stock_and_batch(client):
     assert item.status_code == 201
     assert item.json()["stock"] == 1
     item_id = item.json()["id"]
+    assert_item_search_document_current(item_id)
+
+    updated_item = client.patch(
+        f"/api/warehouses/{warehouse_id}/items/{item_id}",
+        json={
+            "name": "Taladro inalámbrico",
+            "description": "Batería recargable",
+            "tags": ["eléctrica"],
+            "aliases": ["drill inalámbrico"],
+            "physical_location": "Cajón superior",
+        },
+        headers=headers,
+    )
+    assert updated_item.status_code == 200
+    assert_item_search_document_current(item_id)
 
     fav = client.post(
         f"/api/warehouses/{warehouse_id}/items/{item_id}/favorite",
@@ -234,3 +249,20 @@ def test_box_recursive_items_include_home_payload(client):
     assert row["box_path_ids"] == [parent_box["id"], child_box["id"]]
     assert row["box_path"] == ["Herramientas", "Electricas"]
     assert row["box_is_inbound"] is False
+
+    for query in ("TOR", "to"):
+        filtered = client.get(
+            f"/api/warehouses/{warehouse_id}/boxes/{parent_box['id']}/items",
+            params={"q": query},
+            headers=headers,
+        )
+        assert filtered.status_code == 200
+        assert [candidate["id"] for candidate in filtered.json()] == [item["id"]]
+
+    description_only = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{parent_box['id']}/items",
+        params={"q": "bateria"},
+        headers=headers,
+    )
+    assert description_only.status_code == 200
+    assert description_only.json() == []

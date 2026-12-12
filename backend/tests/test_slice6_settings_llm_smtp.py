@@ -110,7 +110,7 @@ def test_smtp_test_returns_sanitized_delivery_error(client, monkeypatch):
     assert "secret-pass" not in response.text
 
 
-def test_llm_settings_and_reprocess_item(client, monkeypatch):
+def test_llm_settings_and_reprocess_item(client, monkeypatch, assert_item_search_document_current):
     from app.api.v1.endpoints import items as items_endpoint
     from app.api.v1.endpoints import settings as settings_endpoint
 
@@ -194,3 +194,4 @@ def test_llm_settings_and_reprocess_item(client, monkeypatch):
     assert reprocess.json()["item_id"] == item["id"]
     assert reprocess.json()["processed_fields"] == ["tags"]
     assert isinstance(reprocess.json()["tags"], list)
+    assert_item_search_document_current(item["id"])

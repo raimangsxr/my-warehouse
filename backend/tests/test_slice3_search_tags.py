@@ -1,3 +1,8 @@
+from sqlalchemy import text
+
+from app.db.session import engine
+
+
 def auth_headers(client):
     client.post(
         "/api/auth/signup",
@@ -142,6 +147,12 @@ def test_search_matches_all_terms_across_title_and_description(client):
         warehouse_id,
         {"box_id": box["id"], "name": "Panel LED", "description": "12W"},
     )
+    cross_field_candidate = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": box["id"], "name": "LED component", "tags": ["40W"]},
+    )
 
     for query in ("led 40w", "40w led"):
         response = client.get(
@@ -155,6 +166,82 @@ def test_search_matches_all_terms_across_title_and_description(client):
         assert ids[0] == title_match["id"]
         assert set(ids) == {title_match["id"], split_match["id"], description_match["id"]}
         assert partial_match["id"] not in ids
+        assert cross_field_candidate["id"] not in ids
+
+
+def test_search_falls_back_to_fields_when_projection_is_null(client):
+    headers = auth_headers(client)
+    warehouse_id = create_warehouse(client, headers)
+    box = create_box(client, headers, warehouse_id, "Garage")
+    legacy_item = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": box["id"], "name": "Unlabeled object", "description": "Original text"},
+    )
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE items SET description = 'legacy fallback token', "
+                "search_document = NULL WHERE id = :item_id"
+            ),
+            {"item_id": legacy_item["id"]},
+        )
+
+    response = client.get(
+        f"/api/warehouses/{warehouse_id}/items",
+        params={"q": "legacy fallback"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()] == [legacy_item["id"]]
+
+
+def test_search_keeps_favorite_and_zero_stock_filters(client):
+    headers = auth_headers(client)
+    warehouse_id = create_warehouse(client, headers)
+    box = create_box(client, headers, warehouse_id, "Garage")
+    favorite_item = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": box["id"], "name": "Workshop lamp"},
+    )
+    zero_stock_item = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": box["id"], "name": "Workshop lamp spare"},
+    )
+
+    favorite_response = client.post(
+        f"/api/warehouses/{warehouse_id}/items/{favorite_item['id']}/favorite",
+        json={"is_favorite": True},
+        headers=headers,
+    )
+    assert favorite_response.status_code == 200
+    zero_stock_response = client.post(
+        f"/api/warehouses/{warehouse_id}/items/{zero_stock_item['id']}/stock/adjust",
+        json={"delta": -1, "command_id": "search-zero-stock"},
+        headers=headers,
+    )
+    assert zero_stock_response.status_code == 200
+
+    favorites = client.get(
+        f"/api/warehouses/{warehouse_id}/items",
+        params={"q": "workshop lamp", "favorites_only": True},
+        headers=headers,
+    )
+    zero_stock = client.get(
+        f"/api/warehouses/{warehouse_id}/items",
+        params={"q": "workshop lamp", "stock_zero": True},
+        headers=headers,
+    )
+
+    assert [row["id"] for row in favorites.json()] == [favorite_item["id"]]
+    assert [row["id"] for row in zero_stock.json()] == [zero_stock_item["id"]]
 
 
 def test_search_ignores_vowel_accents_in_all_fields_and_preserves_enye(client):
