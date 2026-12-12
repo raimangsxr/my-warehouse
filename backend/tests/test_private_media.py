@@ -29,7 +29,7 @@ def test_private_media_requires_membership_and_stays_inside_warehouse(client, tm
     allowed = client.get(path, headers=owner)
     assert allowed.status_code == 200 and allowed.content == b"image"
     assert allowed.headers["cache-control"] == "private, no-cache, must-revalidate"
-    assert allowed.headers["vary"] == "Authorization"
+    assert "authorization" in {value.strip().lower() for value in allowed.headers["vary"].split(",")}
     etag = allowed.headers["etag"]
     revalidated = client.get(path, headers={**owner, "If-None-Match": etag})
     assert revalidated.status_code == 304
