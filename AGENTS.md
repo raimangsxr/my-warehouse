@@ -1,51 +1,40 @@
 # AGENTS.md — my-warehouse
 
-## Proyecto
+## Proyecto y método
 
-Aplicación de gestión de almacenes e inventario: FastAPI/Python, PostgreSQL, Angular/TypeScript, PWA, Docker Compose, GitHub Actions y Kubernetes. Inspecciona primero el código y la configuración relevantes.
+Aplicación de inventario con FastAPI, PostgreSQL, Angular, PWA, Docker Compose, GitHub Actions y Kubernetes. Inspecciona el código y la configuración relevantes antes de asumir detalles.
 
-## Especificación y cambios
+OpenSpec 2.3 es el único método SDD. `openspec/config.yaml` debe conservar `schema: spec-driven`; `openspec/specs/` contiene requisitos vigentes y `openspec/changes/` los changes activos y archivados. Usa las skills instaladas en `.agents/skills/openspec-*/`; no reintroduzcas Spec Kit, Orca ni otros ciclos de especificación.
 
-OpenSpec 2.3 es el único método SDD del repositorio. La configuración está en `openspec/config.yaml`; las especificaciones vigentes en `openspec/specs/`; los cambios activos y archivados en `openspec/changes/`. No reintroduzcas Spec Kit, Orca ni sistemas SDD paralelos.
+## Planificación y aprobación
 
-Para cambios funcionales no triviales:
-1. Explora si los requisitos o la causa no están claros.
-2. Propón un change con sus artefactos requeridos.
-3. Aplica solo si la implementación se solicitó o aprobó.
-4. Verifica los escenarios de aceptación y las pruebas.
-5. Sincroniza o archiva solo cuando corresponda y esté autorizado.
+Explora cuando los requisitos o la causa sean inciertos y propón un change para cambios funcionales no triviales. La aprobación funcional del propietario es necesaria antes de implementar una propuesta. Un hallazgo de auditoría o un change propuesto no autoriza su implementación. No edites specs canónicas fuera del ciclo OpenSpec. El mantenimiento documental que no cambia el comportamiento puede hacerse directamente.
 
-Usa los skills instalados en `.agents/skills/openspec-*/`. Una propuesta no modifica código; no cambies specs canónicas fuera del ciclo OpenSpec ni archives un change incompleto. Los hallazgos de auditoría son evidencia, no requisitos automáticos. La documentación y el mantenimiento explícitamente pedidos pueden hacerse directamente si no cambian el comportamiento observable.
+## Implementación de un change aprobado
 
-## Seguridad e integridad
+Cuando se solicite implementar un change ya aprobado, completa el ciclo de forma autónoma y sin pedir permisos intermedios:
 
-- Impón autorización en backend; valida membresía, rol y aislamiento de warehouse en cada operación protegida.
-- Trata media privada, tokens y datos personales como sensibles; evita exponerlos en logs.
-- Mantén en una transacción las mutaciones de inventario y sus registros de auditoría; considera concurrencia e idempotencia.
-- En borrados, preserva warehouses y cuentas no afectadas; evita cascadas no previstas y revisa compatibilidad de migraciones.
-- En sincronización offline conserva cursores, paginación y cambios; distingue fallos de conectividad de errores HTTP y aplica la misma autorización que en línea.
-- Mantén alineados los contratos FastAPI/TypeScript; gestiona estados de carga, error y autenticación; no caches respuestas privadas.
+1. Revisa `git status`, actualiza la referencia de `main` y prepara una rama adecuada desde ella si aún no existe. Preserva todos los cambios locales; no sobrescribas, descartes ni mezcles trabajo ajeno.
+2. Aplica el change con las skills OpenSpec, siguiendo propuesta, diseño, delta specs y tareas aprobadas. Completa las tareas y verifica los escenarios de aceptación.
+3. Ejecuta pruebas específicas durante el desarrollo, corrige fallos y revisa el diff completo. Examina autorización, aislamiento, concurrencia, integridad, migraciones y compatibilidad cuando correspondan.
+4. Continúa hasta cumplir los criterios de cierre. Si surge un conflicto material de diseño, actualiza el change antes de implementar otra solución; no amplíes el alcance en silencio.
 
-## Implementación y validación
+## Definición de terminado
 
-Sigue la arquitectura y convenciones existentes; limita el diff al alcance pedido. Añade o ajusta pruebas para el comportamiento cambiado, incluidos permisos y fallos relevantes. No elimines pruebas para hacer pasar una build.
+Una implementación está lista para PR cuando las tareas y escenarios OpenSpec están verificados, la revisión técnica no tiene bloqueantes, las pruebas relevantes y los gates locales aplicables pasan, y las pruebas críticas de integración se ejecutaron realmente sin skips silenciosos. Las delta specs deben estar sincronizadas, el change archivado y el diff aislado de cambios ajenos. No archives cambios incompletos.
 
-Consulta `.github/workflows/pr-quality-gates.yml` para los gates y versiones de CI. Ejecuta las comprobaciones aplicables; para un cambio funcional, incluye backend, frontend, build, Ruff cuando aplique, `openspec validate --all --strict` y `git diff --check`. `openspec list` muestra los changes activos. Informa resultados reales y cualquier validación que no pudo ejecutarse.
+Consulta `.github/workflows/pr-quality-gates.yml` para comandos y versiones. Ejecuta la validación final aplicable: backend, frontend, build, Ruff, `openspec validate --all --strict` y `git diff --check`. No repitas suites sin cambios relevantes. Registra resultados reales y las limitaciones de verificación.
 
-## Auditorías
+## Entrega de una implementación aprobada
 
-Informes actuales:
-- `docs/audits/2026-12-11/AUDIT-REPORT.md`
-- `docs/audits/2026-12-11/REMEDIATION-PLAN.md`
+La solicitud de implementar un change aprobado autoriza, por defecto, staging selectivo, commit convencional, push de la rama, PR hacia `main`, seguimiento de los quality gates de GitHub y corrección de fallos propios del PR. Sigue hasta que el PR esté listo para revisión. No hagas merge automático, publiques releases ni despliegues. Respeta cualquier petición expresa de una fase limitada o prohibición de commit, push o archivo. No fuerces push ni reescribas historial.
 
-Para remediar un hallazgo, revisa su evidencia, el change OpenSpec correspondiente y sus criterios. Implementa solo el alcance aprobado, agrega regresiones y registra riesgos residuales sin ampliar el trabajo.
+## Bloqueantes y límites
 
-## Git y autonomía
+Detente para obtener aprobación solo ante una nueva decisión funcional, un cambio incompatible de API o datos, riesgo de pérdida de información, modificaciones de infraestructura o producción, conflicto con trabajo local ajeno o un defecto importante que exija cambiar el alcance. No pidas permiso para tareas mecánicas, pruebas, revisiones o correcciones dentro del alcance aprobado. No accedas a datos de producción, credenciales ni secretos.
 
-Trabaja en la rama actual y revisa `git status` antes de cambios sustanciales. Conserva cambios existentes, archivos sin seguimiento y modificaciones de otras personas. Prepara un diff focalizado; no descartes trabajo ni hagas commits automáticamente.
+En código relevante, impón autorización y aislamiento de warehouse en backend; protege media y tokens; conserva transacciones, idempotencia y datos ajenos en operaciones de inventario; preserva cursores y cambios offline; distingue fallos de red de errores HTTP; alinea contratos FastAPI/TypeScript y evita caches privadas. Añade regresiones para cambios funcionales sin debilitar pruebas.
 
-Puedes leer, inspeccionar y ejecutar comprobaciones locales. No hagas push, merge, deploy, cambios de protección de ramas, operaciones destructivas de base de datos, acceso a producción/secretos, modificaciones de Kubernetes ni cambios incompatibles de API/datos sin autorización y plan aprobados. No fuerces push ni reescribas historial.
+## Auditorías y comunicación
 
-## Comunicación
-
-Comunica en español, de forma concisa. Al terminar, indica los cambios, requisitos o changes OpenSpec relacionados, validaciones y resultados, riesgos pendientes y decisiones que requieran intervención humana.
+Los informes en `docs/audits/` son documentación histórica: consúltalos cuando el trabajo derive de un hallazgo, no en cada tarea. Comunica avances relevantes en español sin interrumpir el trabajo. Al terminar, informa del PR y sus checks, cambios realizados, pruebas ejecutadas, riesgos y decisiones pendientes. No afirmes que una validación pasó sin evidencia.
