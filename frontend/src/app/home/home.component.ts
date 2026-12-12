@@ -103,7 +103,7 @@ type HomeViewMode = 'cards' | 'list';
               <mat-form-field class="grow">
                 <mat-label>Buscar artículo</mat-label>
                 <mat-icon matPrefix>search</mat-icon>
-                <input matInput formControlName="q" placeholder="nombre, tags, alias, ubicación" />
+                <input matInput formControlName="q" placeholder="título, descripción, tags, alias, ubicación" />
               </mat-form-field>
 
               <div class="quick-filter-pills" role="group" aria-label="Filtros rápidos">

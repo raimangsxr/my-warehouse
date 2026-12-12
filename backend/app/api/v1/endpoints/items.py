@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 import logging
+import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, func, select
@@ -114,12 +115,28 @@ def _box_path_from_map(boxes_by_id: dict[str, Box], box_id: str) -> list[str]:
     return path
 
 
+def _normalize_search_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFD", value.casefold())
+    normalized: list[str] = []
+    for character in decomposed:
+        if unicodedata.category(character) == "Mn":
+            if character == "\u0303" and normalized and normalized[-1] == "n":
+                normalized.append(character)
+            continue
+        normalized.append(character)
+    return "".join(normalized)
+
+
 def _search_relevance_score(item: Item, normalized_q: str, path_text: str) -> int:
-    name = item.name.lower()
-    aliases = [alias.lower() for alias in (item.aliases or [])]
-    tags = [tag.lower() for tag in (item.tags or [])]
-    description = (item.description or "").lower()
-    location = (item.physical_location or "").lower()
+    if not normalized_q:
+        return 0
+
+    name = _normalize_search_text(item.name)
+    aliases = [_normalize_search_text(alias) for alias in (item.aliases or [])]
+    tags = [_normalize_search_text(tag) for tag in (item.tags or [])]
+    description = _normalize_search_text(item.description or "")
+    location = _normalize_search_text(item.physical_location or "")
+    query_terms = normalized_q.split()
 
     if name == normalized_q:
         return 100
@@ -127,12 +144,16 @@ def _search_relevance_score(item: Item, normalized_q: str, path_text: str) -> in
         return 90
     if normalized_q in name:
         return 80
+    if len(query_terms) > 1 and all(term in name for term in query_terms):
+        return 75
     if any(alias == normalized_q or normalized_q in alias for alias in aliases):
         return 70
     if any(tag == normalized_q or normalized_q in tag for tag in tags):
         return 60
     if normalized_q in description or normalized_q in path_text or normalized_q in location:
         return 50
+    if all(term in name or term in description for term in query_terms):
+        return 55
     return 0
 
 
@@ -263,10 +284,10 @@ def list_items(
         ]
 
     if q and q.strip():
-        normalized_q = q.strip().lower()
+        normalized_q = _normalize_search_text(q.strip())
         ranked: list[tuple[int, Item]] = []
         for item in items:
-            path_text = " > ".join(path_cache[item.id]).lower()
+            path_text = _normalize_search_text(" > ".join(path_cache[item.id]))
             score = _search_relevance_score(item, normalized_q, path_text)
             if score > 0:
                 ranked.append((score, item))
