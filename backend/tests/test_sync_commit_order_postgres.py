@@ -1,4 +1,4 @@
-"""PostgreSQL integration tests; set TEST_POSTGRES_URL to run them."""
+"""PostgreSQL integration tests; TEST_POSTGRES_URL is required in CI."""
 
 import os
 import threading
@@ -21,11 +21,18 @@ from app.schemas.transfer import ExportBox, ExportWarehouse, WarehouseImportRequ
 from app.services.sync_log import append_change_log, wait_for_committed_change_log
 
 
-@pytest.fixture()
-def postgres_sync_tables():
+def postgres_test_url():
     url = os.getenv("TEST_POSTGRES_URL")
     if not url:
+        if os.getenv("CI") == "true":
+            pytest.fail("TEST_POSTGRES_URL is required in CI for PostgreSQL concurrency tests")
         pytest.skip("TEST_POSTGRES_URL is required for PostgreSQL concurrency tests")
+    return url
+
+
+@pytest.fixture()
+def postgres_sync_tables():
+    url = postgres_test_url()
     schema = f"sync_test_{uuid.uuid4().hex}"
     admin = create_engine(url)
     engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
@@ -52,9 +59,7 @@ def postgres_sync_tables():
 
 @pytest.fixture()
 def postgres_app_db():
-    url = os.getenv("TEST_POSTGRES_URL")
-    if not url:
-        pytest.skip("TEST_POSTGRES_URL is required for PostgreSQL concurrency tests")
+    url = postgres_test_url()
     schema = f"sync_app_test_{uuid.uuid4().hex}"
     admin = create_engine(url)
     engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
