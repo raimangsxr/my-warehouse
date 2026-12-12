@@ -59,6 +59,7 @@ class SyncPullResponse(BaseModel):
     changes: list[SyncChangeEntry]
     conflicts: list[SyncConflictResponse]
     last_seq: int
+    has_more: bool
 
 
 class SyncResolveRequest(BaseModel):

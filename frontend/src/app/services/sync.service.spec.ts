@@ -61,6 +61,73 @@ describe('SyncService', () => {
     expect(response.last_seq).toBe(42);
   });
 
+  it('drains pages in order and resumes from the confirmed cursor after failure', async () => {
+    const first = service.pull('wh-1');
+    await vi.waitFor(() => {
+      const req = httpMock.expectOne((request) => request.url.endsWith('/sync/pull'));
+      expect(req.request.params.get('since_seq')).toBe('0');
+      req.flush({ changes: [{ seq: 500 }], conflicts: [], last_seq: 500, has_more: true });
+    });
+    await vi.waitFor(() => {
+      const req = httpMock.expectOne((request) => request.url.endsWith('/sync/pull'));
+      expect(req.request.params.get('since_seq')).toBe('500');
+      req.flush({}, { status: 503, statusText: 'Unavailable' });
+    });
+    await expect(first).rejects.toBeTruthy();
+
+    const resumed = service.pull('wh-1');
+    await vi.waitFor(() => {
+      const req = httpMock.expectOne((request) => request.url.endsWith('/sync/pull'));
+      expect(req.request.params.get('since_seq')).toBe('500');
+      req.flush({ changes: [{ seq: 501 }], conflicts: [], last_seq: 501, has_more: false });
+    });
+    expect((await resumed).changes).toEqual([{ seq: 501 }]);
+  });
+
+  it('drains multiple pages and accepts a response without has_more', async () => {
+    const pending = service.pull('wh-1');
+    for (const [cursor, next, hasMore] of [[0, 500, true], [500, 1000, true], [1000, 1001, false]] as const) {
+      await vi.waitFor(() => {
+        const req = httpMock.expectOne((request) => request.url.endsWith('/sync/pull'));
+        expect(req.request.params.get('since_seq')).toBe(String(cursor));
+        req.flush({ changes: [{ seq: next }], conflicts: [], last_seq: next, has_more: hasMore });
+      });
+    }
+    expect((await pending).changes.map((change) => change['seq'])).toEqual([500, 1000, 1001]);
+
+    const oldBackend = service.pull('wh-1');
+    await vi.waitFor(() => {
+      const req = httpMock.expectOne((request) => request.url.endsWith('/sync/pull'));
+      expect(req.request.params.get('since_seq')).toBe('1001');
+      req.flush({ changes: [], conflicts: [], last_seq: 1001 });
+    });
+    expect((await oldBackend).has_more).toBeUndefined();
+    httpMock.expectNone((request) => request.url.endsWith('/sync/pull'));
+  });
+
+  it('limits one pull to ten pages and resumes on the next action', async () => {
+    const pending = service.pull('wh-1');
+    for (let page = 1; page <= 10; page++) {
+      await vi.waitFor(() => {
+        const req = httpMock.expectOne((request) => request.url.endsWith('/sync/pull'));
+        expect(req.request.params.get('since_seq')).toBe(String(page - 1));
+        req.flush({ changes: [{ seq: page }], conflicts: [], last_seq: page, has_more: true });
+      });
+    }
+    const result = await pending;
+    expect(result.has_more).toBe(true);
+    expect(result.changes).toHaveLength(10);
+    httpMock.expectNone((request) => request.url.endsWith('/sync/pull'));
+
+    const continuation = service.pull('wh-1');
+    await vi.waitFor(() => {
+      const req = httpMock.expectOne((request) => request.url.endsWith('/sync/pull'));
+      expect(req.request.params.get('since_seq')).toBe('10');
+      req.flush({ changes: [], conflicts: [], last_seq: 10, has_more: false });
+    });
+    await continuation;
+  });
+
   it('purgeWarehouse clears queued commands', async () => {
     await service.purgeWarehouse('wh-1');
     await service.enqueueCommand('wh-1', {
