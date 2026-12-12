@@ -56,6 +56,17 @@ El pipeline SHALL publicar imagenes backend/frontend etiquetadas con el tag de r
 - **WHEN** se publica una release
 - **THEN** ambas imagenes se distribuyen con las etiquetas documentadas y el flujo conserva el artefacto `release-tag`.
 
+### Requirement: Migraciones verificadas antes de publicar imágenes
+El pipeline de release SHALL comprobar que la cadena Alembic es coherente y que las migraciones pueden aplicarse a una base PostgreSQL efímera antes de publicar imágenes.
+
+#### Scenario: Migraciones válidas
+- **WHEN** la cadena de revisiones es coherente y el upgrade termina correctamente en PostgreSQL de prueba
+- **THEN** el workflow puede continuar a publicar imágenes.
+
+#### Scenario: Migración rota
+- **WHEN** la cadena tiene error o el upgrade falla en PostgreSQL de prueba
+- **THEN** el workflow falla antes de publicar cualquiera de las imágenes.
+
 ### Requirement: Version de frontend incorporada en build
 El pipeline SHALL proporcionar `APP_VERSION` con la version del release al build frontend e incorporarla en el bundle para reflejarla en la interfaz y la PWA.
 

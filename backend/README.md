@@ -15,6 +15,13 @@ cd backend
 uv run alembic upgrade head
 ```
 
+El workflow de release comprueba el historial Alembic y ejecuta `upgrade head` y
+`current --check-heads` en una base PostgreSQL 16 efímera. Esta validación también
+corre en PR; la publicación solo se ejecuta en releases y depende de su resultado.
+Esto verifica la cadena y la instalación desde una base vacía. No prueba la
+compatibilidad con datos legados de una base real; las pruebas de migración de
+backfill y la verificación previa al despliegue cubren ese caso por separado.
+
 ## Tests
 
 ```bash
