@@ -59,6 +59,81 @@ describe('BoxDetailComponent', () => {
     expect(localStorage.getItem('box_detail_view_mode')).toBe('list');
   });
 
+  it.each(['cards', 'list'] as const)('shows and pins item details from the %s view', async (viewMode) => {
+    const fixture = await createComponent();
+    const component = fixture.componentInstance;
+    const item = {
+      ...testItem({
+        id: `preview-${viewMode}`,
+        name: `Artículo ${viewMode}`,
+        photo_url: 'https://example.com/item.jpg',
+        stock: 0,
+        tags: ['muestra']
+      }),
+      box_path_ids: ['box-1']
+    };
+    component.items = [item];
+    component.viewMode = viewMode;
+    component.isMobileView = false;
+    fixture.detectChanges();
+
+    const avatar = fixture.nativeElement.querySelector('.product-avatar-clickable') as HTMLElement;
+    expect(avatar).toBeTruthy();
+    avatar.dispatchEvent(new MouseEvent('mouseenter'));
+    fixture.detectChanges();
+
+    expect(component.avatarPreviewItem?.id).toBe(item.id);
+    expect(component.avatarPreviewPinned).toBe(false);
+    expect(fixture.nativeElement.querySelector('.item-detail-name')?.textContent).toContain(item.name);
+    expect(fixture.nativeElement.querySelector('.item-detail-stock')?.textContent).toContain('Stock: 0');
+
+    (fixture.nativeElement.querySelector('.avatar-preview-panel') as HTMLElement).dispatchEvent(new MouseEvent('mouseenter'));
+    avatar.dispatchEvent(new MouseEvent('mouseleave'));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    fixture.detectChanges();
+    expect(component.avatarPreviewItem?.id).toBe(item.id);
+
+    avatar.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    expect(component.avatarPreviewPinned).toBe(true);
+    expect(fixture.nativeElement.querySelector('.avatar-preview-backdrop')).toBeTruthy();
+
+    (fixture.nativeElement.querySelector('.avatar-preview-backdrop') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(component.avatarPreviewItem).toBeNull();
+
+    avatar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    expect(component.avatarPreviewItem?.id).toBe(item.id);
+    expect(component.avatarPreviewPinned).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    expect(component.avatarPreviewItem).toBeNull();
+  });
+
+  it('opens the item detail modal on a mobile tap and closes it from the panel', async () => {
+    const fixture = await createComponent();
+    const component = fixture.componentInstance;
+    const item = { ...testItem({ id: 'preview-touch', photo_url: 'https://example.com/item.jpg' }), box_path_ids: ['box-1'] };
+    component.items = [item];
+    component.viewMode = 'cards';
+    component.isMobileView = true;
+    fixture.detectChanges();
+
+    const avatar = fixture.nativeElement.querySelector('.product-avatar-clickable') as HTMLElement;
+    avatar.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+
+    expect(component.avatarPreviewItem?.id).toBe(item.id);
+    expect(fixture.nativeElement.querySelector('.avatar-preview-panel')?.classList.contains('avatar-preview-modal')).toBe(true);
+    expect(fixture.nativeElement.querySelector('.item-detail-close')).toBeTruthy();
+
+    (fixture.nativeElement.querySelector('.item-detail-close') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.avatarPreviewItem).toBeNull();
+  });
+
   it('clears search and reloads items', async () => {
     const fixture = await createComponent();
     const component = fixture.componentInstance;

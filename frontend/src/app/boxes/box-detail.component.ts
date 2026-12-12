@@ -1,5 +1,4 @@
 import { CommonModule } from '@angular/common';
-import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -16,6 +15,7 @@ import { debounceTime, distinctUntilChanged, takeUntil } from 'rxjs/operators';
 
 import { generateUuid } from '../core/uuid';
 import { ItemCardComponent } from '../items/item-card.component';
+import { ItemDetailPreviewComponent } from '../items/item-detail-preview.component';
 import { ItemListComponent } from '../items/item-list.component';
 import { Box, BoxItem, BoxService } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
@@ -33,7 +33,6 @@ type DetailViewMode = 'cards' | 'list';
   standalone: true,
   imports: [
     CommonModule,
-    PrivateMediaDirective,
     FormsModule,
     ReactiveFormsModule,
     RouterLink,
@@ -46,6 +45,7 @@ type DetailViewMode = 'cards' | 'list';
     MatChipsModule,
     MatTooltipModule,
     ItemCardComponent,
+    ItemDetailPreviewComponent,
     ItemListComponent
   ],
   template: `
@@ -185,12 +185,12 @@ type DetailViewMode = 'cards' | 'list';
 
       <div
         class="avatar-preview-backdrop"
-        *ngIf="avatarPreviewUrl && avatarPreviewPinned"
+        *ngIf="avatarPreviewItem && avatarPreviewPinned"
         (click)="closeAvatarPreview(true)"
       ></div>
       <aside
         class="avatar-preview-panel"
-        *ngIf="avatarPreviewUrl"
+        *ngIf="avatarPreviewItem as previewItem"
         [ngStyle]="avatarPreviewStyle"
         [class.avatar-preview-pinned]="avatarPreviewPinned"
         [class.avatar-preview-modal]="avatarPreviewModal"
@@ -198,19 +198,11 @@ type DetailViewMode = 'cards' | 'list';
         (mouseleave)="onPreviewMouseLeave()"
         (click)="$event.stopPropagation()"
       >
-        <img [privateMedia]="avatarPreviewUrl" [alt]="'Vista ampliada de ' + avatarPreviewName" />
-        <div class="avatar-preview-modal-actions" *ngIf="avatarPreviewModal">
-          <button
-            mat-flat-button
-            color="primary"
-            type="button"
-            class="avatar-preview-close-large"
-            aria-label="Cerrar vista ampliada"
-            (click)="closeAvatarPreview(true)"
-          >
-            Cerrar
-          </button>
-        </div>
+        <app-item-detail-preview
+          [item]="previewItem"
+          [isModal]="avatarPreviewModal"
+          (close)="closeAvatarPreview(true)"
+        ></app-item-detail-preview>
       </aside>
     </div>
   `,
@@ -290,29 +282,6 @@ type DetailViewMode = 'cards' | 'list';
         flex-direction: column;
       }
 
-      .avatar-preview-panel img {
-        display: block;
-        width: 100%;
-        height: auto;
-        flex: 1 1 auto;
-        min-height: 0;
-        object-fit: contain;
-        border-radius: 10px;
-        background: #f4f7fb;
-      }
-
-      .avatar-preview-modal-actions {
-        margin-top: 12px;
-        display: flex;
-      }
-
-      .avatar-preview-close-large {
-        width: 100%;
-        min-height: 46px;
-        border-radius: 10px;
-        font-weight: 600;
-      }
-
       .avatar-preview-modal {
         left: 50% !important;
         top: 50% !important;
@@ -373,8 +342,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
   viewMode: DetailViewMode = 'cards';
   isMobileView = isNarrowViewport();
 
-  avatarPreviewUrl: string | null = null;
-  avatarPreviewName = '';
+  avatarPreviewItem: BoxItem | null = null;
   avatarPreviewPinned = false;
   avatarPreviewModal = false;
   avatarPreviewStyle: Record<string, string> = {};
@@ -595,7 +563,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     }
     event.preventDefault();
     event.stopPropagation();
-    if (this.avatarPreviewPinned && this.avatarPreviewUrl === item.photo_url) {
+    if (this.avatarPreviewPinned && this.avatarPreviewItem?.id === item.id) {
       this.closeAvatarPreview(true);
       return;
     }
@@ -608,7 +576,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     }
     event.preventDefault();
     event.stopPropagation();
-    if (this.avatarPreviewPinned && this.avatarPreviewUrl === item.photo_url) {
+    if (this.avatarPreviewPinned && this.avatarPreviewItem?.id === item.id) {
       this.closeAvatarPreview(true);
       return;
     }
@@ -631,8 +599,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     if (!force && this.avatarPreviewPinned) {
       return;
     }
-    this.avatarPreviewUrl = null;
-    this.avatarPreviewName = '';
+    this.avatarPreviewItem = null;
     this.avatarPreviewPinned = false;
     this.avatarPreviewModal = false;
     this.avatarPreviewStyle = {};
@@ -680,8 +647,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     const margin = 10;
 
     if (isTabletOrMobileViewport() || this.isMobileView || isCoarsePointerDevice()) {
-      this.avatarPreviewUrl = item.photo_url;
-      this.avatarPreviewName = item.name;
+      this.avatarPreviewItem = item;
       this.avatarPreviewPinned = true;
       this.avatarPreviewModal = true;
       this.avatarPreviewHovering = false;
@@ -698,8 +664,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     let top = rect.top + rect.height / 2 - panelHeight / 2;
     top = Math.max(margin, Math.min(top, window.innerHeight - panelHeight - margin));
 
-    this.avatarPreviewUrl = item.photo_url;
-    this.avatarPreviewName = item.name;
+    this.avatarPreviewItem = item;
     this.avatarPreviewPinned = pinned;
     this.avatarPreviewModal = false;
     this.avatarPreviewHovering = false;
