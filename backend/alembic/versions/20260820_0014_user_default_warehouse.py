@@ -16,6 +16,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    raise RuntimeError("intentional CI migration failure")
     with op.batch_alter_table("users") as batch_op:
         batch_op.add_column(
             sa.Column("default_warehouse_id", sa.String(length=36), nullable=True)
