@@ -40,6 +40,13 @@ describe('HomeComponent', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
+  it('explains which item text fields are searchable', async () => {
+    const fixture = await createHome();
+    const input: HTMLInputElement | null = fixture.nativeElement.querySelector('input[formControlName="q"]');
+
+    expect(input?.placeholder).toBe('título, descripción, tags, alias, ubicación');
+  });
+
   it('persists selected view mode in localStorage', async () => {
     const fixture = await createHome();
     const component = fixture.componentInstance;
