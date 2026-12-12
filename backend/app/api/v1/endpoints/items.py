@@ -75,6 +75,13 @@ def _stock_map(db: Session, item_ids: list[str]) -> dict[str, int]:
     return {item_id: int(stock) for item_id, stock in rows}
 
 
+def _is_duplicate_stock_command_error(exc: IntegrityError) -> bool:
+    constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+    if constraint_name is not None:
+        return constraint_name == "uq_stock_movements_item_command"
+    return "UNIQUE constraint failed: stock_movements.item_id, stock_movements.command_id" in str(exc.orig)
+
+
 def _favorite_set(db: Session, user_id: str, item_ids: list[str]) -> set[str]:
     if not item_ids:
         return set()
@@ -677,10 +684,6 @@ def adjust_stock(
             )
         )
         try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-        else:
             append_change_log(
                 db,
                 warehouse_id=warehouse_id,
@@ -699,6 +702,24 @@ def adjust_stock(
                 metadata={"delta": payload.delta},
             )
             db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            if not _is_duplicate_stock_command_error(exc):
+                raise
+            # A concurrent request may have committed the same command while we
+            # were inserting. Only that specific collision is an idempotent retry.
+            duplicate = db.scalar(
+                select(StockMovement.id).where(
+                    StockMovement.item_id == item_id,
+                    StockMovement.command_id == payload.command_id,
+                )
+            )
+            if duplicate is None:
+                raise
+        except Exception:
+            db.rollback()
+            raise
+        else:
             logger.info(
                 "Stock adjusted warehouse_id=%s item_id=%s user_id=%s delta=%s command_id=%s",
                 warehouse_id,
