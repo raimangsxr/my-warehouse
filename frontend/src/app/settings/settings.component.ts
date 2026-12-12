@@ -550,6 +550,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
       const pull = await this.syncService.pull(this.selectedWarehouseId);
       this.syncConflictsCount = pull.conflicts.length;
       this.syncLastSeq = pull.last_seq;
+      this.syncMessage = pull.has_more ? 'Quedan cambios pendientes. Pulsa «Refrescar estado» para continuar.' : '';
     } catch {
       this.syncError = 'No se pudo refrescar el estado de sync.';
     }
@@ -568,7 +569,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
       this.syncQueueCount = summary.queueCountAfter;
       this.syncConflictsCount = summary.conflicts;
       this.syncLastSeq = summary.lastSeq;
-      this.syncMessage = `Sync completado. Aplicados: ${summary.applied}, cola restante: ${summary.queueCountAfter}.`;
+      this.syncMessage = summary.hasMore
+        ? `Sync parcial. Aplicados: ${summary.applied}, cola restante: ${summary.queueCountAfter}. Quedan cambios pendientes; pulsa «Forzar sync» para continuar.`
+        : `Sync completado. Aplicados: ${summary.applied}, cola restante: ${summary.queueCountAfter}.`;
       this.notificationService.success(this.syncMessage);
     } catch {
       this.syncError = 'No se pudo ejecutar la sincronización.';

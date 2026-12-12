@@ -1,6 +1,13 @@
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.change_log import ChangeLog
+
+
+def wait_for_committed_change_log(db: Session) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        # SHARE conflicts with the ROW EXCLUSIVE lock held by uncommitted INSERTs.
+        db.execute(text("LOCK TABLE change_log IN SHARE MODE"))
 
 
 def append_change_log(

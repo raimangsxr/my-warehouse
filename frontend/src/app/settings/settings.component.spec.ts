@@ -150,6 +150,26 @@ describe('SettingsComponent', () => {
     expect(component.syncLoading).toBe(false);
   });
 
+  it('shows how to continue when a manual sync reaches the page limit', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    vi.spyOn(syncService, 'forceSync').mockResolvedValue({
+      queueCountBefore: 0,
+      queueCountAfter: 0,
+      applied: 0,
+      skipped: 0,
+      conflicts: 0,
+      lastSeq: 5000,
+      hasMore: true
+    });
+
+    await component.forceSync();
+    fixture.detectChanges();
+
+    expect(component.syncMessage).toContain('Quedan cambios pendientes');
+    expect(fixture.nativeElement.textContent).toContain('Forzar sync');
+  });
+
   it('imports warehouse JSON successfully', async () => {
     const fixture = await createSettings();
     const component = fixture.componentInstance;

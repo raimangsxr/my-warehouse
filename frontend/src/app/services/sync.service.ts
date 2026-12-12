@@ -48,6 +48,7 @@ interface SyncPullResponse {
   changes: Array<Record<string, unknown>>;
   conflicts: SyncConflict[];
   last_seq: number;
+  has_more?: boolean;
 }
 
 export interface SyncSummary {
@@ -57,6 +58,7 @@ export interface SyncSummary {
   skipped: number;
   conflicts: number;
   lastSeq: number;
+  hasMore?: boolean;
 }
 
 const DB_NAME = 'my-warehouse-offline';
@@ -64,6 +66,7 @@ const DB_VERSION = 1;
 const COMMANDS_STORE = 'commands';
 const META_STORE = 'meta';
 const CONFLICTS_STORE = 'conflicts';
+const MAX_PULL_PAGES = 10;
 
 @Injectable({ providedIn: 'root' })
 export class SyncService {
@@ -112,19 +115,27 @@ export class SyncService {
   }
 
   async pull(warehouseId: string): Promise<SyncPullResponse> {
-    const sinceSeq = await this.getSinceSeq(warehouseId);
-    const response = await firstValueFrom(
-      this.http.get<SyncPullResponse>(`${environment.apiBaseUrl}/sync/pull`, {
-        params: {
-          warehouse_id: warehouseId,
-          since_seq: String(sinceSeq),
-        },
-      })
-    );
-
-    await this.setSinceSeq(warehouseId, response.last_seq);
-    await this.replaceConflicts(warehouseId, response.conflicts);
-    return response;
+    let sinceSeq = await this.getSinceSeq(warehouseId);
+    const changes: SyncPullResponse['changes'] = [];
+    let response: SyncPullResponse;
+    for (let page = 0; page < MAX_PULL_PAGES; page++) {
+      response = await firstValueFrom(
+        this.http.get<SyncPullResponse>(`${environment.apiBaseUrl}/sync/pull`, {
+          params: {
+            warehouse_id: warehouseId,
+            since_seq: String(sinceSeq),
+          },
+        })
+      );
+      changes.push(...response.changes);
+      await this.replaceConflicts(warehouseId, response.conflicts);
+      await this.setSinceSeq(warehouseId, response.last_seq);
+      sinceSeq = response.last_seq;
+      if (!response.has_more) {
+        return { ...response, changes };
+      }
+    }
+    return { ...response!, changes };
   }
 
   async forceSync(warehouseId: string): Promise<SyncSummary> {
@@ -133,7 +144,7 @@ export class SyncService {
       return pushed;
     }
     const pulled = await this.pull(warehouseId);
-    return { ...pushed, conflicts: pulled.conflicts.length, lastSeq: pulled.last_seq };
+    return { ...pushed, conflicts: pulled.conflicts.length, lastSeq: pulled.last_seq, hasMore: pulled.has_more };
   }
 
   async pushQueue(warehouseId: string): Promise<SyncSummary> {

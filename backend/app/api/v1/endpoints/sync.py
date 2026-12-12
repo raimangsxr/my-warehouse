@@ -30,7 +30,7 @@ from app.schemas.sync import (
 )
 from app.services.box_codes import coerce_unique_short_code
 from app.services.stock import ensure_initial_stock_movement
-from app.services.sync_log import append_change_log
+from app.services.sync_log import append_change_log, wait_for_committed_change_log
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 logger = logging.getLogger(__name__)
@@ -598,13 +598,19 @@ def pull_changes(
         since_seq,
     )
     require_warehouse_administrator(warehouse_id, current_user=current_user, db=db)
+    user_id = current_user.id
 
+    wait_for_committed_change_log(db)
+
+    normalized_since_seq = max(0, since_seq)
     change_rows = db.scalars(
         select(ChangeLog)
-        .where(ChangeLog.warehouse_id == warehouse_id, ChangeLog.seq > since_seq)
+        .where(ChangeLog.warehouse_id == warehouse_id, ChangeLog.seq > normalized_since_seq)
         .order_by(ChangeLog.seq.asc())
-        .limit(500)
+        .limit(501)
     ).all()
+    has_more = len(change_rows) > 500
+    change_rows = change_rows[:500]
 
     conflict_rows = db.scalars(
         select(SyncConflict)
@@ -612,10 +618,7 @@ def pull_changes(
         .order_by(SyncConflict.created_at.asc())
     ).all()
 
-    last_seq = (
-        db.scalar(select(func.coalesce(func.max(ChangeLog.seq), 0)).where(ChangeLog.warehouse_id == warehouse_id))
-        or 0
-    )
+    last_seq = change_rows[-1].seq if change_rows else normalized_since_seq
 
     changes = [
         SyncChangeEntry(
@@ -635,14 +638,18 @@ def pull_changes(
         changes=changes,
         conflicts=[_serialize_conflict(row) for row in conflict_rows],
         last_seq=int(last_seq),
+        has_more=has_more,
     )
+    # Release the PostgreSQL SHARE lock as soon as the page is materialized.
+    db.rollback()
     logger.info(
-        "Sync pull completed warehouse_id=%s user_id=%s changes=%s conflicts=%s last_seq=%s",
+        "Sync pull completed warehouse_id=%s user_id=%s changes=%s conflicts=%s last_seq=%s has_more=%s",
         warehouse_id,
-        current_user.id,
+        user_id,
         len(response.changes),
         len(response.conflicts),
         response.last_seq,
+        response.has_more,
     )
     return response
 
