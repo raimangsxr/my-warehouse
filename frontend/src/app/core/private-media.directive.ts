@@ -4,6 +4,8 @@ import { Subscription } from 'rxjs';
 
 import { environment } from './environment';
 
+const PRIVATE_MEDIA_PATH = /^\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/((?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp|heic|heif))$/i;
+
 @Directive({ selector: 'img[privateMedia]', standalone: true })
 export class PrivateMediaDirective implements OnDestroy {
   private readonly http = inject(HttpClient);
@@ -27,16 +29,14 @@ export class PrivateMediaDirective implements OnDestroy {
       this.element.setAttribute('data-media-error', 'invalid');
       return;
     }
-    const apiOrigin = new URL(environment.apiBaseUrl, window.location.origin).origin;
-    if (
-      !photoUrl.pathname.startsWith('/media/') ||
-      (photoUrl.origin !== window.location.origin && photoUrl.origin !== apiOrigin)
-    ) {
+    const privateMediaPath = photoUrl.pathname.match(PRIVATE_MEDIA_PATH);
+    if (!privateMediaPath) {
       this.element.src = value;
       return;
     }
 
-    const url = `${environment.apiBaseUrl}/private-media/${photoUrl.pathname.slice('/media/'.length)}`;
+    const warehouseId = privateMediaPath[1].toLowerCase();
+    const url = `${environment.apiBaseUrl}/private-media/${warehouseId}/${privateMediaPath[2]}`;
     this.activePrivateUrl = url;
     this.schedulePrivateMediaLoad(url);
   }

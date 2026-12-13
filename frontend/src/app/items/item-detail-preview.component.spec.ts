@@ -8,6 +8,8 @@ import { testItem } from '../../testing/fixtures';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { ItemDetailPreviewComponent } from './item-detail-preview.component';
 
+const WAREHOUSE_ID = '11111111-1111-4111-8111-111111111111';
+
 describe('ItemDetailPreviewComponent', () => {
   afterEach(() => localStorage.removeItem('mw_access_token'));
 
@@ -27,12 +29,12 @@ describe('ItemDetailPreviewComponent', () => {
     localStorage.setItem('mw_access_token', 'media-test-token');
     URL.createObjectURL = vi.fn(() => 'blob:detail-photo');
     URL.revokeObjectURL = vi.fn();
-    const fixture = await createPreview(testItem({ photo_url: '/media/warehouse-a/detail.png' }), true);
+    const fixture = await createPreview(testItem({ photo_url: `/media/${WAREHOUSE_ID}/detail.png` }), true);
 
     const http = TestBed.inject(HttpTestingController);
     const image = fixture.nativeElement.querySelector('.item-detail-photo') as HTMLImageElement;
     expect(image.getAttribute('src')).toBeNull();
-    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/detail.png`);
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_ID}/detail.png`);
     expect(request.request.method).toBe('GET');
     expect(request.request.headers.get('Authorization')).toBe('Bearer media-test-token');
     request.flush(new Blob(['detail image'], { type: 'image/png' }));

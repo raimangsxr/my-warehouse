@@ -7,13 +7,36 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { environment } from './environment';
 import { PrivateMediaDirective } from './private-media.directive';
 
+const WAREHOUSE_A = '11111111-1111-4111-8111-111111111111';
+const WAREHOUSE_B = '22222222-2222-4222-8222-222222222222';
+const WAREHOUSE_C = '33333333-3333-4333-8333-333333333333';
+const BATCH_ID = '44444444-4444-4444-8444-444444444444';
+
+const PRIVATE_MEDIA_URL_CASES = [
+  {
+    description: 'historical URLs from a different host and protocol',
+    photoUrl: `https://legacy.example/media/${WAREHOUSE_A}/items/legacy.png`,
+    apiPath: `${WAREHOUSE_A}/items/legacy.png`
+  },
+  {
+    description: 'absolute URLs returned by new uploads',
+    photoUrl: `${environment.apiBaseUrl.replace(/\/api$/, '')}/media/${WAREHOUSE_B}/fresh.png`,
+    apiPath: `${WAREHOUSE_B}/fresh.png`
+  },
+  {
+    description: 'relative warehouse media paths',
+    photoUrl: `/media/${WAREHOUSE_C}/intake/${BATCH_ID}/photo.webp`,
+    apiPath: `${WAREHOUSE_C}/intake/${BATCH_ID}/photo.webp`
+  }
+];
+
 @Component({
   standalone: true,
   imports: [PrivateMediaDirective],
   template: '<img [privateMedia]="photo" alt="Foto" />'
 })
 class HostComponent {
-  photo = `${environment.apiBaseUrl.replace(/\/api$/, '')}/media/warehouse-a/photo.png`;
+  photo = `${environment.apiBaseUrl.replace(/\/api$/, '')}/media/${WAREHOUSE_A}/photo.png`;
 }
 
 @Component({
@@ -22,7 +45,7 @@ class HostComponent {
   template: '<img [privateMedia]="photo" alt="Foto" loading="lazy" />'
 })
 class LazyHostComponent {
-  photo = `${environment.apiBaseUrl.replace(/\/api$/, '')}/media/warehouse-a/photo.png`;
+  photo = `${environment.apiBaseUrl.replace(/\/api$/, '')}/media/${WAREHOUSE_A}/photo.png`;
 }
 
 class MockIntersectionObserver {
@@ -69,16 +92,16 @@ describe('PrivateMediaDirective', () => {
     const image = fixture.nativeElement.querySelector('img') as HTMLImageElement;
     expect(image.getAttribute('src')).toBeNull();
     expect(image.getAttribute('aria-busy')).toBe('true');
-    const firstRequest = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/photo.png`);
+    const firstRequest = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_A}/photo.png`);
     firstRequest.flush(new Blob(['image'], { type: 'image/png' }));
     expect(image.src).toContain('blob:private-photo');
     expect(image.hasAttribute('aria-busy')).toBe(false);
 
-    fixture.componentInstance.photo = '/media/warehouse-b/next.png';
+    fixture.componentInstance.photo = `/media/${WAREHOUSE_B}/next.png`;
     fixture.detectChanges();
     expect(revoke).toHaveBeenCalledWith('blob:private-photo');
     expect(image.getAttribute('src')).toBeNull();
-    http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-b/next.png`)
+    http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_B}/next.png`)
       .flush(new Blob(['next'], { type: 'image/png' }));
 
     fixture.componentInstance.photo = 'https://example.com/public.png';
@@ -94,7 +117,7 @@ describe('PrivateMediaDirective', () => {
     const fixture = TestBed.createComponent(HostComponent);
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
-    http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/photo.png`)
+    http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_A}/photo.png`)
       .flush(new Blob([]), { status: 403, statusText: 'Forbidden' });
     const image = fixture.nativeElement.querySelector('img') as HTMLImageElement;
     expect(image.getAttribute('data-media-error')).toBe('forbidden');
@@ -118,15 +141,36 @@ describe('PrivateMediaDirective', () => {
     URL.createObjectURL = vi.fn(() => 'blob:private-photo');
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(HostComponent);
-    fixture.componentInstance.photo = `${window.location.origin}/media/warehouse-a/legacy.png`;
+    fixture.componentInstance.photo = `${window.location.origin}/media/${WAREHOUSE_A}/legacy.png`;
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
 
     const image = fixture.nativeElement.querySelector('img') as HTMLImageElement;
-    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/legacy.png`);
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_A}/legacy.png`);
     request.flush(new Blob(['legacy image'], { type: 'image/png' }));
 
     expect(image.src).toContain('blob:private-photo');
+    http.expectNone((candidate) => /\/media\//.test(candidate.url));
+    fixture.destroy();
+    http.verify();
+  });
+
+  it.each(PRIVATE_MEDIA_URL_CASES)('routes $description through the private API', ({ photoUrl, apiPath }) => {
+    URL.createObjectURL = vi.fn(() => 'blob:private-photo');
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.componentInstance.photo = photoUrl;
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+
+    const image = fixture.nativeElement.querySelector('img') as HTMLImageElement;
+    expect(image.getAttribute('src')).toBeNull();
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/${apiPath}`);
+    expect(request.request.method).toBe('GET');
+    request.flush(new Blob(['private image'], { type: 'image/png' }));
+
+    expect(image.getAttribute('src')).toContain('blob:private-photo');
+    expect(image.getAttribute('src')).not.toContain('/media/');
     http.expectNone((candidate) => /\/media\//.test(candidate.url));
     fixture.destroy();
     http.verify();
@@ -146,9 +190,9 @@ describe('PrivateMediaDirective', () => {
     http.expectNone(() => true);
 
     firstObserver.enter();
-    const firstRequest = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/photo.png`);
+    const firstRequest = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_A}/photo.png`);
 
-    fixture.componentInstance.photo = '/media/warehouse-b/next.png';
+    fixture.componentInstance.photo = `/media/${WAREHOUSE_B}/next.png`;
     fixture.detectChanges();
     expect(firstRequest.cancelled).toBe(true);
     expect(firstObserver.disconnect).toHaveBeenCalled();
@@ -156,10 +200,10 @@ describe('PrivateMediaDirective', () => {
 
     const secondObserver = MockIntersectionObserver.instances[1];
     secondObserver.enter();
-    const secondRequest = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-b/next.png`);
+    const secondRequest = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_B}/next.png`);
     expect(secondRequest.cancelled).toBe(false);
 
-    fixture.componentInstance.photo = '/media/warehouse-c/final.png';
+    fixture.componentInstance.photo = `/media/${WAREHOUSE_C}/final.png`;
     fixture.detectChanges();
     expect(secondRequest.cancelled).toBe(true);
 
@@ -188,7 +232,7 @@ describe('PrivateMediaDirective', () => {
 
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
     window.dispatchEvent(new Event('online'));
-    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/photo.png`);
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_A}/photo.png`);
     request.flush(new Blob(['image'], { type: 'image/png' }));
     expect(image.src).toContain('blob:private-photo');
 

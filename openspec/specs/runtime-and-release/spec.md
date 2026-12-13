@@ -94,6 +94,11 @@ El pipeline SHALL proporcionar `APP_VERSION` con la version del release al build
 - **WHEN** se sirve el bundle y su manifiesto de Service Worker
 - **THEN** la interfaz y `appData.version` identifican el mismo tag de release.
 
+#### Scenario: Nueva version detectada por una PWA instalada
+- **GIVEN** una PWA instalada con una version anterior
+- **WHEN** se publica una nueva version frontend con su tag de release incrementado
+- **THEN** el bundle y `appData.version` usan ese tag nuevo y el Service Worker detecta la actualización disponible.
+
 ### Requirement: Produccion Kubernetes alineada con imagenes
 El despliegue Kubernetes SHALL reutilizar las imagenes publicadas, ejecutar migraciones fuera del proceso backend y enrutar la API, media y frontend mediante ingress.
 
