@@ -43,7 +43,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: backend
-          image: rromani/my-warehouse-backend:0.3.4
+          image: rromani/my-warehouse-backend:0.3.5
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

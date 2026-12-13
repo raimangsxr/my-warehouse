@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpInterceptorFn, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -6,9 +6,12 @@ import { provideRouter } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { vi } from 'vitest';
 
-export function provideCommonTestProviders(extra: Array<Provider | EnvironmentProviders> = []) {
+export function provideCommonTestProviders(
+  extra: Array<Provider | EnvironmentProviders> = [],
+  httpInterceptors: HttpInterceptorFn[] = []
+) {
   return [
-    provideHttpClient(),
+    provideHttpClient(withInterceptors(httpInterceptors)),
     provideHttpClientTesting(),
     {
       provide: MatSnackBar,

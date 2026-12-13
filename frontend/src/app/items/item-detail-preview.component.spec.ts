@@ -1,15 +1,20 @@
+import { HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { authInterceptor } from '../core/auth.interceptor';
+import { environment } from '../core/environment';
 import { testItem } from '../../testing/fixtures';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { ItemDetailPreviewComponent } from './item-detail-preview.component';
 
 describe('ItemDetailPreviewComponent', () => {
-  async function createPreview(item = testItem()) {
+  afterEach(() => localStorage.removeItem('mw_access_token'));
+
+  async function createPreview(item = testItem(), authenticated = false) {
     await TestBed.configureTestingModule({
       imports: [ItemDetailPreviewComponent],
-      providers: [...provideCommonTestProviders()]
+      providers: [...provideCommonTestProviders([], authenticated ? [authInterceptor] : [])]
     }).compileComponents();
 
     const fixture = TestBed.createComponent(ItemDetailPreviewComponent);
@@ -17,6 +22,27 @@ describe('ItemDetailPreviewComponent', () => {
     fixture.detectChanges();
     return fixture;
   }
+
+  it('loads historical item photos through the authenticated private media API', async () => {
+    localStorage.setItem('mw_access_token', 'media-test-token');
+    URL.createObjectURL = vi.fn(() => 'blob:detail-photo');
+    URL.revokeObjectURL = vi.fn();
+    const fixture = await createPreview(testItem({ photo_url: '/media/warehouse-a/detail.png' }), true);
+
+    const http = TestBed.inject(HttpTestingController);
+    const image = fixture.nativeElement.querySelector('.item-detail-photo') as HTMLImageElement;
+    expect(image.getAttribute('src')).toBeNull();
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/detail.png`);
+    expect(request.request.method).toBe('GET');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer media-test-token');
+    request.flush(new Blob(['detail image'], { type: 'image/png' }));
+
+    expect(image.src).toContain('blob:detail-photo');
+    expect(image.getAttribute('src')).not.toContain('/media/');
+    http.expectNone((candidate) => /\/media\//.test(candidate.url));
+    fixture.destroy();
+    http.verify();
+  });
 
   it('shows the photo and useful item fields, including zero stock', async () => {
     const fixture = await createPreview(

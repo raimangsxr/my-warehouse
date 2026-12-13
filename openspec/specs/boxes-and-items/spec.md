@@ -120,6 +120,11 @@ El sistema SHALL entregar las fotos almacenadas de un warehouse únicamente a us
 - **WHEN** un miembro vigente abre el artículo
 - **THEN** puede ver la foto sin migrar el archivo almacenado.
 
+#### Scenario: Cliente carga una URL histórica por la ruta privada
+- **GIVEN** un miembro vigente abre un artículo cuya foto usa una URL propia del warehouse bajo `/media/{warehouse_id}/...`
+- **WHEN** la tarjeta, fila o vista de detalle carga la foto
+- **THEN** el cliente solicita los bytes por `/api/private-media/{warehouse_id}/...` con la sesión vigente, muestra la imagen y no solicita el binario directamente por `/media/...`.
+
 #### Scenario: Anónimo solicita foto
 - **WHEN** una persona sin sesión solicita una foto privada
 - **THEN** el servidor deniega el contenido.
