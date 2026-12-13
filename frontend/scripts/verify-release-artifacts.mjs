@@ -16,13 +16,22 @@ export function verifyReleaseArtifacts(root, expectedVersion) {
     throw new Error(`Frontend source version does not match release tag ${expectedVersion}.`);
   }
 
-  const browserDirectory = join(root, 'dist/my-warehouse/browser');
-  const ngswManifest = JSON.parse(readFileSync(join(browserDirectory, 'ngsw.json'), 'utf8'));
-  if (ngswManifest.appData?.version !== expectedVersion) {
-    throw new Error(
-      `Built Service Worker version ${ngswManifest.appData?.version ?? '(missing)'} does not match ${expectedVersion}.`
-    );
+  return verifyBrowserReleaseArtifacts(join(root, 'dist/my-warehouse/browser'), expectedVersion);
+}
+
+export function assertReleaseVersions(expectedVersion, artifactVersions) {
+  for (const [artifact, actualVersion] of Object.entries(artifactVersions)) {
+    if (actualVersion !== expectedVersion) {
+      throw new Error(
+        `${artifact} version ${actualVersion ?? '(missing)'} does not match release tag ${expectedVersion}.`
+      );
+    }
   }
+}
+
+export function verifyBrowserReleaseArtifacts(browserDirectory, expectedVersion) {
+  const ngswManifest = JSON.parse(readFileSync(join(browserDirectory, 'ngsw.json'), 'utf8'));
+  assertReleaseVersions(expectedVersion, { 'Built Service Worker': ngswManifest.appData?.version });
 
   const bundles = collectJavaScriptFiles(browserDirectory).map((path) => readFileSync(path, 'utf8'));
   if (!bundles.length) throw new Error('Production frontend bundle was not generated.');

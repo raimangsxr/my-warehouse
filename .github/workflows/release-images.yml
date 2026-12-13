@@ -93,24 +93,34 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and push backend image
+      - name: Set up Node.js for image verification
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build backend image for preflight
         uses: docker/build-push-action@v6
         with:
           context: backend
-          push: true
+          push: false
+          load: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.BACKEND_IMAGE }}:${{ github.event.release.tag_name }}
             ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.BACKEND_IMAGE }}:latest
           build-args: |
             PYTHON_VERSION=3.12-slim
+            APP_VERSION=${{ github.event.release.tag_name }}
+          labels: |
+            org.opencontainers.image.version=${{ github.event.release.tag_name }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
-      - name: Build and push frontend image
+      - name: Build frontend image for preflight
         uses: docker/build-push-action@v6
         with:
           context: frontend
-          push: true
+          push: false
+          load: true
           target: prod
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE }}:${{ github.event.release.tag_name }}
@@ -120,8 +130,28 @@ jobs:
             APP_VERSION=${{ github.event.release.tag_name }}
             NODE_IMAGE=node:22-alpine
             NGINX_IMAGE=nginxinc/nginx-unprivileged:1.27-alpine
+          labels: |
+            org.opencontainers.image.version=${{ github.event.release.tag_name }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Verify release images before publishing
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          BACKEND_IMAGE_REF: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.BACKEND_IMAGE }}:${{ github.event.release.tag_name }}
+          FRONTEND_IMAGE_REF: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE }}:${{ github.event.release.tag_name }}
+        run: bash .github/scripts/preflight-release-images.sh "$BACKEND_IMAGE_REF" "$FRONTEND_IMAGE_REF" "$RELEASE_TAG"
+
+      - name: Push validated release images
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          BACKEND_IMAGE_REPOSITORY: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.BACKEND_IMAGE }}
+          FRONTEND_IMAGE_REPOSITORY: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE }}
+        run: |
+          docker push "$BACKEND_IMAGE_REPOSITORY:$RELEASE_TAG"
+          docker push "$BACKEND_IMAGE_REPOSITORY:latest"
+          docker push "$FRONTEND_IMAGE_REPOSITORY:$RELEASE_TAG"
+          docker push "$FRONTEND_IMAGE_REPOSITORY:latest"
 
       - name: Publish release tag artifact
         run: |

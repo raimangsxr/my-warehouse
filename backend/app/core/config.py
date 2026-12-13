@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "my-warehouse-api"
+    app_version: str = "dev"
     api_prefix: str = "/api"
     database_url: str = "sqlite:///./my_warehouse.db"
     jwt_secret: str = "change-me"

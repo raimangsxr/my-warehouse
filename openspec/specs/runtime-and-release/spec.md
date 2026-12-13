@@ -56,6 +56,17 @@ El pipeline SHALL publicar imagenes backend/frontend etiquetadas con el tag de r
 - **WHEN** se publica una release
 - **THEN** ambas imagenes se distribuyen con las etiquetas documentadas y el flujo conserva el artefacto `release-tag`.
 
+### Requirement: Versión de release del backend consultable
+El backend SHALL exponer `GET /version` sin autenticación y devolver en `version` el valor de `APP_VERSION` incorporado en su imagen. Cuando no se proporcione una versión de release, el valor será `dev`.
+
+#### Scenario: Backend ejecutándose desde una release
+- **WHEN** una imagen construida para la release `0.9.1` atiende `GET /version`
+- **THEN** la respuesta contiene `"version": "0.9.1"`
+
+#### Scenario: Backend local sin versión de release
+- **WHEN** el backend se ejecuta sin un valor `APP_VERSION` de release
+- **THEN** `GET /version` devuelve `"version": "dev"`
+
 ### Requirement: Bump de manifiestos solo tras un release exitoso
 El workflow de actualización de manifiestos SHALL ejecutarse solo cuando `Release Images` finalice correctamente a partir de un evento de release.
 
