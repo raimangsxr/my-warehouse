@@ -10,6 +10,8 @@ import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { ItemListComponent } from './item-list.component';
 
+const WAREHOUSE_ID = '11111111-1111-4111-8111-111111111111';
+
 describe('ItemListComponent', () => {
   afterEach(() => {
     localStorage.removeItem('mw_access_token');
@@ -38,12 +40,12 @@ describe('ItemListComponent', () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     URL.createObjectURL = vi.fn(() => 'blob:list-photo');
     URL.revokeObjectURL = vi.fn();
-    const fixture = await createList(testItem({ id: 'item-1', photo_url: '/media/warehouse-a/list.png' }), true);
+    const fixture = await createList(testItem({ id: 'item-1', photo_url: `/media/${WAREHOUSE_ID}/list.png` }), true);
 
     const http = TestBed.inject(HttpTestingController);
     const image = fixture.nativeElement.querySelector('.table-avatar img') as HTMLImageElement;
     expect(image.getAttribute('src')).toBeNull();
-    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/list.png`);
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_ID}/list.png`);
     expect(request.request.method).toBe('GET');
     expect(request.request.headers.get('Authorization')).toBe('Bearer media-test-token');
     request.flush(new Blob(['list image'], { type: 'image/png' }));
