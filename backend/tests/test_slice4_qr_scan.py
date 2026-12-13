@@ -1,6 +1,7 @@
+from sqlalchemy.orm import Session
+
 from app.db.session import engine
 from app.models.box import Box
-from sqlalchemy.orm import Session
 
 
 def signup_and_login(client, email: str) -> dict[str, str]:

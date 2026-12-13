@@ -1,9 +1,8 @@
+import time
 from base64 import b64decode
 from pathlib import Path
-import time
 
 from app.core.config import settings
-
 
 SAMPLE_IMAGE_DATA_URL = (
     "data:image/png;base64,"

@@ -11,7 +11,6 @@ import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
-
 BACKEND_DIR = Path(__file__).parents[1]
 
 

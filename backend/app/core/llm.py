@@ -1,7 +1,6 @@
 from collections.abc import Sequence
 from typing import Literal, cast
 
-
 GeminiModelId = Literal[
     "gemini-3.1-flash-lite",
     "gemini-3-flash",

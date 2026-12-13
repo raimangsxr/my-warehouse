@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from test_sync_commit_order_postgres import create_pull_identity
 
 from app.api.v1.endpoints.items import adjust_stock
 from app.models.activity_event import ActivityEvent
@@ -15,7 +16,6 @@ from app.models.item import Item
 from app.models.stock_movement import StockMovement
 from app.models.user import User
 from app.schemas.item import StockAdjustRequest
-from test_sync_commit_order_postgres import create_pull_identity
 
 pytest_plugins = ("test_sync_commit_order_postgres",)
 

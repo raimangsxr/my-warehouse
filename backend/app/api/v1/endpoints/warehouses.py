@@ -1,6 +1,6 @@
-from datetime import timedelta
 import logging
 import secrets
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
@@ -18,9 +18,9 @@ from app.models.box import Box
 from app.models.intake_batch import IntakeBatch
 from app.models.item import Item
 from app.models.membership import (
-    Membership,
     WAREHOUSE_ROLE_ADMINISTRATOR,
     WAREHOUSE_ROLE_CONTRIBUTOR,
+    Membership,
 )
 from app.models.smtp_setting import SMTPSetting
 from app.models.stock_movement import StockMovement
@@ -50,8 +50,8 @@ from app.services.sync_log import append_change_log
 from app.services.warehouse_delete import (
     WarehouseDeletionFailedError,
     assert_can_delete_warehouse,
-    delete_warehouse as delete_warehouse_service,
 )
+from app.services.warehouse_delete import delete_warehouse as delete_warehouse_service
 from app.utils.datetime import ensure_utc, utcnow
 
 router = APIRouter(prefix="/warehouses", tags=["warehouses"])

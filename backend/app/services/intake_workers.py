@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import logging
 import threading
 import time
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 _BATCH_IDLE_WAIT_SECONDS = 1.0
 _WORKERS_LOCK = threading.Lock()
-_ACTIVE_WORKERS: dict[str, "BatchWorkerHandle"] = {}
+_ACTIVE_WORKERS: dict[str, BatchWorkerHandle] = {}
 
 
 @dataclass

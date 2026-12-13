@@ -1,5 +1,5 @@
-from datetime import UTC, datetime
 import logging
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import and_, delete, false, func, or_, select
@@ -29,8 +29,8 @@ from app.schemas.item import (
 )
 from app.services.activity import record_activity
 from app.services.llm_enrichment import generate_item_draft_from_photo, generate_tags_and_aliases
-from app.services.secret_store import decrypt_secret
 from app.services.search import normalize_search_text as _normalize_search_text
+from app.services.secret_store import decrypt_secret
 from app.services.stock import ensure_initial_stock_movement
 from app.services.sync_log import append_change_log
 

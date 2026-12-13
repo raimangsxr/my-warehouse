@@ -1,6 +1,6 @@
-from datetime import UTC, datetime
 import logging
 import secrets
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
@@ -491,7 +491,7 @@ def move_box(
     if payload.new_parent_box_id:
         _get_box(db, warehouse_id, payload.new_parent_box_id)
 
-    boxes, children = _build_box_maps(db, warehouse_id)
+    _boxes, children = _build_box_maps(db, warehouse_id)
     descendants = _collect_descendant_ids(box_id, children)
     if payload.new_parent_box_id and payload.new_parent_box_id in descendants:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot move box into a descendant")

@@ -3,11 +3,11 @@ from urllib.parse import urlparse
 
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
+from test_slice9_item_photo_draft import create_warehouse, signup_and_login
 
 from app.core.config import settings
 from app.db.session import engine
 from app.models.membership import Membership
-from test_slice9_item_photo_draft import create_warehouse, signup_and_login
 
 
 def test_private_media_requires_membership_and_stays_inside_warehouse(client, tmp_path, monkeypatch):

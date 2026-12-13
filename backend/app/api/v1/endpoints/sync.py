@@ -1,13 +1,17 @@
-from datetime import UTC, datetime
 import logging
 import secrets
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_warehouse_administrator, require_warehouse_membership
+from app.api.deps import (
+    get_current_user,
+    require_warehouse_administrator,
+    require_warehouse_membership,
+)
 from app.db.session import get_db
 from app.models.box import Box
 from app.models.change_log import ChangeLog
