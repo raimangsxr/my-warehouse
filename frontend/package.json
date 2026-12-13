@@ -4,8 +4,9 @@
   "private": true,
   "scripts": {
     "start": "ng serve",
-    "build": "ng build",
-    "test": "NODE_OPTIONS=--no-experimental-webstorage ng test"
+    "build": "node scripts/build-app.mjs",
+    "test": "NODE_OPTIONS=--no-experimental-webstorage ng test",
+    "test:release-version": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
     "@angular/animations": "^20.0.0",

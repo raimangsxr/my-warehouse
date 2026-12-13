@@ -39,11 +39,11 @@ ARG BUILD_CONFIGURATION=production
 ARG APP_VERSION=dev
 
 ENV APP_VERSION=$APP_VERSION
+ENV BUILD_CONFIGURATION=$BUILD_CONFIGURATION
 
 COPY . .
 
-RUN node scripts/write-app-version.mjs \
- && npm run build -- --configuration ${BUILD_CONFIGURATION}
+RUN npm run build
 
 # -------------------------
 # Production with Nginx

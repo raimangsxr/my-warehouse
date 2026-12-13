@@ -27,11 +27,11 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ github.event.workflow_run.id }}
 
-      - name: Read and normalise release tag
+      - name: Read release tag
         id: tag
         run: |
           RAW=$(cat release-info/tag.txt | tr -d '\n')
-          VERSION="${RAW#v}"
+          VERSION="${RAW}"
           echo "raw=${RAW}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Release tag: ${RAW} (manifest version: ${VERSION})"

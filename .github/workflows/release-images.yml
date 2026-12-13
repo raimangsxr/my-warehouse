@@ -72,6 +72,9 @@ jobs:
       - name: Run frontend tests
         run: npm --prefix frontend run test -- --configuration=ci
 
+      - name: Test release version injection
+        run: npm --prefix frontend run test:release-version
+
   build-and-push:
     name: Build and push release images
     needs: validate

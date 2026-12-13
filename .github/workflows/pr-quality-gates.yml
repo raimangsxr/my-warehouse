@@ -63,6 +63,9 @@ jobs:
       - name: Run frontend tests
         run: npm --prefix frontend run test -- --configuration=ci
 
+      - name: Test release version injection
+        run: npm --prefix frontend run test:release-version
+
   frontend-build:
     name: Frontend build
     runs-on: ubuntu-latest

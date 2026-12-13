@@ -1,27 +1,54 @@
+import { HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { authInterceptor } from '../core/auth.interceptor';
+import { environment } from '../core/environment';
 import { testItem } from '../../testing/fixtures';
 import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { ItemCardComponent } from './item-card.component';
 
 describe('ItemCardComponent', () => {
-  async function createCard() {
+  afterEach(() => localStorage.removeItem('mw_access_token'));
+
+  async function createCard(item = testItem(), authenticated = false) {
     await TestBed.configureTestingModule({
       imports: [ItemCardComponent],
       providers: [
         provideRouter([]),
-        ...provideCommonTestProviders(),
+        ...provideCommonTestProviders([], authenticated ? [authInterceptor] : []),
         { provide: ActivatedRoute, useValue: createActivatedRouteMock() }
       ]
     }).compileComponents();
 
     const fixture = TestBed.createComponent(ItemCardComponent);
-    fixture.componentInstance.item = testItem();
+    fixture.componentInstance.item = item;
     return fixture;
   }
+
+  it('loads historical item photos through the authenticated private media API', async () => {
+    localStorage.setItem('mw_access_token', 'media-test-token');
+    URL.createObjectURL = vi.fn(() => 'blob:card-photo');
+    URL.revokeObjectURL = vi.fn();
+    const fixture = await createCard(testItem({ photo_url: '/media/warehouse-a/card.png' }), true);
+    fixture.detectChanges();
+
+    const http = TestBed.inject(HttpTestingController);
+    const image = fixture.nativeElement.querySelector('.product-avatar img') as HTMLImageElement;
+    expect(image.getAttribute('src')).toBeNull();
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/card.png`);
+    expect(request.request.method).toBe('GET');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer media-test-token');
+    request.flush(new Blob(['card image'], { type: 'image/png' }));
+
+    expect(image.src).toContain('blob:card-photo');
+    expect(image.getAttribute('src')).not.toContain('/media/');
+    http.expectNone((candidate) => /\/media\//.test(candidate.url));
+    fixture.destroy();
+    http.verify();
+  });
 
   it('should create', async () => {
     const fixture = await createCard();

@@ -114,6 +114,24 @@ describe('PrivateMediaDirective', () => {
     fixture.destroy();
   });
 
+  it('translates absolute historical URLs from the app origin to the private API', () => {
+    URL.createObjectURL = vi.fn(() => 'blob:private-photo');
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.componentInstance.photo = `${window.location.origin}/media/warehouse-a/legacy.png`;
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+
+    const image = fixture.nativeElement.querySelector('img') as HTMLImageElement;
+    const request = http.expectOne(`${environment.apiBaseUrl}/private-media/warehouse-a/legacy.png`);
+    request.flush(new Blob(['legacy image'], { type: 'image/png' }));
+
+    expect(image.src).toContain('blob:private-photo');
+    http.expectNone((candidate) => /\/media\//.test(candidate.url));
+    fixture.destroy();
+    http.verify();
+  });
+
   it('waits for lazy private images to intersect and cancels observers and requests on change', () => {
     MockIntersectionObserver.instances = [];
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
