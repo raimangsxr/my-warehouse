@@ -26,7 +26,7 @@ def create_box(client, headers, warehouse_id: str, name: str) -> str:
     return res.json()["id"]
 
 
-def test_export_import_roundtrip_between_warehouses(client):
+def test_export_import_roundtrip_between_warehouses(client, assert_item_search_document_current):
     headers = signup_and_login(client, "slice8-transfer@example.com")
 
     source_warehouse_id = create_warehouse(client, headers, "Source")
@@ -34,7 +34,14 @@ def test_export_import_roundtrip_between_warehouses(client):
 
     created_item = client.post(
         f"/api/warehouses/{source_warehouse_id}/items",
-        json={"box_id": source_box_id, "name": "LED Bulb", "description": "E27"},
+        json={
+            "box_id": source_box_id,
+            "name": "LED Bulb",
+            "description": "E27",
+            "physical_location": "Shelf 4",
+            "tags": ["lighting"],
+            "aliases": ["lamp"],
+        },
         headers=headers,
     )
     assert created_item.status_code == 201
@@ -74,6 +81,8 @@ def test_export_import_roundtrip_between_warehouses(client):
     assert len(items_body) == 1
     assert items_body[0]["name"] == "LED Bulb"
     assert items_body[0]["stock"] == 2
+    target_item_id = items_body[0]["id"]
+    assert_item_search_document_current(target_item_id)
 
     target_boxes = client.get(f"/api/warehouses/{target_warehouse_id}/boxes/tree", headers=headers)
     assert target_boxes.status_code == 200

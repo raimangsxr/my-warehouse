@@ -47,6 +47,29 @@ describe('HomeComponent', () => {
     expect(input?.placeholder).toBe('título, descripción, tags, alias, ubicación');
   });
 
+  it('cancels a pending search when a newer query is entered', async () => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+
+    component.filtersForm.controls.q.setValue('slow query');
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    const slowRequest = httpMock.expectOne(
+      (request) => request.url.includes('/items') && request.params.get('q') === 'slow query'
+    );
+
+    component.filtersForm.controls.q.setValue('latest query');
+    expect(slowRequest.cancelled).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+
+    const latestRequest = httpMock.expectOne(
+      (request) => request.url.includes('/items') && request.params.get('q') === 'latest query'
+    );
+    const latestItem = testItem({ id: 'latest-search-result', name: 'Latest result' });
+    latestRequest.flush([latestItem]);
+
+    expect(component.items.map((item) => item.id)).toEqual([latestItem.id]);
+  });
+
   it('persists selected view mode in localStorage', async () => {
     const fixture = await createHome();
     const component = fixture.componentInstance;

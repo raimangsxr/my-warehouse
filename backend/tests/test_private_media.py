@@ -28,9 +28,18 @@ def test_private_media_requires_membership_and_stays_inside_warehouse(client, tm
     assert client.get(path, headers=outsider).status_code == 403
     allowed = client.get(path, headers=owner)
     assert allowed.status_code == 200 and allowed.content == b"image"
-    assert allowed.headers["cache-control"] == "private, no-store"
-    assert allowed.headers["vary"] == "Authorization"
+    assert allowed.headers["cache-control"] == "private, no-cache, must-revalidate"
+    assert "authorization" in {value.strip().lower() for value in allowed.headers["vary"].split(",")}
+    etag = allowed.headers["etag"]
+    revalidated = client.get(path, headers={**owner, "If-None-Match": etag})
+    assert revalidated.status_code == 304
+    assert revalidated.content == b""
+    assert revalidated.headers["etag"] == etag
+    assert revalidated.headers["cache-control"] == "private, no-cache, must-revalidate"
     assert client.get(path.replace(warehouse_id, other_id), headers=outsider).status_code == 404
+    legacy = client.get(old_path, headers=owner)
+    assert legacy.status_code == 404
+    assert legacy.headers["cache-control"] == "private, no-store"
 
     variant_dir = tmp_path / warehouse_id / "items" / "variants"
     variant_dir.mkdir(parents=True)
@@ -39,8 +48,18 @@ def test_private_media_requires_membership_and_stays_inside_warehouse(client, tm
         f"/api/private-media/{warehouse_id}/items/variants/thumb.png", headers=owner,
     )
     assert variant.status_code == 200 and variant.content == b"thumbnail"
+    variant_path = f"/api/private-media/{warehouse_id}/items/variants/thumb.png"
+    old_variant_etag = variant.headers["etag"]
+    (variant_dir / "thumb.png").write_bytes(b"updated thumbnail")
+    updated_variant = client.get(
+        variant_path,
+        headers={**owner, "If-None-Match": old_variant_etag},
+    )
+    assert updated_variant.status_code == 200
+    assert updated_variant.content == b"updated thumbnail"
+    assert updated_variant.headers["etag"] != old_variant_etag
     assert client.get(
-        f"/api/private-media/{warehouse_id}/items/variants/thumb.png", headers=outsider,
+        variant_path, headers=outsider,
     ).status_code == 403
     outside = tmp_path / "outside.png"
     outside.write_bytes(b"outside")
@@ -50,6 +69,12 @@ def test_private_media_requires_membership_and_stays_inside_warehouse(client, tm
     ).status_code == 404
 
     filename = Path(old_path).name
+    missing = client.get(
+        f"/api/private-media/{warehouse_id}/missing.png",
+        headers=owner,
+    )
+    assert missing.status_code == 404
+    assert missing.headers["cache-control"] == "private, no-store"
     for candidate in (
         f"/api/private-media/{warehouse_id}/missing.png",
         f"/api/private-media/{warehouse_id}/items/%2e%2e/{filename}",
@@ -61,7 +86,7 @@ def test_private_media_requires_membership_and_stays_inside_warehouse(client, tm
     with Session(engine) as db:
         db.execute(delete(Membership).where(Membership.warehouse_id == warehouse_id))
         db.commit()
-    revoked = client.get(path, headers=owner)
+    revoked = client.get(path, headers={**owner, "If-None-Match": etag})
     assert revoked.status_code == 403
     assert revoked.headers["cache-control"] == "private, no-store"
 

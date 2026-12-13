@@ -1,9 +1,8 @@
 from datetime import UTC, datetime
 import logging
-import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -31,6 +30,7 @@ from app.schemas.item import (
 from app.services.activity import record_activity
 from app.services.llm_enrichment import generate_item_draft_from_photo, generate_tags_and_aliases
 from app.services.secret_store import decrypt_secret
+from app.services.search import normalize_search_text as _normalize_search_text
 from app.services.stock import ensure_initial_stock_movement
 from app.services.sync_log import append_change_log
 
@@ -115,18 +115,6 @@ def _box_path_from_map(boxes_by_id: dict[str, Box], box_id: str) -> list[str]:
     return path
 
 
-def _normalize_search_text(value: str) -> str:
-    decomposed = unicodedata.normalize("NFD", value.casefold())
-    normalized: list[str] = []
-    for character in decomposed:
-        if unicodedata.category(character) == "Mn":
-            if character == "\u0303" and normalized and normalized[-1] == "n":
-                normalized.append(character)
-            continue
-        normalized.append(character)
-    return "".join(normalized)
-
-
 def _search_relevance_score(item: Item, normalized_q: str, path_text: str) -> int:
     if not normalized_q:
         return 0
@@ -155,6 +143,20 @@ def _search_relevance_score(item: Item, normalized_q: str, path_text: str) -> in
     if all(term in name or term in description for term in query_terms):
         return 55
     return 0
+
+
+def _search_candidate_filter(normalized_q: str, matching_box_ids: set[str]):
+    terms = normalized_q.split()
+    if not terms:
+        return false()
+
+    document_matches = and_(
+        *(Item.search_document.contains(term, autoescape=True) for term in terms)
+    )
+    candidates = [document_matches, Item.search_document.is_(None)]
+    if matching_box_ids:
+        candidates.append(Item.box_id.in_(matching_box_ids))
+    return or_(*candidates)
 
 
 def _serialize_item(
@@ -271,9 +273,21 @@ def list_items(
     if with_photo is False:
         query = query.where(Item.photo_url.is_(None))
 
-    items = db.scalars(query).all()
     boxes_by_id = _active_boxes_map(db, warehouse_id)
-    path_cache = {item.id: _box_path_from_map(boxes_by_id, item.box_id) for item in items}
+    box_path_texts: dict[str, str] = {}
+    normalized_q: str | None = None
+    if q and q.strip():
+        normalized_q = _normalize_search_text(q.strip())
+        box_path_texts = {
+            box_id: _normalize_search_text(" > ".join(_box_path_from_map(boxes_by_id, box_id)))
+            for box_id in boxes_by_id
+        }
+        matching_box_ids = {
+            box_id for box_id, path_text in box_path_texts.items() if normalized_q in path_text
+        }
+        query = query.where(_search_candidate_filter(normalized_q, matching_box_ids))
+
+    items = db.scalars(query).all()
 
     if tag and tag.strip():
         normalized_tag = tag.strip().lower()
@@ -284,10 +298,10 @@ def list_items(
         ]
 
     if q and q.strip():
-        normalized_q = _normalize_search_text(q.strip())
+        assert normalized_q is not None
         ranked: list[tuple[int, Item]] = []
         for item in items:
-            path_text = _normalize_search_text(" > ".join(path_cache[item.id]))
+            path_text = box_path_texts.get(item.box_id, "")
             score = _search_relevance_score(item, normalized_q, path_text)
             if score > 0:
                 ranked.append((score, item))

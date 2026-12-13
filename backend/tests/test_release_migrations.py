@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 
@@ -62,16 +62,115 @@ def assert_succeeded(result):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def assert_item_search_schema(engine):
+    with engine.connect() as connection:
+        column = next(
+            column
+            for column in inspect(connection).get_columns("items")
+            if column["name"] == "search_document"
+        )
+        assert column["nullable"] is True
+
+        extension = connection.execute(
+            text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")
+        ).scalar_one_or_none()
+        assert extension == 1
+
+        indexes = set(
+            connection.execute(
+                text("SELECT indexname FROM pg_indexes WHERE tablename = 'items'")
+            ).scalars()
+        )
+        assert {
+            "ix_items_search_document_trgm",
+            "ix_items_name_lower_trgm",
+            "ix_items_warehouse_search_document_null",
+        } <= indexes
+
+        trigger = connection.execute(
+            text(
+                "SELECT 1 FROM pg_trigger "
+                "WHERE tgname = 'items_invalidate_stale_search_document' "
+                "AND NOT tgisinternal"
+            )
+        ).scalar_one_or_none()
+        assert trigger == 1
+
+
 def test_release_migrations_apply_to_empty_postgres(migration_checkout, migration_database):
     assert_succeeded(run_alembic(migration_checkout, migration_database, "history"))
     assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
     assert_succeeded(run_alembic(migration_checkout, migration_database, "current", "--check-heads"))
+
+    engine = create_engine(migration_database)
+    assert_item_search_schema(engine)
+    engine.dispose()
 
 
 def test_release_migrations_upgrade_prior_revision(migration_checkout, migration_database):
     assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "20260307_0012"))
     assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
     assert_succeeded(run_alembic(migration_checkout, migration_database, "current", "--check-heads"))
+
+
+def test_item_search_migration_backfills_and_invalidates_legacy_write(
+    migration_checkout,
+    migration_database,
+):
+    assert_succeeded(
+        run_alembic(migration_checkout, migration_database, "upgrade", "20260820_0014")
+    )
+    engine = create_engine(migration_database)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash) "
+                "VALUES ('user-1', 'user@example.test', 'hash')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO warehouses (id, name, created_by) "
+                "VALUES ('warehouse-1', 'Test', 'user-1')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO boxes (id, warehouse_id, name, qr_token, short_code) "
+                "VALUES ('box-1', 'warehouse-1', 'Kitchen', 'qr-1', 'K1')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO items (id, warehouse_id, box_id, name, description, "
+                "physical_location, tags, aliases) VALUES "
+                "('item-1', 'warehouse-1', 'box-1', 'Café Ñandú', 'Vitrina', "
+                "'Estante 4', CAST(:tags AS json), CAST(:aliases AS json))"
+            ),
+            {"tags": '["decoración"]', "aliases": '["Vasija"]'},
+        )
+
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
+    assert_item_search_schema(engine)
+
+    with engine.begin() as connection:
+        document = connection.execute(
+            text("SELECT search_document FROM items WHERE id = 'item-1'")
+        ).scalar_one()
+        assert document == "cafe n\u0303andu vitrina vasija decoracion estante 4"
+
+        connection.execute(
+            text("UPDATE items SET description = 'Cambio heredado' WHERE id = 'item-1'")
+        )
+        stale_document = connection.execute(
+            text("SELECT search_document FROM items WHERE id = 'item-1'")
+        ).scalar_one_or_none()
+        assert stale_document is None
+        assert connection.execute(
+            text("SELECT description FROM items WHERE id = 'item-1'")
+        ).scalar_one() == "Cambio heredado"
+
+    engine.dispose()
 
 
 def test_release_migrations_reject_broken_revision(migration_checkout, migration_database):

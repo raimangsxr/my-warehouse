@@ -148,6 +148,29 @@ describe('BoxDetailComponent', () => {
     expect(component.items).toEqual([]);
   });
 
+  it('cancels the previous recursive search when a newer query is entered', async () => {
+    const fixture = await createComponent();
+    const component = fixture.componentInstance;
+
+    component.searchForm.controls.q.setValue('slow query');
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    const slowRequest = httpMock.expectOne(
+      (request) => request.url.endsWith('/boxes/box-1/items') && request.params.get('q') === 'slow query'
+    );
+
+    component.searchForm.controls.q.setValue('latest query');
+    expect(slowRequest.cancelled).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+
+    const latestRequest = httpMock.expectOne(
+      (request) => request.url.endsWith('/boxes/box-1/items') && request.params.get('q') === 'latest query'
+    );
+    const latestItem = { ...testItem({ id: 'latest-box-search-result', name: 'Latest result' }), box_path_ids: ['box-1'] };
+    latestRequest.flush([latestItem]);
+
+    expect(component.items.map((item) => item.id)).toEqual([latestItem.id]);
+  });
+
   it('prints box label via print service', async () => {
     const fixture = await createComponent();
     const component = fixture.componentInstance;

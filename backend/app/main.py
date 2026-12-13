@@ -42,10 +42,26 @@ media_root.mkdir(parents=True, exist_ok=True)
 @app.middleware("http")
 async def protect_media_cache(request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(f"{settings.api_prefix}/private-media/") or request.url.path.startswith(f"{settings.media_url_path.rstrip('/')}/"):
-        response.headers["Cache-Control"] = "private, no-store"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Vary"] = "Authorization"
+    is_private_media = request.url.path.startswith(f"{settings.api_prefix}/private-media/")
+    is_media_path = is_private_media or request.url.path.startswith(
+        f"{settings.media_url_path.rstrip('/')}/"
+    )
+    if is_media_path:
+        if is_private_media and response.status_code in {200, 304}:
+            response.headers["Cache-Control"] = "private, no-cache, must-revalidate"
+            if "Pragma" in response.headers:
+                del response.headers["Pragma"]
+        else:
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Pragma"] = "no-cache"
+
+        vary = {
+            value.strip()
+            for value in response.headers.get("Vary", "").split(",")
+            if value.strip()
+        }
+        vary.add("Authorization")
+        response.headers["Vary"] = ", ".join(sorted(vary, key=str.lower))
     return response
 logger.info("API started app=%s api_prefix=%s log_level=%s", settings.app_name, settings.api_prefix, settings.log_level)
 logger.debug("Private media root=%s", media_root)
