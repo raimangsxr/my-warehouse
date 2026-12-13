@@ -267,7 +267,7 @@ def reprocess_llm_item(
 
     try:
         api_key = decrypt_secret(llm_setting.api_key_encrypted)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid LLM API key") from exc
 
     tags, aliases = generate_tags_and_aliases(

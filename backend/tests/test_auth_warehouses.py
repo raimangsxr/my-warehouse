@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.session import engine
 from app.core.config import settings
+from app.db.session import engine
 from app.models.refresh_token import RefreshToken
 from app.services.security import decode_token
 

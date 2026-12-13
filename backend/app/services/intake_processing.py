@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import logging
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
-import logging
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -211,7 +211,7 @@ def process_intake_batch(
                 draft_id = future_map[future]
                 try:
                     results[draft_id] = future.result()
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.exception("Unexpected processing failure for draft %s", draft_id)
                     results[draft_id] = {
                         "error": f"Error inesperado de procesamiento: {str(exc)[:220]}"
@@ -244,11 +244,8 @@ def process_intake_batch(
             payload_name = _normalize_optional_text(payload.get("name"), max_len=160)
             # In manual retry, user-edited title is authoritative and should not be replaced by model output.
             draft.name = context_name or payload_name or "Articulo sin identificar"
-            if payload_name:
-                if not context_name:
-                    draft.suggested_name = payload_name
-                elif not draft.suggested_name:
-                    draft.suggested_name = payload_name
+            if payload_name and (not context_name or not draft.suggested_name):
+                draft.suggested_name = payload_name
             raw_description = payload.get("description")
             payload_description = _normalize_optional_text(raw_description, max_len=1000)
             draft.description = payload_description or draft.description

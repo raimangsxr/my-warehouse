@@ -7,7 +7,7 @@ from app.core.config import settings
 
 
 def _encryption_key_bytes() -> bytes:
-    raw = f"{settings.secret_encryption_key}:{settings.jwt_secret}".encode("utf-8")
+    raw = f"{settings.secret_encryption_key}:{settings.jwt_secret}".encode()
     return hashlib.sha256(raw).digest()
 
 

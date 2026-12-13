@@ -4,7 +4,6 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.llm import DEFAULT_GEMINI_MODEL_PRIORITY, SUPPORTED_GEMINI_MODELS, GeminiModelId
 
-
 LLMOutputLanguage = Literal["es", "en"]
 
 

@@ -1,6 +1,6 @@
-from datetime import UTC, datetime, timedelta
 import logging
 import secrets
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.config import settings
 from app.db.session import get_db
+from app.models.membership import Membership
 from app.models.password_reset_token import PasswordResetToken
 from app.models.refresh_token import RefreshToken
-from app.models.membership import Membership
 from app.models.user import User
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -23,8 +23,8 @@ from app.schemas.auth import (
     ResetPasswordRequest,
     SignupRequest,
     TokenResponse,
-    UserUpdateRequest,
     UserResponse,
+    UserUpdateRequest,
 )
 from app.schemas.common import MessageResponse
 from app.services.security import (
@@ -173,7 +173,7 @@ def refresh(
 
     try:
         token_payload = decode_token(refresh_token_value)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Refresh rejected: token decode failed")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token") from exc
 

@@ -5,11 +5,15 @@ import unicodedata
 from base64 import b64decode
 from binascii import Error as BinasciiError
 from collections.abc import Sequence
-from uuid import uuid4
 from urllib import error, request
+from uuid import uuid4
 
-from app.core.llm import DEFAULT_GEMINI_MODEL_PRIORITY, SUPPORTED_GEMINI_MODELS, GeminiModelId, normalize_model_priority
-
+from app.core.llm import (
+    DEFAULT_GEMINI_MODEL_PRIORITY,
+    SUPPORTED_GEMINI_MODELS,
+    GeminiModelId,
+    normalize_model_priority,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +335,7 @@ def _gemini_tags_and_aliases(
         method="POST",
     )
 
-    with request.urlopen(req, timeout=timeout_seconds) as res:  # noqa: S310
+    with request.urlopen(req, timeout=timeout_seconds) as res:
         payload = json.loads(res.read().decode("utf-8"))
 
     text = ""
@@ -348,7 +352,9 @@ def _gemini_tags_and_aliases(
     raw_tags = parsed.get("tags")
     raw_aliases = parsed.get("aliases")
     if not isinstance(raw_tags, list) or not isinstance(raw_aliases, list):
-        raise ValueError("Gemini JSON does not include valid tags/aliases arrays")
+        raise ValueError(  # noqa: TRY004
+            "Gemini JSON does not include valid tags/aliases arrays"
+        )  # Preserve the ValueError contract for malformed external responses.
 
     normalized_name = _normalize_text(name)
     tags = _normalize_output_values([str(value) for value in raw_tags], max_count=10)
@@ -421,7 +427,7 @@ def _gemini_photo_draft(
         },
         method="POST",
     )
-    with request.urlopen(req, timeout=timeout_seconds) as res:  # noqa: S310
+    with request.urlopen(req, timeout=timeout_seconds) as res:
         payload = json.loads(res.read().decode("utf-8"))
 
     text = ""

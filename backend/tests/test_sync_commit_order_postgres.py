@@ -7,6 +7,7 @@ import uuid
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints import transfer
@@ -167,7 +168,8 @@ def test_simultaneous_pulls_wait_for_writer_then_release_locks(postgres_app_db):
                     result["seqs"] = [change.seq for change in response.changes]
                     result["transaction_open"] = db.in_transaction()
                     assert keep_sessions_open.wait(5)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
+                # Relay worker failures so the test thread can assert and clean up.
                 result["error"] = exc
 
         threads = []
@@ -226,7 +228,8 @@ def test_original_advisory_order_creates_a_deadlock(postgres_sync_tables):
         def first_waits_for_row():
             try:
                 first.execute(text("UPDATE items SET value = 2 WHERE id = 2"))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
+                # Relay the worker's PostgreSQL failure for the SQLSTATE assertion.
                 first_result["sqlstate"] = getattr(exc.orig, "sqlstate", None)
 
         thread = threading.Thread(target=first_waits_for_row)
@@ -235,7 +238,7 @@ def test_original_advisory_order_creates_a_deadlock(postgres_sync_tables):
             wait_for_lock(engine, first_pid, "transactionid")
             try:
                 second.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": old_lock_key})
-            except Exception as exc:
+            except DBAPIError as exc:
                 first_result["second_sqlstate"] = getattr(exc.orig, "sqlstate", None)
             second.rollback()
             thread.join(timeout=5)
@@ -266,7 +269,8 @@ def test_pull_waits_for_out_of_order_commit_or_rollback(postgres_sync_tables, fi
                     pull_result["seqs"] = reader.scalars(
                         text("SELECT seq FROM change_log WHERE warehouse_id = 'wh-1' ORDER BY seq")
                     ).all()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
+                # Relay worker failures so the test thread can assert and clean up.
                 pull_result["error"] = exc
 
         thread = threading.Thread(target=pull)
@@ -315,7 +319,8 @@ def test_transfer_like_writers_do_not_deadlock_or_skip_events(postgres_sync_tabl
                 first_updated_second_row.set()
                 assert first_can_commit.wait(5)
                 db.commit()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            # Relay worker failures so the test thread can assert and clean up.
             results["first_error"] = exc
             first_inserted.set()
             first_updated_second_row.set()
@@ -330,7 +335,8 @@ def test_transfer_like_writers_do_not_deadlock_or_skip_events(postgres_sync_tabl
                 assert second_can_commit.wait(5)
                 db.commit()
                 second_committed.set()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            # Relay worker failures so the test thread can assert and clean up.
             results["second_error"] = exc
             second_inserted.set()
             second_committed.set()
@@ -436,7 +442,8 @@ def test_real_transfer_import_with_concurrent_box_write(postgres_app_db, monkeyp
                 results["response"] = transfer.import_warehouse(
                     warehouse_id, payload, _membership=None, current_user=user, db=db
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            # Relay worker failures so the test thread can assert and clean up.
             results["import_error"] = exc
             first_event.set()
             second_event.set()

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.membership import Membership, WAREHOUSE_ROLE_ADMINISTRATOR
+from app.models.membership import WAREHOUSE_ROLE_ADMINISTRATOR, Membership
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.services.security import decode_token, hash_token

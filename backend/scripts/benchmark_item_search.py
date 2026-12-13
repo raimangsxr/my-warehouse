@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from datetime import UTC, datetime, timedelta
 import json
 import math
-from pathlib import Path
 import sys
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI
@@ -20,16 +20,16 @@ from sqlalchemy.orm import Session
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
-from app.api.deps import get_current_user, get_db, require_warehouse_membership  # noqa: E402
-from app.api.v1.endpoints.items import router as items_router  # noqa: E402
-from app.db import base as _db_base  # noqa: E402,F401
-from app.models.base import Base  # noqa: E402
-from app.models.box import Box  # noqa: E402
-from app.models.item import Item  # noqa: E402
-from app.models.item_favorite import ItemFavorite  # noqa: E402
-from app.models.stock_movement import StockMovement  # noqa: E402
-from app.models.user import User  # noqa: E402
-from app.models.warehouse import Warehouse  # noqa: E402
+from app.api.deps import get_current_user, get_db, require_warehouse_membership
+from app.api.v1.endpoints.items import router as items_router
+from app.db import base as _db_base  # noqa: F401
+from app.models.base import Base
+from app.models.box import Box
+from app.models.item import Item
+from app.models.item_favorite import ItemFavorite
+from app.models.stock_movement import StockMovement
+from app.models.user import User
+from app.models.warehouse import Warehouse
 
 NAMESPACE = uuid.UUID("72dfdfd6-d1d6-4b9e-b7f4-e52ed483b957")
 WAREHOUSE_ID = str(uuid.uuid5(NAMESPACE, "benchmark-warehouse"))

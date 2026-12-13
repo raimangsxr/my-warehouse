@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import logging
-from pathlib import Path
 import shutil
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
@@ -30,8 +30,8 @@ from app.schemas.intake import (
     IntakeBatchResponse,
     IntakeBatchStartRequest,
     IntakeBatchStartResponse,
-    IntakeBatchUploadResponse,
     IntakeBatchStatus,
+    IntakeBatchUploadResponse,
     IntakeDraftReprocessMode,
     IntakeDraftReprocessRequest,
     IntakeDraftResponse,
@@ -41,8 +41,8 @@ from app.schemas.intake import (
 from app.services.activity import record_activity
 from app.services.intake_processing import (
     refresh_batch_rollup,
-    resolve_intake_parallelism_for_warehouse,
     resolve_batch_status_counts,
+    resolve_intake_parallelism_for_warehouse,
 )
 from app.services.intake_workers import ensure_batch_worker
 from app.services.stock import ensure_initial_stock_movement

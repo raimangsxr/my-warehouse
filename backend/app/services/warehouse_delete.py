@@ -15,7 +15,7 @@ from app.models.intake_draft import IntakeDraft
 from app.models.item import Item
 from app.models.item_favorite import ItemFavorite
 from app.models.llm_setting import LLMSetting
-from app.models.membership import Membership, WAREHOUSE_ROLE_ADMINISTRATOR
+from app.models.membership import WAREHOUSE_ROLE_ADMINISTRATOR, Membership
 from app.models.processed_command import ProcessedCommand
 from app.models.smtp_setting import SMTPSetting
 from app.models.stock_movement import StockMovement

@@ -3,7 +3,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
 
-
 WAREHOUSE_ROLE_ADMINISTRATOR = "administrator"
 WAREHOUSE_ROLE_CONTRIBUTOR = "contributor"
 WAREHOUSE_ROLES = (WAREHOUSE_ROLE_ADMINISTRATOR, WAREHOUSE_ROLE_CONTRIBUTOR)

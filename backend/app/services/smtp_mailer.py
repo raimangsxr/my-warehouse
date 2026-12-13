@@ -1,13 +1,11 @@
+import smtplib
+import ssl
 from email.message import EmailMessage
 from email.utils import formataddr
-import smtplib
-import socket
-import ssl
 from typing import Literal
 
 from app.models.smtp_setting import SMTPSetting
 from app.services.secret_store import decrypt_secret
-
 
 SMTP_TIMEOUT_SECONDS = 10
 SMTPErrorCode = Literal["authentication", "connection", "timeout", "delivery"]
@@ -32,7 +30,7 @@ def _password_for(setting: SMTPSetting) -> str | None:
         raise SMTPConfigurationError("SMTP password is required when username is configured")
     try:
         return decrypt_secret(setting.password_encrypted)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise SMTPConfigurationError("SMTP password cannot be decrypted") from exc
 
 
@@ -98,7 +96,7 @@ def send_smtp_message(
             client.send_message(message)
     except smtplib.SMTPAuthenticationError as exc:
         raise SMTPDeliveryError("authentication") from exc
-    except (TimeoutError, socket.timeout) as exc:
+    except TimeoutError as exc:
         raise SMTPDeliveryError("timeout") from exc
     except (smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected, OSError) as exc:
         raise SMTPDeliveryError("connection") from exc

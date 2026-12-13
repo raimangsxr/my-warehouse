@@ -1,6 +1,6 @@
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from jose import jwt
 from passlib.context import CryptContext
@@ -19,7 +19,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def build_access_token(user_id: str, remember_me: bool = False) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {"sub": user_id, "type": "access", "iat": int(now.timestamp())}
     if remember_me:
         payload["remember_me"] = True
@@ -31,7 +31,7 @@ def build_access_token(user_id: str, remember_me: bool = False) -> str:
 
 
 def build_refresh_token(user_id: str, expires_in_days: int | None = None) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     exp = now + timedelta(days=expires_in_days or settings.refresh_token_days)
     # Include jti to avoid collisions when issuing multiple tokens in the same second.
     payload = {
