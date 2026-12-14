@@ -11,12 +11,19 @@ export interface NavCounts {
   trash: number | null;
 }
 
-const MUTATION = /\/warehouses\/[^/]+\/(items|boxes|intake|trash)\b/;
+const WAREHOUSE_WRITE = /\/warehouses\/[^/]+\/(items|boxes|intake)\b/;
+/** Writes that can change a badge: deletions, restores, batch actions and batch (lote) changes. */
+const BADGE_WRITE = /\/restore$|\/items\/batch$|\/intake\//;
+
+export function changesNavCounts(method: string, url: string): boolean {
+  if (method === 'GET' || !WAREHOUSE_WRITE.test(url)) return false;
+  return method === 'DELETE' || BADGE_WRITE.test(url);
+}
 
 /**
  * Loads the warehouse context (name and role through `overview()`) and the navigation badges.
  * Counts refresh when the shell asks (navigation, warehouse change) and after any successful
- * write to items, boxes, batches or trash, so a trash and restore round trip shows at once.
+ * deletion, restore, batch action or batch change, so a trash and restore round trip shows at once.
  */
 @Injectable({ providedIn: 'root' })
 export class NavCountsService {
@@ -82,7 +89,7 @@ export class NavCountsService {
 
 /** Notifies `NavCountsService` after successful writes that can change a badge. */
 export const navCountsInterceptor: HttpInterceptorFn = (req, next) => {
-  if (req.method === 'GET' || !MUTATION.test(req.url)) return next(req);
+  if (!changesNavCounts(req.method, req.url)) return next(req);
   const counts = inject(NavCountsService);
   return next(req).pipe(
     tap((event) => {

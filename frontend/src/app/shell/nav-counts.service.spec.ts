@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { environment } from '../core/environment';
 import { testItem } from '../../testing/fixtures';
-import { NavCountsService, navCountsInterceptor } from './nav-counts.service';
+import { NavCountsService, changesNavCounts, navCountsInterceptor } from './nav-counts.service';
 
 const API = environment.apiBaseUrl;
 
@@ -64,5 +64,15 @@ describe('NavCountsService', () => {
     http.patch(`${API}/auth/me`, {}).subscribe();
     httpMock.expectOne(`${API}/auth/me`).flush({});
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores writes that cannot change a badge', () => {
+    expect(changesNavCounts('POST', `${API}/warehouses/wh-1/items/i1/stock/adjust`)).toBe(false);
+    expect(changesNavCounts('POST', `${API}/warehouses/wh-1/items/i1/favorite`)).toBe(false);
+    expect(changesNavCounts('PATCH', `${API}/warehouses/wh-1/items/i1`)).toBe(false);
+    expect(changesNavCounts('DELETE', `${API}/warehouses/wh-1/boxes/b1`)).toBe(true);
+    expect(changesNavCounts('POST', `${API}/warehouses/wh-1/boxes/b1/restore`)).toBe(true);
+    expect(changesNavCounts('POST', `${API}/warehouses/wh-1/items/batch`)).toBe(true);
+    expect(changesNavCounts('POST', `${API}/warehouses/wh-1/intake/batches`)).toBe(true);
   });
 });
