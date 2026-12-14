@@ -9,6 +9,7 @@ import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { NotificationService } from '../services/notification.service';
 import { ItemIntakeBatchComponent } from './item-intake-batch.component';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 describe('ItemIntakeBatchComponent', () => {
   let httpMock: HttpTestingController;
@@ -16,11 +17,11 @@ describe('ItemIntakeBatchComponent', () => {
 
   beforeEach(() => {
     localStorage.setItem('mw_selected_warehouse_id', 'wh-test');
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(true);
   });
 
   afterEach(() => {
-    vi.mocked(window.confirm).mockRestore();
+    vi.mocked(ConfirmDialogService.prototype.confirm).mockRestore();
     httpMock?.verify();
   });
 
@@ -120,10 +121,11 @@ describe('ItemIntakeBatchComponent', () => {
     const notificationService = TestBed.inject(NotificationService);
     vi.spyOn(notificationService, 'success');
 
-    component.deleteBatch();
+    await component.deleteBatch();
 
-    expect(window.confirm).toHaveBeenCalled();
-    expect(window.confirm).toHaveBeenCalledWith('¿Eliminar el lote "Lote sin nombre"? Esta acción no se puede deshacer.');
+    expect(ConfirmDialogService.prototype.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '¿Eliminar el lote?', itemName: 'Lote sin nombre' })
+    );
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/intake/batches/batch-del`);
     expect(req.request.method).toBe('DELETE');

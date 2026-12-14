@@ -11,6 +11,7 @@ import { BoxTreeNode } from '../services/box.service';
 import { NotificationService } from '../services/notification.service';
 import { IntakeBatchesComponent } from './intake-batches.component';
 import { ActivatedRoute, provideRouter } from '@angular/router';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 const testBoxTree: BoxTreeNode[] = [
   {
@@ -161,12 +162,14 @@ describe('IntakeBatchesComponent', () => {
     const fixture = await createComponent();
     const component = fixture.componentInstance;
     const batch = testIntakeBatch({ id: 'abcdef12-3456', name: null });
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(false);
 
-    component.deleteBatch(batch);
+    await component.deleteBatch(batch);
 
-    expect(window.confirm).toHaveBeenCalledWith('¿Eliminar el lote "Lote sin nombre"? Esta acción no se puede deshacer.');
-    vi.mocked(window.confirm).mockRestore();
+    expect(ConfirmDialogService.prototype.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '¿Eliminar el lote?', itemName: 'Lote sin nombre', confirmLabel: 'Eliminar lote' })
+    );
+    vi.mocked(ConfirmDialogService.prototype.confirm).mockRestore();
   });
 
   it('creates a batch via HTTP and navigates to detail', async () => {

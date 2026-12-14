@@ -6,10 +6,10 @@ export { CASA, TRASTERO, PASSWORD } from './mock-api';
 export { expect };
 
 /**
- * While the legacy screens still call `confirm()`, native dialogs are accepted and recorded.
- * Task 3.3 of redesign-ui-foundation switches this to strict: any native dialog fails the test.
+ * Native `confirm`, `alert` and `prompt` dialogs are dismissed, recorded and fail the test:
+ * destructive actions must use the in-app confirmation dialog.
  */
-export const STRICT_NATIVE_DIALOGS = false;
+export const STRICT_NATIVE_DIALOGS = true;
 
 export type Persona = 'ana' | 'luis' | 'nuevo';
 
@@ -114,16 +114,15 @@ export async function itemAction(page: Page, testInfo: TestInfo, itemName: strin
   await page.getByRole('button', { name: label, exact: true }).click();
 }
 
-/** Confirms a destructive action through the accessible dialog, or the legacy native confirm. */
+/** Confirms a destructive action through the in-app dialog: names the element, focuses cancel, no native dialog. */
 export async function confirmDestructive(page: Page, nativeDialogs: string[], message: RegExp): Promise<void> {
-  const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog'));
-  await expect
-    .poll(async () => nativeDialogs.some((entry) => message.test(entry)) || (await dialog.count()) > 0)
-    .toBe(true);
-  if ((await dialog.count()) > 0) {
-    await expect(dialog).toContainText(message);
-    await dialog.getByRole('button', { name: /Eliminar|Borrar|Enviar a la papelera|Retirar|Confirmar/ }).last().click();
-  }
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(message);
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
+  await dialog.getByRole('button', { name: /Eliminar|Borrar|Enviar a la papelera|Retirar|Confirmar/ }).last().click();
+  await expect(dialog).toBeHidden();
+  expectNoNativeDialogs(nativeDialogs);
 }
 
 /** Opens a Material select by tapping its form field, as a person would (the floating label covers the trigger). */

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -17,6 +17,7 @@ import { BoxService, BoxTreeNode } from '../services/box.service';
 import { IntakeBatch, IntakeService } from '../services/intake.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 @Component({
   selector: 'app-intake-batches',
@@ -230,6 +231,8 @@ export class IntakeBatchesComponent implements OnInit, OnDestroy {
   private readonly boxPathById = new Map<string, string>();
   private routeQuerySub?: Subscription;
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private readonly warehouseService: WarehouseService,
     private readonly boxService: BoxService,
@@ -347,18 +350,24 @@ export class IntakeBatchesComponent implements OnInit, OnDestroy {
       });
   }
 
-  deleteBatch(batch: IntakeBatch): void {
+  async deleteBatch(batch: IntakeBatch): Promise<void> {
     if (!this.selectedWarehouseId || batch.status === 'processing') {
       return;
     }
 
+    const warehouseId = this.selectedWarehouseId;
     const label = this.batchTitle(batch);
-    const confirmed = window.confirm(`¿Eliminar el lote "${label}"? Esta acción no se puede deshacer.`);
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Eliminar el lote?',
+      message: 'Esta acción no se puede deshacer.',
+      itemName: label,
+      confirmLabel: 'Eliminar lote'
+    });
     if (!confirmed) {
       return;
     }
 
-    this.intakeService.deleteBatch(this.selectedWarehouseId, batch.id).subscribe({
+    this.intakeService.deleteBatch(warehouseId, batch.id).subscribe({
       next: () => {
         this.batches = this.batches.filter((row) => row.id !== batch.id);
         this.notificationService.success('Lote eliminado.');

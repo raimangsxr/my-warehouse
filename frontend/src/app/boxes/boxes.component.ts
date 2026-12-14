@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -15,6 +15,7 @@ import { BoxService, BoxTreeNode } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 interface BoxTreeViewNode extends BoxTreeNode {
   path_label: string;
@@ -173,7 +174,7 @@ interface BoxTreeViewNode extends BoxTreeNode {
                         color="warn"
                         type="button"
                         class="box-tree-action-icon"
-                        (click)="deleteBox(node.box.id)"
+                        (click)="deleteBox(node.box.id, node.box.name)"
                         [disabled]="node.box.is_inbound"
                         matTooltip="Papelera"
                         aria-label="Enviar a papelera"
@@ -293,6 +294,8 @@ export class BoxesComponent implements OnInit {
     parentBoxId: [null as string | null],
   });
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private readonly fb: FormBuilder,
     private readonly boxService: BoxService,
@@ -406,7 +409,7 @@ export class BoxesComponent implements OnInit {
     });
   }
 
-  deleteBox(boxId: string): void {
+  deleteBox(boxId: string, boxName?: string): void {
     if (!this.selectedWarehouseId) {
       return;
     }
@@ -416,8 +419,14 @@ export class BoxesComponent implements OnInit {
         this.loadTree();
         this.notificationService.success('Caja enviada a papelera.');
       },
-      error: () => {
-        if (confirm('La caja tiene contenido. ¿Borrar de forma recursiva (force)?')) {
+      error: async () => {
+        const confirmed = await this.confirmDialog.confirm({
+          title: '¿Enviar la caja y su contenido a la papelera?',
+          message: 'La caja tiene contenido. Se enviarán a la papelera la caja, sus subcajas y sus artículos.',
+          itemName: boxName,
+          confirmLabel: 'Enviar a la papelera'
+        });
+        if (confirmed) {
           this.boxService.delete(this.selectedWarehouseId!, boxId, true).subscribe({
             next: () => {
               this.loadTree();

@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { PrivateMediaDirective } from '../core/private-media.directive';
-import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -21,6 +21,7 @@ import {
 } from '../services/intake.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 type IntakeUiStatus = 'new' | 'processed' | 'error' | 'saved';
 type DraftEditorField = 'name' | 'description' | 'tagsText' | 'aliasesText';
@@ -1000,6 +1001,8 @@ export class ItemIntakeBatchComponent implements OnInit, OnDestroy {
   private cameraStream: MediaStream | null = null;
   private uploadQueueBusy = false;
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private readonly warehouseService: WarehouseService,
     private readonly intakeService: IntakeService,
@@ -1414,14 +1417,19 @@ export class ItemIntakeBatchComponent implements OnInit, OnDestroy {
     this.reprocessDraft(draft, 'name');
   }
 
-  deleteDraft(draft: IntakeDraft): void {
+  async deleteDraft(draft: IntakeDraft): Promise<void> {
     const warehouseId = this.selectedWarehouseId;
     if (!warehouseId || this.isDraftReadOnly(draft)) {
       return;
     }
 
     const label = this.draftTitle(draft);
-    const confirmed = window.confirm(`¿Eliminar el artículo "${label}" del lote?`);
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Eliminar el artículo del lote?',
+      message: 'El borrador se quitará del lote.',
+      itemName: label,
+      confirmLabel: 'Eliminar'
+    });
     if (!confirmed) {
       return;
     }
@@ -1464,18 +1472,25 @@ export class ItemIntakeBatchComponent implements OnInit, OnDestroy {
     this.startProcessing(true);
   }
 
-  deleteBatch(): void {
+  async deleteBatch(): Promise<void> {
     if (!this.selectedWarehouseId || !this.batch || this.isProcessing) {
       return;
     }
 
+    const warehouseId = this.selectedWarehouseId;
+    const batchId = this.batch.id;
     const label = this.batchTitle();
-    const confirmed = window.confirm(`¿Eliminar el lote "${label}"? Esta acción no se puede deshacer.`);
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Eliminar el lote?',
+      message: 'Esta acción no se puede deshacer.',
+      itemName: label,
+      confirmLabel: 'Eliminar lote'
+    });
     if (!confirmed) {
       return;
     }
 
-    this.intakeService.deleteBatch(this.selectedWarehouseId, this.batch.id).subscribe({
+    this.intakeService.deleteBatch(warehouseId, batchId).subscribe({
       next: () => {
         this.notificationService.success('Lote eliminado.');
         this.stopAutoRefresh();

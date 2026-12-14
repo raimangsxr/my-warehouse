@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -25,6 +25,7 @@ import { isConnectivityFailure } from '../services/offline-error';
 import { SettingsService } from '../services/settings.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 type DetailViewMode = 'cards' | 'list';
 
@@ -356,6 +357,8 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     q: ''
   });
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private readonly fb: FormBuilder,
     private readonly route: ActivatedRoute,
@@ -524,15 +527,23 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     });
   }
 
-  deleteItem(item: BoxItem): void {
+  async deleteItem(item: BoxItem): Promise<void> {
     if (!this.selectedWarehouseId) {
       return;
     }
-    if (!confirm(`¿Enviar "${item.name}" a papelera?`)) {
+    const warehouseId = this.selectedWarehouseId;
+    if (
+      !(await this.confirmDialog.confirm({
+        title: '¿Enviar el artículo a la papelera?',
+        message: 'Podrás restaurarlo desde la papelera.',
+        itemName: item.name,
+        confirmLabel: 'Enviar a la papelera'
+      }))
+    ) {
       return;
     }
 
-    this.itemService.delete(this.selectedWarehouseId, item.id).subscribe({
+    this.itemService.delete(warehouseId, item.id).subscribe({
       next: () => {
         this.items = this.items.filter((current) => current.id !== item.id);
         delete this.boxPathIdsByItemId[item.id];

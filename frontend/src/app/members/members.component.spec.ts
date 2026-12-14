@@ -7,6 +7,7 @@ import { createStandaloneComponent } from '../../testing/component-test-helpers'
 import { AuthService } from '../services/auth.service';
 import { NotificationService } from '../services/notification.service';
 import { MembersComponent } from './members.component';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 describe('MembersComponent', () => {
   let httpMock: HttpTestingController;
@@ -77,13 +78,13 @@ describe('MembersComponent', () => {
     authService.currentUser.set({
       id: 'u1', email: 'admin@example.com', display_name: 'Admin', default_warehouse_id: 'wh-1'
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(true);
     vi.spyOn(notificationService, 'success');
 
-    component.removeMember(component.members[1]);
+    await component.removeMember(component.members[1]);
 
-    expect(window.confirm).toHaveBeenCalledWith(
-      '¿Retirar a guest@example.com de este warehouse? Perderá el acceso inmediatamente.'
+    expect(ConfirmDialogService.prototype.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ itemName: 'guest@example.com', confirmLabel: 'Retirar' })
     );
     const request = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/members/u2`);
     expect(request.request.method).toBe('DELETE');
@@ -100,9 +101,9 @@ describe('MembersComponent', () => {
       id: 'u1', email: 'admin@example.com', display_name: 'Admin', default_warehouse_id: 'wh-1'
     });
     fixture.detectChanges();
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(false);
 
-    component.removeMember(component.members[1]);
+    await component.removeMember(component.members[1]);
 
     httpMock.expectNone(`${environment.apiBaseUrl}/warehouses/wh-1/members/u2`);
     expect(component.members).toHaveLength(2);
@@ -122,10 +123,10 @@ describe('MembersComponent', () => {
     authService.currentUser.set({
       id: 'u1', email: 'admin@example.com', display_name: 'Admin', default_warehouse_id: 'wh-1'
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(true);
     vi.spyOn(notificationService, 'error');
 
-    component.removeMember(component.members[1]);
+    await component.removeMember(component.members[1]);
     httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/members/u2`).flush(
       { detail: 'Member not found' },
       { status: 404, statusText: 'Not Found' }
