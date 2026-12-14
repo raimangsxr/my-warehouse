@@ -1,24 +1,29 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, ElementRef, OnInit, ViewChild, inject } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
-import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { Observable } from 'rxjs';
 
+import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Box, BoxService, BoxTreeNode } from '../services/box.service';
 import { Item, ItemPhotoDraft, ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { MwButtonDirective } from '../ui/button.directive';
+import { MwChipInputComponent } from '../ui/chip-input.component';
 import { ConfirmDialogService } from '../ui/confirm-dialog';
+import { ITEM_PHOTO_ACCEPT, validateItemPhoto } from './photo-file';
 
 type CreateEntityType = 'item' | 'box';
+
+/** Photos served by the private media API: shown as an image, never as their storage path. */
+const INTERNAL_PHOTO = /^\/media\//;
 
 @Component({
   selector: 'app-item-form',
@@ -27,58 +32,89 @@ type CreateEntityType = 'item' | 'box';
     CommonModule,
     ReactiveFormsModule,
     RouterLink,
-    MatCardModule,
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule,
     MatButtonToggleModule,
-    MatButtonModule,
     MatIconModule,
-    MatProgressBarModule
+    MatProgressBarModule,
+    PrivateMediaDirective,
+    MwButtonDirective,
+    MwChipInputComponent
   ],
   template: `
-    <div class="app-page">
-      <header class="page-header">
-        <div>
-          <h1 class="page-title">{{ pageTitle }}</h1>
-          <p class="page-subtitle">{{ pageSubtitle }}</p>
-        </div>
+    <div class="mw-form-page">
+      <header class="mw-form-page__header">
+        <h1 class="mw-form-page__title">{{ pageTitle }}</h1>
+        <p class="mw-form-page__subtitle">{{ pageSubtitle }}</p>
       </header>
 
-      <mat-card class="surface-card">
+      <section class="mw-form-card">
         <mat-progress-bar *ngIf="loading" mode="indeterminate" />
-        <mat-card-content>
-          <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
-          <div class="status-message" *ngIf="photoDraftMessage">{{ photoDraftMessage }}</div>
-          <div class="status-line" *ngIf="photoDraftWarnings.length > 0">
-            {{ photoDraftWarnings.join(' · ') }}
-          </div>
-          <div class="status-line" *ngIf="isBoxSelectionLocked">
-            Caja fijada por alta contextual desde detalle de caja.
+        <p class="mw-form-alert mw-form-alert--error" role="alert" *ngIf="errorMessage">{{ errorMessage }}</p>
+        <p class="mw-form-alert mw-form-alert--info" *ngIf="photoDraftMessage">{{ photoDraftMessage }}</p>
+        <p class="mw-form-alert mw-form-alert--warning" *ngIf="photoDraftWarnings.length > 0">{{ photoDraftWarnings.join(' · ') }}</p>
+        <p class="mw-form-alert mw-form-alert--info" *ngIf="isBoxSelectionLocked">Caja fijada por alta contextual desde detalle de caja.</p>
+        <p class="mw-form-alert mw-form-alert--warning" role="status" *ngIf="isDeleted">
+          Este artículo está en la papelera. Restáuralo para volver a editarlo.
+        </p>
+
+        <form [formGroup]="form" (ngSubmit)="save()" class="mw-form">
+          <div class="mw-form__type" *ngIf="!itemId">
+            <mat-button-toggle-group *ngIf="!isBoxSelectionLocked" [value]="createEntityType" (change)="setCreateEntityType($event.value)" aria-label="Tipo de elemento">
+              <mat-button-toggle value="item">Artículo</mat-button-toggle>
+              <mat-button-toggle value="box">Caja</mat-button-toggle>
+            </mat-button-toggle-group>
+            <button
+              *ngIf="createEntityType === 'item'"
+              type="button"
+              mwButton="ghost"
+              class="mw-form__fill"
+              [routerLink]="['/app/items/from-photo']"
+              [queryParams]="fillFromPhotoParams"
+            >
+              <mat-icon aria-hidden="true">auto_awesome</mat-icon>Rellenar con una foto
+            </button>
           </div>
 
-          <form [formGroup]="form" (ngSubmit)="save()" class="form-stack">
-            <div class="inline-actions" *ngIf="!itemId && !isBoxSelectionLocked">
-              <mat-button-toggle-group
-                [value]="createEntityType"
-                (change)="setCreateEntityType($event.value)"
-                aria-label="Tipo de elemento"
-              >
-                <mat-button-toggle value="item">Artículo</mat-button-toggle>
-                <mat-button-toggle value="box">Caja</mat-button-toggle>
-              </mat-button-toggle-group>
+          <div class="mw-form__grid" [class.mw-form__grid--photo]="showsPhoto">
+            <div class="mw-photo" *ngIf="showsPhoto">
+              <span class="mw-photo__label">Foto</span>
+              <div class="mw-photo__tile" [class.mw-photo__tile--empty]="!photoUrl">
+                <img *ngIf="photoUrl" [privateMedia]="photoUrl" [alt]="form.controls.name.value ? 'Foto de ' + form.controls.name.value : 'Foto del artículo'" />
+                <ng-container *ngIf="!photoUrl">
+                  <mat-icon aria-hidden="true">add_a_photo</mat-icon>
+                  <span>Sin foto</span>
+                </ng-container>
+                <div class="mw-photo__busy" *ngIf="uploadingPhoto" role="status">Subiendo foto…</div>
+              </div>
+              <div class="mw-photo__actions">
+                <button type="button" mwButton="secondary" size="sm" [loading]="uploadingPhoto" [disabled]="isDeleted" (click)="openPhotoPicker()">
+                  {{ photoUrl ? 'Cambiar foto' : 'Subir foto' }}
+                </button>
+                <button *ngIf="photoUrl" type="button" mwButton="ghost" size="sm" [disabled]="uploadingPhoto || isDeleted" (click)="removePhoto()">Quitar foto</button>
+                <button type="button" mwButton="ghost" size="sm" [attr.aria-expanded]="showUrlField" [disabled]="isDeleted" (click)="showUrlField = !showUrlField">
+                  Usar una URL
+                </button>
+              </div>
+              <input #photoInput class="mw-photo__file" type="file" [accept]="photoAccept" tabindex="-1" aria-hidden="true" (change)="onPhotoSelected($event)" />
+              <p class="mw-photo__error" role="alert" *ngIf="photoError">{{ photoError }}</p>
+              <mat-form-field class="mw-photo__url" *ngIf="showUrlField">
+                <mat-label>URL de la foto</mat-label>
+                <input matInput type="url" [value]="externalPhotoUrl" (input)="setExternalPhotoUrl($any($event.target).value)" placeholder="https://…" />
+                <mat-hint>Para una foto publicada en otra web.</mat-hint>
+              </mat-form-field>
             </div>
 
-            <div class="form-row">
-              <mat-form-field class="grow">
+            <div class="mw-form__fields">
+              <mat-form-field class="full-width">
                 <mat-label>Nombre</mat-label>
-                <mat-icon matPrefix>inventory</mat-icon>
-                <input matInput formControlName="name" />
+                <input matInput formControlName="name" maxlength="160" />
               </mat-form-field>
 
-              <mat-form-field>
+              <mat-form-field class="full-width">
                 <mat-label>{{ createEntityType === 'box' && !itemId ? 'Caja padre' : 'Caja' }}</mat-label>
-                <mat-select formControlName="boxId" [disabled]="isBoxSelectionLocked && !itemId">
+                <mat-select formControlName="boxId" [placeholder]="createEntityType === 'box' && !itemId ? 'Raíz' : 'Elige una caja'">
                   <mat-option *ngIf="createEntityType === 'box' && !itemId" [value]="null">Raíz</mat-option>
                   <mat-option *ngFor="let node of boxes" [value]="node.box.id">
                     <span class="tree-option-label">
@@ -87,54 +123,84 @@ type CreateEntityType = 'item' | 'box';
                     </span>
                   </mat-option>
                 </mat-select>
+                <mat-hint *ngIf="needsBoxChoice">Elige en qué caja se guarda.</mat-hint>
               </mat-form-field>
-            </div>
 
-            <mat-form-field class="full-width">
-              <mat-label>{{ createEntityType === 'box' && !itemId ? 'Descripción de la caja' : 'Descripción' }}</mat-label>
-              <textarea matInput rows="3" formControlName="description"></textarea>
-            </mat-form-field>
+              <mat-form-field class="full-width">
+                <mat-label>{{ createEntityType === 'box' && !itemId ? 'Descripción de la caja' : 'Descripción' }}</mat-label>
+                <textarea matInput rows="3" formControlName="description"></textarea>
+              </mat-form-field>
 
-            <div class="form-row">
-              <mat-form-field>
+              <mat-form-field class="full-width">
                 <mat-label>Ubicación física</mat-label>
                 <input matInput formControlName="physicalLocation" />
               </mat-form-field>
 
-              <mat-form-field *ngIf="createEntityType === 'item' || itemId">
-                <mat-label>URL foto</mat-label>
-                <input matInput formControlName="photoUrl" />
-              </mat-form-field>
+              <ng-container *ngIf="createEntityType === 'item' || itemId">
+                <mw-chip-input formControlName="tags" label="Etiquetas" prefix="#" placeholder="Escribe y pulsa Intro" hint="Separa varias con comas." />
+                <mw-chip-input formControlName="aliases" label="Alias" placeholder="Otros nombres para encontrarlo" />
+              </ng-container>
             </div>
+          </div>
 
-            <div class="form-row" *ngIf="createEntityType === 'item' || itemId">
-              <mat-form-field>
-                <mat-label>Tags (coma separada)</mat-label>
-                <input matInput formControlName="tags" />
-              </mat-form-field>
-
-              <mat-form-field>
-                <mat-label>Aliases (coma separada)</mat-label>
-                <input matInput formControlName="aliases" />
-              </mat-form-field>
-            </div>
-
-            <div class="inline-actions">
-              <button mat-flat-button color="primary" [disabled]="loading || form.invalid">
-                {{ loading ? 'Guardando...' : primaryActionLabel }}
-              </button>
-              <button mat-stroked-button type="button" [routerLink]="['/app/home']">Volver</button>
-              <button mat-button color="warn" type="button" *ngIf="itemId" (click)="remove()">Borrar</button>
-              <button mat-button type="button" *ngIf="itemId" (click)="restore()">Restaurar</button>
-            </div>
-          </form>
-        </mat-card-content>
-      </mat-card>
+          <div class="mw-form__actions">
+            <button type="submit" mwButton="primary" [loading]="loading" [disabled]="form.invalid || isDeleted || uploadingPhoto">
+              {{ loading ? 'Guardando…' : primaryActionLabel }}
+            </button>
+            <a mwButton="secondary" [routerLink]="backLink">Volver</a>
+            <span class="mw-form__spacer"></span>
+            <button *ngIf="itemId && !isDeleted" type="button" mwButton="danger" (click)="remove()">Borrar</button>
+            <button *ngIf="itemId && isDeleted" type="button" mwButton="secondary" (click)="restore()">Restaurar</button>
+          </div>
+        </form>
+      </section>
     </div>
-  `
+  `,
+  styles: [
+    `
+      :host { display: block; }
+      .mw-form-page { box-sizing: border-box; display: grid; gap: var(--mw-space-4); max-width: 960px; margin: 0 auto; padding: var(--mw-space-6) var(--mw-space-6) var(--mw-space-10); font-family: var(--mw-font-family); }
+      .mw-form-page__title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-2xl); line-height: var(--mw-line-height-tight); }
+      .mw-form-page__subtitle { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); }
+      .mw-form-card { display: grid; gap: var(--mw-space-3); padding: var(--mw-space-5); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-xl); background: var(--mw-color-surface); box-shadow: var(--mw-shadow-sm); }
+      .mw-form-alert { margin: 0; padding: var(--mw-space-2) var(--mw-space-3); border-radius: var(--mw-radius-md); overflow-wrap: anywhere; }
+      .mw-form-alert--error { background: var(--mw-color-danger-tint); color: var(--mw-color-danger-strong); }
+      .mw-form-alert--info { background: var(--mw-color-info-tint); color: var(--mw-color-ink-2); }
+      .mw-form-alert--warning { background: var(--mw-color-warning-tint); color: var(--mw-color-ink-2); }
+      .mw-form { display: grid; gap: var(--mw-space-4); }
+      .mw-form__type { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mw-space-3); }
+      .mw-form__fill .mat-icon { width: 18px; height: 18px; font-size: 18px; }
+      .mw-form__grid { display: grid; gap: var(--mw-space-5); }
+      .mw-form__grid--photo { grid-template-columns: 260px minmax(0, 1fr); align-items: start; }
+      .mw-form__fields { display: grid; gap: var(--mw-space-2); min-width: 0; }
+      .mw-photo { display: grid; gap: var(--mw-space-2); min-width: 0; }
+      .mw-photo__label { color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); font-weight: var(--mw-font-weight-medium); }
+      .mw-photo__tile {
+        position: relative; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden;
+        border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface-muted);
+      }
+      .mw-photo__tile img { width: 100%; height: 100%; object-fit: cover; }
+      .mw-photo__tile--empty { align-content: center; gap: var(--mw-space-1); border-style: dashed; color: var(--mw-color-subtle); font-size: var(--mw-font-size-sm); }
+      .mw-photo__tile--empty .mat-icon { width: 36px; height: 36px; font-size: 36px; }
+      .mw-photo__busy { position: absolute; inset: auto 0 0; padding: var(--mw-space-2); background: var(--mw-color-scrim); color: var(--mw-color-on-accent); text-align: center; font-size: var(--mw-font-size-sm); }
+      .mw-photo__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-1); }
+      .mw-photo__file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+      .mw-photo__error { margin: 0; color: var(--mw-color-danger-strong); font-size: var(--mw-font-size-sm); }
+      .mw-photo__url { width: 100%; }
+      .mw-form__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mw-space-2); padding-top: var(--mw-space-2); border-top: 1px solid var(--mw-color-divider); }
+      .mw-form__spacer { flex: 1; }
+      @media (max-width: 767.98px) { .mw-form__grid--photo { grid-template-columns: minmax(0, 1fr); } .mw-photo__tile { max-width: 260px; } }
+      @media (max-width: 599.98px) {
+        .mw-form-page { gap: var(--mw-space-3); padding: var(--mw-space-3) var(--mw-space-4) var(--mw-space-8); }
+        .mw-form-page__title { font-size: var(--mw-font-size-xl); }
+        .mw-form-card { padding: var(--mw-space-4); }
+      }
+    `
+  ]
 })
 export class ItemFormComponent implements OnInit {
   readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
+  readonly photoAccept = ITEM_PHOTO_ACCEPT;
   itemId: string | null = null;
   createEntityType: CreateEntityType = 'item';
   loading = false;
@@ -143,7 +209,16 @@ export class ItemFormComponent implements OnInit {
   photoDraftMessage = '';
   photoDraftWarnings: string[] = [];
   lockedBoxId: string | null = null;
+  /** Box the creation started from (`?boxId`), kept when filling the form from a photo. */
+  contextBoxId: string | null = null;
+  /** Set when the edited item is in the trash. */
+  deletedAt: string | null = null;
+  uploadingPhoto = false;
+  photoError = '';
+  showUrlField = false;
   private readonly boxPathById = new Map<string, string>();
+
+  @ViewChild('photoInput') private photoInput?: ElementRef<HTMLInputElement>;
 
   readonly form = this.fb.group({
     name: ['', [Validators.required, Validators.maxLength(160)]],
@@ -151,8 +226,8 @@ export class ItemFormComponent implements OnInit {
     description: [''],
     physicalLocation: [''],
     photoUrl: [''],
-    tags: [''],
-    aliases: ['']
+    tags: [[] as string[]],
+    aliases: [[] as string[]]
   });
 
   private readonly confirmDialog = inject(ConfirmDialogService);
@@ -176,6 +251,7 @@ export class ItemFormComponent implements OnInit {
     this.itemId = this.route.snapshot.paramMap.get('id');
     const queryBoxId = this.route.snapshot.queryParamMap.get('boxId');
     const lockBox = this.route.snapshot.queryParamMap.get('lockBox');
+    this.contextBoxId = this.itemId ? null : queryBoxId;
     if (!this.itemId && queryBoxId && (lockBox === '1' || lockBox === 'true')) {
       this.lockedBoxId = queryBoxId;
       this.createEntityType = 'item';
@@ -198,29 +274,85 @@ export class ItemFormComponent implements OnInit {
     }
 
     if (this.itemId) {
-      this.itemService.get(this.selectedWarehouseId, this.itemId).subscribe({
-        next: (item) => {
-          this.form.patchValue({
-            name: item.name,
-            boxId: item.box_id,
-            description: item.description || '',
-            physicalLocation: item.physical_location || '',
-            photoUrl: item.photo_url || '',
-            tags: item.tags.join(', '),
-            aliases: item.aliases.join(', ')
-          });
-          this.createEntityType = 'item';
-          this.updateValidatorsByType();
-        },
-        error: () => {
-          this.setActionError('No se pudo cargar el artículo.');
-        }
-      });
+      this.loadItem(this.itemId);
     }
   }
 
+  get photoUrl(): string {
+    return this.form.controls.photoUrl.value || '';
+  }
+
+  /** The URL field only shows external addresses, never the private storage path. */
+  get externalPhotoUrl(): string {
+    return INTERNAL_PHOTO.test(this.photoUrl) ? '' : this.photoUrl;
+  }
+
+  get showsPhoto(): boolean {
+    return this.createEntityType === 'item' || !!this.itemId;
+  }
+
+  get isDeleted(): boolean {
+    return !!this.deletedAt;
+  }
+
+  get needsBoxChoice(): boolean {
+    return (this.createEntityType === 'item' || !!this.itemId) && !this.form.controls.boxId.value;
+  }
+
+  readonly backLink = '/app/home';
+
+  get fillFromPhotoParams(): Record<string, string | number> | null {
+    const params: Record<string, string | number> = {};
+    const boxId = this.lockedBoxId || this.contextBoxId;
+    if (boxId) params['boxId'] = boxId;
+    if (this.lockedBoxId) params['lockBox'] = 1;
+    return Object.keys(params).length ? params : null;
+  }
+
+  openPhotoPicker(): void {
+    this.photoError = '';
+    this.photoInput?.nativeElement.click();
+  }
+
+  onPhotoSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !this.selectedWarehouseId) {
+      return;
+    }
+    const validationError = validateItemPhoto(file);
+    if (validationError) {
+      this.photoError = validationError;
+      return;
+    }
+    this.photoError = '';
+    this.uploadingPhoto = true;
+    this.itemService.uploadPhoto(this.selectedWarehouseId, file).subscribe({
+      next: (uploaded) => {
+        this.uploadingPhoto = false;
+        this.form.controls.photoUrl.setValue(uploaded.photo_url);
+        this.form.markAsDirty();
+      },
+      error: () => {
+        this.uploadingPhoto = false;
+        this.photoError = 'No se pudo subir la imagen. Intenta de nuevo.';
+      }
+    });
+  }
+
+  removePhoto(): void {
+    this.form.controls.photoUrl.setValue('');
+    this.form.markAsDirty();
+  }
+
+  setExternalPhotoUrl(value: string): void {
+    this.form.controls.photoUrl.setValue(value.trim());
+    this.form.markAsDirty();
+  }
+
   save(): void {
-    if (!this.selectedWarehouseId || this.form.invalid || this.loading) {
+    if (!this.selectedWarehouseId || this.form.invalid || this.loading || this.isDeleted) {
       return;
     }
 
@@ -233,8 +365,8 @@ export class ItemFormComponent implements OnInit {
       description: raw.description || null,
       physical_location: raw.physicalLocation || null,
       photo_url: raw.photoUrl || null,
-      tags: splitCsv(raw.tags),
-      aliases: splitCsv(raw.aliases)
+      tags: cleanList(raw.tags),
+      aliases: cleanList(raw.aliases)
     };
 
     let request$: Observable<Item | Box>;
@@ -264,11 +396,7 @@ export class ItemFormComponent implements OnInit {
       },
       error: () => {
         this.loading = false;
-        this.setActionError(
-          this.createEntityType === 'box' && !this.itemId
-            ? 'No se pudo crear la caja.'
-            : 'No se pudo guardar el artículo.'
-        );
+        this.setActionError(this.createEntityType === 'box' && !this.itemId ? 'No se pudo crear la caja.' : 'No se pudo guardar el artículo.');
       }
     });
   }
@@ -307,14 +435,100 @@ export class ItemFormComponent implements OnInit {
     }
 
     this.itemService.restore(this.selectedWarehouseId, this.itemId).subscribe({
-      next: () => {
+      next: (item) => {
         this.errorMessage = '';
+        this.deletedAt = item?.deleted_at ?? null;
         this.notificationService.success('Artículo restaurado correctamente.');
       },
       error: () => {
         this.setActionError('No se pudo restaurar el artículo.');
       }
     });
+  }
+
+  setCreateEntityType(type: CreateEntityType): void {
+    if (this.itemId || this.createEntityType === type || this.isBoxSelectionLocked) {
+      return;
+    }
+
+    this.createEntityType = type;
+    this.errorMessage = '';
+    this.updateValidatorsByType();
+
+    if (type === 'box') {
+      this.showUrlField = false;
+      this.form.patchValue({ photoUrl: '', tags: [], aliases: [] });
+      if (!this.route.snapshot.queryParamMap.get('boxId')) {
+        this.form.controls.boxId.setValue(null);
+      }
+    }
+  }
+
+  boxPathLabel(node: BoxTreeNode): string {
+    return this.boxPathById.get(node.box.id) || node.box.name;
+  }
+
+  get pageTitle(): string {
+    if (this.itemId) {
+      return 'Editar artículo';
+    }
+    return this.createEntityType === 'box' ? 'Nueva caja' : 'Nuevo artículo';
+  }
+
+  get pageSubtitle(): string {
+    if (this.itemId) {
+      return 'Actualiza la foto, la caja y lo que ayuda a encontrarlo';
+    }
+    if (this.isBoxSelectionLocked) {
+      return 'Alta guiada con caja fija de destino';
+    }
+    return this.createEntityType === 'box'
+      ? 'Crea una caja raíz o subcaja y ubícala en la jerarquía'
+      : 'Elige su caja y añade lo que ayude a encontrarlo';
+  }
+
+  get primaryActionLabel(): string {
+    if (this.itemId) {
+      return 'Guardar';
+    }
+    return this.createEntityType === 'box' ? 'Crear caja' : 'Crear artículo';
+  }
+
+  get isBoxSelectionLocked(): boolean {
+    return !!this.lockedBoxId && !this.itemId;
+  }
+
+  private loadItem(itemId: string): void {
+    const warehouseId = this.selectedWarehouseId!;
+    this.itemService.get(warehouseId, itemId).subscribe({
+      next: (item) => this.applyItem(item),
+      error: () => {
+        // The item endpoint hides trashed items: look for it among them so it can be restored.
+        this.itemService.list(warehouseId, { includeDeleted: true }).subscribe({
+          next: (items) => {
+            const trashed = items.find((entry) => entry.id === itemId && entry.deleted_at);
+            if (trashed) this.applyItem(trashed);
+            else this.setActionError('No se pudo cargar el artículo.');
+          },
+          error: () => this.setActionError('No se pudo cargar el artículo.')
+        });
+      }
+    });
+  }
+
+  private applyItem(item: Item): void {
+    this.form.patchValue({
+      name: item.name,
+      boxId: item.box_id,
+      description: item.description || '',
+      physicalLocation: item.physical_location || '',
+      photoUrl: item.photo_url || '',
+      tags: [...item.tags],
+      aliases: [...item.aliases]
+    });
+    this.deletedAt = item.deleted_at;
+    this.createEntityType = 'item';
+    this.updateValidatorsByType();
   }
 
   private loadBoxes(): void {
@@ -343,70 +557,12 @@ export class ItemFormComponent implements OnInit {
         if (this.lockedBoxId) {
           this.form.controls.boxId.setValue(this.lockedBoxId);
           this.applyBoxLockControlState();
-        } else if (!this.form.controls.boxId.value && nodes.length > 0 && (this.itemId || this.createEntityType === 'item')) {
-          this.form.controls.boxId.setValue(nodes[0].box.id);
         }
       },
       error: () => {
         this.setActionError('No se pudieron cargar las cajas.');
       }
     });
-  }
-
-  setCreateEntityType(type: CreateEntityType): void {
-    if (this.itemId || this.createEntityType === type || this.isBoxSelectionLocked) {
-      return;
-    }
-
-    this.createEntityType = type;
-    this.errorMessage = '';
-    this.updateValidatorsByType();
-
-    if (type === 'box') {
-      this.form.patchValue({
-        photoUrl: '',
-        tags: '',
-        aliases: ''
-      });
-      if (!this.route.snapshot.queryParamMap.get('boxId')) {
-        this.form.controls.boxId.setValue(null);
-      }
-      return;
-    }
-
-    if (!this.form.controls.boxId.value && this.boxes.length > 0) {
-      this.form.controls.boxId.setValue(this.boxes[0].box.id);
-    }
-  }
-
-  boxPathLabel(node: BoxTreeNode): string {
-    return this.boxPathById.get(node.box.id) || node.box.name;
-  }
-
-  get pageTitle(): string {
-    if (this.itemId) {
-      return 'Editar artículo';
-    }
-    return this.createEntityType === 'box' ? 'Nueva caja' : 'Nuevo artículo';
-  }
-
-  get pageSubtitle(): string {
-    if (this.itemId) {
-      return 'Actualiza metadatos, ubicación y señales de búsqueda';
-    }
-    if (this.isBoxSelectionLocked) {
-      return 'Alta guiada por foto con caja fija de destino';
-    }
-    return this.createEntityType === 'box'
-      ? 'Crea una caja raíz o subcaja y ubícala en la jerarquía'
-      : 'Completa metadatos, ubicación y señales de búsqueda';
-  }
-
-  get primaryActionLabel(): string {
-    if (this.itemId) {
-      return 'Guardar';
-    }
-    return this.createEntityType === 'box' ? 'Crear caja' : 'Crear artículo';
   }
 
   private updateValidatorsByType(): void {
@@ -439,8 +595,8 @@ export class ItemFormComponent implements OnInit {
       this.form.patchValue({
         name: draft.name || '',
         description: draft.description || '',
-        tags: (draft.tags || []).join(', '),
-        aliases: (draft.aliases || []).join(', ')
+        tags: [...(draft.tags || [])],
+        aliases: [...(draft.aliases || [])]
       });
     } else {
       this.photoDraftMessage = this.isBoxSelectionLocked
@@ -451,10 +607,6 @@ export class ItemFormComponent implements OnInit {
     if (uploadedPhotoUrl) {
       this.form.controls.photoUrl.setValue(uploadedPhotoUrl);
     }
-  }
-
-  get isBoxSelectionLocked(): boolean {
-    return !!this.lockedBoxId && !this.itemId;
   }
 
   private applyBoxLockControlState(): void {
@@ -471,9 +623,6 @@ export class ItemFormComponent implements OnInit {
   }
 }
 
-function splitCsv(raw: string | null | undefined): string[] {
-  return (raw || '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter((part) => !!part);
+function cleanList(values: string[] | null | undefined): string[] {
+  return (values || []).map((value) => value.trim()).filter((value) => !!value);
 }
