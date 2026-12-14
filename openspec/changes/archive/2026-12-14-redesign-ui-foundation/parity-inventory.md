@@ -98,6 +98,16 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Home
 
+> **Ticked by `redesign-inventory-and-items` (e2e `journeys/home.e2e.ts`, `journeys/shell.e2e.ts`).** Every bullet stays reachable, with these moves and replacements from its design:
+> - «Nuevo elemento» → the «Añadir» header menu and mobile FAB (Lote de fotos, Artículo a mano, Caja nueva).
+> - «Enviar pendientes» → the shell sync pill («Sincronizar ahora»), for any role.
+> - «Solo favoritos», «Stock = 0» → the Favoritos and Sin stock chips, plus Con foto; «Quitar tag» → «Quitar etiqueta» (tag row on desktop, «Etiquetas» sheet on phones).
+> - Batch panel → selection mode with the contextual bar; the target box comes from the box picker; Papelera uses undo instead of a confirm.
+> - The count adds units and boxes; cards are forced on phones (<600 px), where rows replace cards.
+> - Per-item delete uses undo instead of a confirm; edit, move and reprocess also live in the detail panel or screen.
+> - Photo preview kept on cards and list (hover, pin, modal on touch, Escape).
+
+
 - «Nuevo elemento» → `/app/items/new`.
 - «Enviar pendientes (N)»: push the queue; disabled when empty; error when offline; after success it reloads and shows a snack with counts.
 - Filters:
@@ -123,6 +133,9 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
   - shows photo, name, description, location, stock, path, tags, aliases, favorite.
 
 ## Shared item components
+
+> **Ticked by `redesign-inventory-and-items`** (unit specs in `inventory/`, e2e `home.e2e.ts` and `boxes.e2e.ts`). Card actions live in the «Más acciones» menu on every size (Editar, Reprocesar etiquetas for admins, Papelera) beside the favourite star and the stepper. The touch guard became the `mwSwipe` click suppression. The list quirk is fixed: every member sees «−», and reprocess is shown only to admins.
+
 
 - Card:
   - avatar, name, description, box path (inbound style, optional path links), stock ±;
@@ -194,6 +207,9 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Item form
 
+> **Ticked by `redesign-inventory-and-items`** (e2e `journeys/items.e2e.ts`). The Caja field no longer defaults to the first box: it starts empty unless `?boxId` is set. «URL foto» became the photo tile (Subir, Cambiar, Quitar, «Usar una URL»), with «Rellenar con una foto» keeping `boxId` and `lockBox`. Tags and aliases are chip inputs that submit the same arrays. «Restaurar» shows only for a trashed item, and «Borrar» only for an active one.
+
+
 - Artículo/Caja toggle (`?type=`); hidden when the box is locked. The Caja variant uses a parent box.
 - Fields: Nombre (required, max 160), Caja (required; defaults to the first box), Descripción, Ubicación física, URL foto, Tags (CSV), Aliases (CSV).
 - `?boxId`, `?lockBox=1`. If the locked box is missing: error and unlock.
@@ -201,6 +217,9 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 - Edit mode: Guardar, Volver, Borrar (confirm), Restaurar. No stock or favorite fields.
 
 ## Add by photo
+
+> **Ticked by `redesign-inventory-and-items`** (e2e `journeys/items.e2e.ts`). The flow is unchanged; it is reached from «Rellenar con una foto» in the item form and from Box detail, no longer from the shell toolbar. The file validation is shared with the form's photo tile.
+
 
 - File input with `capture=environment`: png, jpg, webp, heic, heif; ≤10 MB; not empty.
 - Preview, then Analizar: upload, then draft, then the item form with state and box lock. If the AI fails, the form opens with the photo only.
