@@ -318,7 +318,7 @@ export class MockApi {
 
     if (path === '/sync/pull' && method === 'GET') {
       const warehouseId = query.get('warehouse_id') ?? '';
-      this.requireMember(user.id, warehouseId);
+      this.requireAdmin(user.id, warehouseId);
       return {
         body: { changes: [], conflicts: this.openConflicts(warehouseId), last_seq: this.seq, has_more: false },
       };

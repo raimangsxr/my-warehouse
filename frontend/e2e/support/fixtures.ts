@@ -91,12 +91,34 @@ export async function visit(page: Page, testInfo: TestInfo, url: string, ready: 
   await expectNoHorizontalOverflow(page, testInfo, url);
 }
 
-/** Opens a navigation entry the way the current viewport exposes it. */
+/** Opens a navigation entry the way the current viewport exposes it: sidebar, bottom tab or «Más». */
 export async function openNav(page: Page, testInfo: TestInfo, label: string | RegExp): Promise<void> {
-  if (isMobileProject(testInfo)) {
-    await page.getByRole('button', { name: 'Abrir menú' }).click();
+  if (!isMobileProject(testInfo)) {
+    await page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('link', { name: label }).first().click();
+    return;
   }
-  await page.getByRole('link', { name: label }).first().click();
+  const tabs = page.getByRole('navigation', { name: 'Navegación inferior' });
+  await expect(tabs).toBeVisible();
+  const tab = tabs.getByRole('link', { name: label });
+  if ((await tab.count()) > 0) {
+    await tab.first().click();
+    return;
+  }
+  await tabs.getByRole('link', { name: 'Más' }).click();
+  await expect(page.getByRole('heading', { name: 'Más', level: 1 })).toBeVisible();
+  await page.getByRole('main').getByRole('link', { name: label }).first().click();
+}
+
+/** Runs an account action: the sidebar account menu on desktop, «Más» on mobile. */
+export async function accountAction(page: Page, testInfo: TestInfo, action: 'Perfil' | 'Cerrar sesión'): Promise<void> {
+  if (!isMobileProject(testInfo)) {
+    await page.getByRole('button', { name: /^Cuenta de / }).click();
+    await page.getByRole('menuitem', { name: action }).click();
+    return;
+  }
+  await page.getByRole('navigation', { name: 'Navegación inferior' }).getByRole('link', { name: 'Más' }).click();
+  const main = page.getByRole('main');
+  await (action === 'Perfil' ? main.getByRole('link', { name: /^Perfil/ }) : main.getByRole('button', { name: 'Cerrar sesión' })).click();
 }
 
 export async function expectToast(page: Page, text: string | RegExp): Promise<void> {

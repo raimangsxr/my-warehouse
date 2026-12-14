@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatCardModule } from '@angular/material/card';
@@ -12,7 +12,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { EMPTY, of, Subject, timer } from 'rxjs';
-import { catchError, distinctUntilChanged, finalize, switchMap, takeUntil, tap } from 'rxjs/operators';
+import { catchError, distinctUntilChanged, filter, finalize, map, switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { BoxService } from '../services/box.service';
 import { generateUuid } from '../core/uuid';
@@ -939,6 +939,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   });
 
   private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly route = inject(ActivatedRoute);
 
   constructor(
     private readonly fb: FormBuilder,
@@ -999,6 +1000,12 @@ export class HomeComponent implements OnInit, OnDestroy {
       )
       .subscribe();
 
+    // The global search in the top bar lands here as ?q=.
+    const initialQuery = this.route.snapshot.queryParamMap.get('q');
+    if (initialQuery !== null) {
+      this.filtersForm.controls.q.setValue(initialQuery, { emitEvent: false });
+    }
+
     this.loadBoxes();
     this.loadTagsCloud();
     this.loadItems();
@@ -1007,6 +1014,24 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.filtersForm.valueChanges
       .pipe(distinctUntilChanged((a, b) => JSON.stringify(a) === JSON.stringify(b)), takeUntil(this.destroy$))
       .subscribe(() => this.itemLoadRequests$.next(true));
+
+    this.route.queryParamMap
+      .pipe(
+        map((params) => params.get('q')),
+        filter((q): q is string => q !== null && q !== this.filtersForm.controls.q.value),
+        takeUntil(this.destroy$)
+      )
+      .subscribe((q) => this.filtersForm.controls.q.setValue(q));
+
+    this.syncService.synced$
+      .pipe(
+        filter((warehouseId) => warehouseId === this.selectedWarehouseId),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(() => {
+        this.loadItems();
+        void this.refreshQueueCount();
+      });
   }
 
   ngOnDestroy(): void {

@@ -252,79 +252,9 @@ a:hover {
   padding: 4px 10px;
 }
 
-.shell-container {
-  height: 100dvh;
-  background: transparent;
-}
-
-.shell-sidenav {
-  width: 272px;
-  border-right: 1px solid var(--border-soft);
-  background: #f3f6fb;
-}
-
-.shell-brand {
-  padding: 22px 20px 14px;
-}
-
-.shell-brand-title {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 700;
-}
-
-.shell-brand-subtitle {
-  margin: 6px 0 0;
-  font-size: 0.85rem;
-  color: var(--text-2);
-}
-
-/* Keep scrolled-to and focused controls clear of the sticky toolbar. */
-.shell-container .mat-sidenav-content,
+/* Keep scrolled-to and focused controls clear of the sticky top bar. */
 html {
-  scroll-padding-top: 80px;
-}
-
-.shell-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  border-bottom: 1px solid var(--border-soft);
-  backdrop-filter: blur(10px);
-  background: rgba(255, 255, 255, 0.92) !important;
-  color: var(--text-1);
-  padding-left: max(4px, env(safe-area-inset-left));
-  padding-right: max(4px, env(safe-area-inset-right));
-}
-
-.shell-toolbar-mobile {
-  min-height: 60px;
-}
-
-.shell-toolbar-mobile .mat-mdc-icon-button {
-  width: 42px;
-  height: 42px;
-  padding: 9px;
-}
-
-.shell-toolbar-title {
-  font-size: 1.02rem;
-  font-weight: 600;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.shell-toolbar-mobile .shell-toolbar-title {
-  max-width: clamp(92px, 42vw, 150px);
-}
-
-.shell-warehouse-chip {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  scroll-padding-top: calc(var(--mw-topbar-height) + 16px);
 }
 
 .shell-content {
@@ -337,17 +267,6 @@ html {
   .shell-content .app-page {
     max-width: var(--shell-page-max-width-desktop);
   }
-}
-
-.shell-link {
-  border-radius: 12px;
-  margin: 2px 10px;
-}
-
-a.shell-link-active {
-  background: rgba(36, 87, 214, 0.12);
-  color: var(--brand);
-  font-weight: 600;
 }
 
 .full-width {
@@ -796,14 +715,6 @@ mat-divider {
 
   .page-title {
     font-size: 1.35rem;
-  }
-
-  .shell-toolbar-title {
-    font-size: 0.95rem;
-  }
-
-  .shell-toolbar-mobile .shell-toolbar-title {
-    max-width: clamp(84px, 38vw, 136px);
   }
 
   .page-wide,

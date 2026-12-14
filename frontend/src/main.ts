@@ -11,6 +11,7 @@ import { provideServiceWorker } from '@angular/service-worker';
 import { authInterceptor } from './app/core/auth.interceptor';
 import { provideAppLocale } from './app/core/locale';
 import { routes } from './app/routes';
+import { navCountsInterceptor } from './app/shell/nav-counts.service';
 import { PwaService } from './app/services/pwa.service';
 
 @Component({
@@ -27,7 +28,7 @@ bootstrapApplication(AppComponent, {
   providers: [
     provideAppLocale(),
     provideRouter(routes),
-    provideHttpClient(withInterceptors([authInterceptor])),
+    provideHttpClient(withInterceptors([authInterceptor, navCountsInterceptor])),
     provideAnimations(),
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode(),

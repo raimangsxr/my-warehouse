@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable } from '@angular/core';
-import { BehaviorSubject, firstValueFrom } from 'rxjs';
+import { Injectable, signal } from '@angular/core';
+import { BehaviorSubject, Subject, firstValueFrom } from 'rxjs';
 
 import { environment } from '../core/environment';
 import { generateUuid } from '../core/uuid';
@@ -73,11 +73,35 @@ export class SyncService {
   private readonly dbPromise: Promise<IDBDatabase>;
   private readonly onlineSubject = new BehaviorSubject<boolean>(navigator.onLine);
   private readonly deviceId = this.ensureDeviceId();
+  private readonly pendingCountsState = signal<Readonly<Record<string, number>>>({});
+  private readonly lastSyncAtState = signal<Readonly<Record<string, string>>>({});
+  private readonly syncedSubject = new Subject<string>();
+
+  /** Connection state as reported by the browser. */
+  readonly online = signal(navigator.onLine);
+  /** Queued offline commands per warehouse id, kept current by every queue change in this service. */
+  readonly pendingCounts = this.pendingCountsState.asReadonly();
+  /** ISO time of the last successful send per warehouse id, during this session. */
+  readonly lastSyncAt = this.lastSyncAtState.asReadonly();
+  /** Emits the warehouse id after a sync started from `syncNow` finished. */
+  readonly synced$ = this.syncedSubject.asObservable();
 
   constructor(private readonly http: HttpClient) {
     this.dbPromise = this.openDb();
-    window.addEventListener('online', () => this.onlineSubject.next(true));
-    window.addEventListener('offline', () => this.onlineSubject.next(false));
+    window.addEventListener('online', () => this.setOnline(true));
+    window.addEventListener('offline', () => this.setOnline(false));
+  }
+
+  /** Re-reads the queue length of a warehouse into `pendingCounts`. */
+  async refreshPendingCount(warehouseId: string): Promise<number> {
+    const count = (await this.listQueuedCommands(warehouseId)).length;
+    this.pendingCountsState.update((counts) => ({ ...counts, [warehouseId]: count }));
+    return count;
+  }
+
+  private setOnline(online: boolean): void {
+    this.online.set(online);
+    this.onlineSubject.next(online);
   }
 
   get online$() {
@@ -93,6 +117,7 @@ export class SyncService {
     await this.idbDeleteByIndex(db, COMMANDS_STORE, 'warehouse_id', warehouseId);
     await this.idbDeleteByIndex(db, CONFLICTS_STORE, 'warehouse_id', warehouseId);
     await this.idbDelete(db, META_STORE, `since_seq:${warehouseId}`);
+    await this.refreshPendingCount(warehouseId);
   }
 
   async enqueueCommand(warehouseId: string, command: SyncCommand): Promise<void> {
@@ -102,11 +127,11 @@ export class SyncService {
       warehouse_id: warehouseId,
       created_at: new Date().toISOString(),
     });
+    await this.refreshPendingCount(warehouseId);
   }
 
   async getQueueCount(warehouseId: string): Promise<number> {
-    const commands = await this.listQueuedCommands(warehouseId);
-    return commands.length;
+    return this.refreshPendingCount(warehouseId);
   }
 
   async listConflicts(warehouseId: string): Promise<SyncConflict[]> {
@@ -136,6 +161,16 @@ export class SyncService {
       }
     }
     return { ...response!, changes };
+  }
+
+  /**
+   * Manual sync from the navigation indicator: sends the queue and, for administrators, pulls
+   * changes too (pull is an administrator endpoint). Screens listening to `synced$` refresh.
+   */
+  async syncNow(warehouseId: string, includePull: boolean): Promise<SyncSummary> {
+    const summary = includePull ? await this.forceSync(warehouseId) : await this.pushQueue(warehouseId);
+    this.syncedSubject.next(warehouseId);
+    return summary;
   }
 
   async forceSync(warehouseId: string): Promise<SyncSummary> {
@@ -196,6 +231,7 @@ export class SyncService {
     }
 
     const queueAfter = await this.getQueueCount(warehouseId);
+    this.lastSyncAtState.update((times) => ({ ...times, [warehouseId]: new Date().toISOString() }));
 
     return {
       queueCountBefore: queueBefore,

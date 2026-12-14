@@ -29,10 +29,7 @@ test.describe('Perfil', () => {
   test('el panel de aplicación muestra versión y permite buscar actualizaciones', async ({ page, api, loginAs }, testInfo) => {
     void api;
     await loginAs('ana');
-    // Until the shell loads the role on every route (task 4.2), reach Profile from Home.
-    await visit(page, testInfo, '/app/home', 'Consulta rápida de artículos');
-    await page.getByRole('button', { name: /Abrir perfil de Ana García|Cuenta/ }).click();
-    await page.getByRole('menuitem', { name: 'Perfil' }).click();
+    await visit(page, testInfo, '/app/profile', 'Aplicación');
     await expect(page.getByRole('heading', { name: 'Aplicación' })).toBeVisible();
     await expect(page.getByText(/Versión instalada/)).toBeVisible();
     await expect(page.getByText(/Service Worker/)).toBeVisible();

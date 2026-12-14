@@ -96,3 +96,8 @@
 .mw-btn--loading {
   cursor: progress;
 }
+
+/* Overlay panels of the shell (rendered outside component styles). */
+.mat-mdc-menu-panel.mw-sync-menu {
+  max-width: min(360px, calc(100vw - 24px));
+}
