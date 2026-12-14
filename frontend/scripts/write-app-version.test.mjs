@@ -18,10 +18,10 @@ function createFixture() {
 test('writes the exact release tag into the frontend bundle source and Service Worker config', () => {
   const root = createFixture();
   try {
-    assert.equal(writeAppVersion(root, 'v0.3.6'), 'v0.3.6');
-    assert.match(readFileSync(join(root, 'src/app/core/app-version.ts'), 'utf8'), /APP_VERSION = "v0\.3\.6"/);
+    assert.equal(writeAppVersion(root, '0.9.1'), '0.9.1');
+    assert.match(readFileSync(join(root, 'src/app/core/app-version.ts'), 'utf8'), /APP_VERSION = "0\.9\.1"/);
     const config = JSON.parse(readFileSync(join(root, 'ngsw-config.json'), 'utf8'));
-    assert.deepEqual(config.appData, { version: 'v0.3.6', channel: 'stable' });
+    assert.deepEqual(config.appData, { version: '0.9.1', channel: 'stable' });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

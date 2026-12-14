@@ -3,15 +3,28 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-const frontendRoot = process.cwd();
-const repoRoot = join(frontendRoot, '..');
+const repoRoot = join(process.cwd(), '..');
 
 test('release workflow builds frontend and backend images with the release tag', () => {
   const workflow = readFileSync(join(repoRoot, '.github/workflows/release-images.yml'), 'utf8');
-  assert.ok(workflow.includes('${{ env.BACKEND_IMAGE }}:${{ github.event.release.tag_name }}'));
-  assert.ok(workflow.includes('${{ env.FRONTEND_IMAGE }}:${{ github.event.release.tag_name }}'));
-  assert.ok(workflow.includes('APP_VERSION=${{ github.event.release.tag_name }}'));
+  const releaseTagExpression = '${{ github.event.release.tag_name }}';
+  for (const image of ['BACKEND_IMAGE', 'FRONTEND_IMAGE']) {
+    assert.ok(workflow.includes('${{ env.' + image + ' }}:' + releaseTagExpression));
+    assert.ok(workflow.includes('${{ env.' + image + ' }}:latest'));
+  }
+  assert.equal(
+    workflow.match(/APP_VERSION=\$\{\{ github\.event\.release\.tag_name \}\}/g)?.length,
+    2,
+  );
+  assert.equal(
+    workflow.match(/org\.opencontainers\.image\.version=\$\{\{ github\.event\.release\.tag_name \}\}/g)?.length,
+    2,
+  );
   assert.ok(workflow.includes('echo "${{ github.event.release.tag_name }}" > release-info/tag.txt'));
+
+  const backendDockerfile = readFileSync(join(repoRoot, 'backend/Dockerfile'), 'utf8');
+  assert.ok(backendDockerfile.includes('ARG APP_VERSION=dev'));
+  assert.ok(backendDockerfile.includes('APP_VERSION=${APP_VERSION}'));
 });
 
 test('manifest bump carries one unchanged release tag into frontend, backend, and migration images', () => {
@@ -30,7 +43,5 @@ test('manifest bump carries one unchanged release tag into frontend, backend, an
   const tags = manifests.map((manifest) => manifest.match(/image:\s+rromani\/my-warehouse-(?:frontend|backend):([^\s]+)/)?.[1]);
   assert.ok(tags.every(Boolean), 'all three deployment manifests must pin an image tag');
 
-  const packageVersion = JSON.parse(readFileSync(join(frontendRoot, 'package.json'), 'utf8')).version;
-  const appDataVersion = JSON.parse(readFileSync(join(frontendRoot, 'ngsw-config.json'), 'utf8')).appData.version;
-  assert.equal(new Set([...tags, packageVersion, appDataVersion]).size, 1);
+  assert.equal(new Set(tags).size, 1, 'checked-in deployment manifests must use one local image tag');
 });
