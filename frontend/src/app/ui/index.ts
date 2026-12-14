@@ -7,3 +7,4 @@ export { MwSectionCardComponent } from './section-card.component';
 export { MwSkeletonComponent } from './skeleton.component';
 export { MwStatusBadgeComponent, type MwTone } from './status-badge.component';
 export { ConfirmDialogService, MwConfirmDialogComponent, type MwConfirmOptions } from './confirm-dialog';
+export { RelativeTimePipe, relativeTime } from './relative-time.pipe';

@@ -9,6 +9,7 @@ import { provideRouter, RouterOutlet } from '@angular/router';
 import { provideServiceWorker } from '@angular/service-worker';
 
 import { authInterceptor } from './app/core/auth.interceptor';
+import { provideAppLocale } from './app/core/locale';
 import { routes } from './app/routes';
 import { PwaService } from './app/services/pwa.service';
 
@@ -24,6 +25,7 @@ class AppComponent {
 
 bootstrapApplication(AppComponent, {
   providers: [
+    provideAppLocale(),
     provideRouter(routes),
     provideHttpClient(withInterceptors([authInterceptor])),
     provideAnimations(),
