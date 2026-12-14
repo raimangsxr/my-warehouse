@@ -39,10 +39,15 @@ describe('SettingsComponent', () => {
 
   beforeEach(() => {
     localStorage.setItem('mw_selected_warehouse_id', 'wh-test');
+    // The status refresh on init reads IndexedDB and then pulls; settle it inside each test
+    // so no request outlives the test injector.
+    vi.spyOn(SyncService.prototype, 'getQueueCount').mockResolvedValue(0);
+    vi.spyOn(SyncService.prototype, 'pull').mockResolvedValue({ changes: [], conflicts: [], last_seq: 0, has_more: false });
   });
 
   afterEach(() => {
     httpMock?.verify();
+    vi.restoreAllMocks();
   });
 
   async function createSettings() {
@@ -51,6 +56,8 @@ describe('SettingsComponent', () => {
     syncService = TestBed.inject(SyncService);
     httpMock.expectOne((request) => request.url.includes('/settings/smtp')).flush(smtpSettings);
     httpMock.expectOne((request) => request.url.includes('/settings/llm')).flush(llmSettings);
+    await vi.waitFor(() => expect(SyncService.prototype.pull).toHaveBeenCalled());
+    await fixture.whenStable();
     return fixture;
   }
 

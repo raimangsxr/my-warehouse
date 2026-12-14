@@ -34,9 +34,9 @@ describe('app locale', () => {
     TestBed.configureTestingModule({ providers: [provideAppLocale()] });
     const locale = TestBed.inject(LOCALE_ID);
     expect(locale).toBe(APP_LOCALE);
-    const date = new DatePipe(locale, 'Europe/Madrid');
-    expect(date.transform('2026-12-14T09:05:00Z', 'short')).toBe('14/12/26, 10:05');
-    expect(date.transform('2026-12-14T09:05:00Z', 'longDate')).toBe('14 de diciembre de 2026');
+    const date = new DatePipe(locale);
+    expect(date.transform('2026-12-14T09:05:00Z', 'short', '+0100')).toBe('14/12/26, 10:05');
+    expect(date.transform('2026-12-14T09:05:00Z', 'longDate', '+0100')).toBe('14 de diciembre de 2026');
     expect(new DecimalPipe(locale).transform(12345.5)).toBe('12.345,5');
   });
 });
