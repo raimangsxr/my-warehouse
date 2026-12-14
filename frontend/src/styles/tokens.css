@@ -1,0 +1,82 @@
+/*
+ * my-warehouse design tokens (redesign-ui-foundation).
+ * Source of truth for colour, type, spacing, radius and elevation. New and redesigned
+ * components use only these custom properties; raw colours are rejected by a unit test.
+ */
+:root {
+  /* Surfaces and ink */
+  --mw-color-bg: #f5f6f8;
+  --mw-color-surface: #ffffff;
+  --mw-color-surface-muted: #f9fafb;
+  --mw-color-surface-hover: #eef1f6;
+  --mw-color-ink: #111827;
+  --mw-color-ink-2: #374151;
+  --mw-color-muted: #4b5563;
+  --mw-color-subtle: #6b7280;
+  --mw-color-border: #e5e7eb;
+  --mw-color-border-strong: #d1d5db;
+  --mw-color-divider: #f0f1f4;
+
+  /* Accent (cobalt) */
+  --mw-color-accent: #2457d6;
+  --mw-color-accent-strong: #1a3fa0;
+  --mw-color-accent-tint: #e8eefc;
+  --mw-color-accent-soft: #dde5f5;
+  --mw-color-on-accent: #ffffff;
+
+  /* Status: each has a foreground (text/icon) and a tint (background) */
+  --mw-color-success: #067647;
+  --mw-color-success-tint: #ecfdf3;
+  --mw-color-warning: #92400e;
+  --mw-color-warning-tint: #fef3c7;
+  --mw-color-danger: #b42318;
+  --mw-color-danger-strong: #912018;
+  --mw-color-danger-tint: #fef3f2;
+  --mw-color-info: #1a3fa0;
+  --mw-color-info-tint: #e8eefc;
+  --mw-color-focus: #2457d6;
+  --mw-color-scrim: rgba(17, 24, 39, 0.45);
+
+  /* Typography */
+  --mw-font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mw-font-size-xs: 12px;
+  --mw-font-size-sm: 13px;
+  --mw-font-size-md: 14px;
+  --mw-font-size-lg: 16px;
+  --mw-font-size-xl: 20px;
+  --mw-font-size-2xl: 26px;
+  --mw-font-weight-regular: 400;
+  --mw-font-weight-medium: 500;
+  --mw-font-weight-semibold: 600;
+  --mw-font-weight-bold: 700;
+  --mw-line-height-tight: 1.25;
+  --mw-line-height-normal: 1.5;
+
+  /* Spacing (4 px grid) */
+  --mw-space-1: 4px;
+  --mw-space-2: 8px;
+  --mw-space-3: 12px;
+  --mw-space-4: 16px;
+  --mw-space-5: 20px;
+  --mw-space-6: 24px;
+  --mw-space-8: 32px;
+  --mw-space-10: 40px;
+
+  /* Radii */
+  --mw-radius-sm: 6px;
+  --mw-radius-md: 8px;
+  --mw-radius-lg: 12px;
+  --mw-radius-xl: 14px;
+  --mw-radius-pill: 999px;
+
+  /* Elevation */
+  --mw-shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
+  --mw-shadow-md: 0 4px 14px rgba(17, 24, 39, 0.06);
+  --mw-shadow-lg: 0 12px 32px rgba(17, 24, 39, 0.12);
+
+  /* Layout */
+  --mw-touch-target: 44px;
+  --mw-sidebar-width: 256px;
+  --mw-topbar-height: 64px;
+  --mw-tabbar-height: 64px;
+}

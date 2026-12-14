@@ -1,0 +1,44 @@
+// Angular Material 3 theme generated from the my-warehouse tokens (replaces the prebuilt indigo-pink theme).
+@use '@angular/material' as mat;
+
+html {
+  color-scheme: light;
+  @include mat.theme(
+    (
+      color: (
+        primary: mat.$azure-palette,
+        tertiary: mat.$blue-palette,
+        theme-type: light,
+      ),
+      typography: (
+        plain-family: var(--mw-font-family),
+        brand-family: var(--mw-font-family),
+      ),
+      density: 0,
+    )
+  );
+
+  // Pin the system colours to the prototype tokens.
+  @include mat.theme-overrides(
+    (
+      primary: var(--mw-color-accent),
+      on-primary: var(--mw-color-on-accent),
+      primary-container: var(--mw-color-accent-tint),
+      on-primary-container: var(--mw-color-accent-strong),
+      surface: var(--mw-color-surface),
+      on-surface: var(--mw-color-ink),
+      on-surface-variant: var(--mw-color-muted),
+      outline: var(--mw-color-border-strong),
+      outline-variant: var(--mw-color-border),
+      error: var(--mw-color-danger),
+      on-error: var(--mw-color-on-accent),
+      error-container: var(--mw-color-danger-tint),
+      background: var(--mw-color-bg),
+      surface-container-lowest: var(--mw-color-surface),
+      surface-container-low: var(--mw-color-surface),
+      surface-container: var(--mw-color-surface),
+      surface-container-high: var(--mw-color-surface),
+      surface-container-highest: var(--mw-color-surface-muted),
+    )
+  );
+}
