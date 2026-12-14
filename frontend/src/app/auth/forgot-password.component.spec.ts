@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { environment } from '../core/environment';
 import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
-import { ForgotPasswordComponent } from './forgot-password.component';
+import { FORGOT_PASSWORD_CONFIRMATION, ForgotPasswordComponent } from './forgot-password.component';
 
 describe('ForgotPasswordComponent', () => {
   let httpMock: HttpTestingController;
@@ -33,16 +33,22 @@ describe('ForgotPasswordComponent', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('stores dev reset token from response', () => {
+  it('shows the neutral confirmation and never renders a token', () => {
     const fixture = TestBed.createComponent(ForgotPasswordComponent);
     const component = fixture.componentInstance;
+    fixture.detectChanges();
     component.form.setValue({ email: 'user@example.com' });
     component.submit();
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/auth/forgot-password`);
-    req.flush({ message: 'Email sent', reset_token: 'reset-token-123' });
+    expect(req.request.body).toEqual({ email: 'user@example.com' });
+    req.flush({ message: 'If the email exists, reset instructions have been sent', reset_token: 'leaked-token-123' });
+    fixture.detectChanges();
 
-    expect(component.message).toBe('Email sent');
-    expect(component.devToken).toBe('reset-token-123');
+    expect(component.message).toBe(FORGOT_PASSWORD_CONFIRMATION);
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Si existe una cuenta con ese email');
+    expect(text).not.toContain('leaked-token-123');
+    expect(text).not.toContain('Token dev');
   });
 });

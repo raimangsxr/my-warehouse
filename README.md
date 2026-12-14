@@ -109,6 +109,23 @@ npm run e2e:test -- --project=mobile   # solo los recorridos, sobre la build ya 
 ```
 
 Se ejecutan en cada Pull Request (job `Frontend e2e`). Si fallan, el informe, las trazas y las capturas se publican como artefacto `playwright-report`.
+### Recuperación de contraseña (SMTP del sistema)
+
+La recuperación de contraseña envía un enlace `FRONTEND_URL/reset-password?token=…`, válido durante 1 hora, al email de la cuenta. La API nunca devuelve el token y responde igual exista o no la cuenta. El envío usa un SMTP del sistema, independiente del SMTP de cada almacén, configurado con variables de entorno:
+
+| Variable | Valor |
+|---|---|
+| `SYSTEM_SMTP_HOST` | Servidor. Vacío = envío desactivado |
+| `SYSTEM_SMTP_PORT` | Puerto (por defecto `587`) |
+| `SYSTEM_SMTP_USERNAME` | Usuario (opcional) |
+| `SYSTEM_SMTP_PASSWORD` | Contraseña (secreto) |
+| `SYSTEM_SMTP_ENCRYPTION` | `starttls` (por defecto), `ssl` o `none` |
+| `SYSTEM_SMTP_FROM_ADDRESS` | Remitente. Obligatorio para enviar |
+| `SYSTEM_SMTP_FROM_NAME` | Nombre del remitente (opcional) |
+
+- **Docker Compose:** defínelas en `.env`.
+- **Kubernetes:** los valores no secretos van en `my-warehouse-config` (`deploy/k8s/configmap.yaml`) y `SYSTEM_SMTP_PASSWORD` en el Secret `my-warehouse-secrets`. Todas las referencias son opcionales.
+- **Sin SMTP del sistema:** la solicitud sigue respondiendo con normalidad, pero no se envía nada y el backend registra un aviso. En desarrollo puede usarse un capturador SMTP local (por ejemplo Mailpit en `localhost:1025` con `SYSTEM_SMTP_ENCRYPTION=none`).
 
 ## Documentación de producto
 
