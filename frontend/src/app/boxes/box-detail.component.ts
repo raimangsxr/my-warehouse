@@ -56,7 +56,7 @@ type DetailViewMode = 'cards' | 'list';
           <p class="page-subtitle">Detalle recursivo de contenido y rutas navegables</p>
         </div>
         <div class="box-detail-header-actions" role="group" aria-label="Acciones de la caja">
-          <button mat-icon-button type="button" matTooltip="Imprimir etiqueta" (click)="printLabel()">
+          <button mat-icon-button type="button" matTooltip="Imprimir etiqueta" aria-label="Imprimir etiqueta" (click)="printLabel()">
             <mat-icon>print</mat-icon>
           </button>
           <button
@@ -65,6 +65,7 @@ type DetailViewMode = 'cards' | 'list';
             [routerLink]="['/app/items/new']"
             [queryParams]="{ boxId: box.id }"
             matTooltip="Nuevo elemento"
+            aria-label="Nuevo elemento"
           >
             <mat-icon>add</mat-icon>
           </button>
@@ -74,6 +75,7 @@ type DetailViewMode = 'cards' | 'list';
             [routerLink]="['/app/items/from-photo']"
             [queryParams]="{ boxId: box.id, lockBox: 1 }"
             matTooltip="Añadir por foto"
+            aria-label="Añadir por foto"
           >
             <mat-icon>photo_camera</mat-icon>
           </button>
@@ -83,6 +85,7 @@ type DetailViewMode = 'cards' | 'list';
             [routerLink]="['/app/batches']"
             [queryParams]="{ boxId: box.id, lockBox: 1 }"
             matTooltip="Captura masiva"
+            aria-label="Captura masiva"
           >
             <mat-icon>collections</mat-icon>
           </button>

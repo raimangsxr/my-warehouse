@@ -1809,14 +1809,16 @@ export class ItemIntakeBatchComponent implements OnInit, OnDestroy {
 
     this.intakeService
       .uploadPhotos(this.selectedWarehouseId, this.batch.id, [nextEntry.file])
-      .pipe(finalize(() => (this.uploadQueueBusy = false)))
       .subscribe({
         next: (response) => {
+          // Release the queue before continuing, so the next queued capture starts uploading.
+          this.uploadQueueBusy = false;
           this.captureQueue = this.captureQueue.filter((entry) => entry.id !== nextEntry.id);
           this.applyUploadResponse(response);
           this.flushCaptureQueue();
         },
         error: () => {
+          this.uploadQueueBusy = false;
           this.captureQueue = this.captureQueue.map((entry) =>
             entry.id === nextEntry.id
               ? {

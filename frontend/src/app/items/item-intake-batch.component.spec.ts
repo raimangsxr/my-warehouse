@@ -132,4 +132,25 @@ describe('ItemIntakeBatchComponent', () => {
     expect(notificationService.success).toHaveBeenCalledWith('Lote eliminado.');
     expect(router.navigate).toHaveBeenCalledWith(['/app/batches']);
   });
+
+  it('uploads every selected photo one after another', async () => {
+    const fixture = await createComponent();
+    const component = fixture.componentInstance as unknown as { enqueueFiles(files: File[]): void };
+    const photos = ['a.png', 'b.png', 'c.png'].map((name) => new File(['x'], name, { type: 'image/png' }));
+    const uploadUrl = `${environment.apiBaseUrl}/warehouses/wh-test/intake/batches/batch-test/photos`;
+
+    component.enqueueFiles(photos);
+
+    for (const [index] of photos.entries()) {
+      const req = httpMock.expectOne(uploadUrl);
+      expect((req.request.body as FormData).get('files')).toEqual(photos[index]);
+      httpMock.expectNone(uploadUrl);
+      req.flush({
+        batch: testIntakeBatch(),
+        drafts: [testIntakeDraft({ id: `draft-${index}`, status: 'uploaded' })],
+        uploaded_count: 1
+      });
+    }
+    httpMock.expectNone(uploadUrl);
+  });
 });

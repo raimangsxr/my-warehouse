@@ -33,6 +33,7 @@ import { Item } from '../services/item.service';
                 <mat-checkbox
                   class="item-select-checkbox"
                   [checked]="selectedItemIds.has(item.id)"
+                  [aria-label]="'Seleccionar ' + item.name"
                   (change)="selectionToggle.emit(item.id)"
                 ></mat-checkbox>
               </td>

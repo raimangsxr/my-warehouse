@@ -284,6 +284,12 @@ a:hover {
   color: var(--text-2);
 }
 
+/* Keep scrolled-to and focused controls clear of the sticky toolbar. */
+.shell-container .mat-sidenav-content,
+html {
+  scroll-padding-top: 80px;
+}
+
 .shell-toolbar {
   position: sticky;
   top: 0;

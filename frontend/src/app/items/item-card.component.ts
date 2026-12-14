@@ -21,6 +21,7 @@ import { Item } from '../services/item.service';
           *ngIf="showSelection"
           class="item-select-checkbox"
           [checked]="isSelected"
+          [aria-label]="'Seleccionar ' + item.name"
           (change)="selectionToggle.emit()"
         ></mat-checkbox>
 
