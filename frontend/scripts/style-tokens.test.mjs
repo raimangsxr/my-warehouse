@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-export const GUARDED_FOLDERS = ['src/app/ui', 'src/app/shell'];
+export const GUARDED_FOLDERS = ['src/app/ui', 'src/app/shell', 'src/app/home', 'src/app/inventory'];
 
 const HEX = /#[0-9a-fA-F]{3,8}\b/g;
 const COMPONENT_STYLES = /styles\s*:\s*(\[[\s\S]*?\]|`[\s\S]*?`)/g;

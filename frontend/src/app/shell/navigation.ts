@@ -64,3 +64,18 @@ export function initialsOf(text: string | null | undefined): string {
   const words = (text ?? '').split('@')[0].split(/[\s._-]+/).filter(Boolean);
   return words.slice(0, 2).map((word) => word[0]!.toUpperCase()).join('') || '?';
 }
+
+/** What «Añadir» offers: the shell toolbar menu on desktop and tablet, the Home sheet on phones. */
+export interface AddAction {
+  label: string;
+  description: string;
+  icon: string;
+  route: string;
+  queryParams?: Record<string, string>;
+}
+
+export const ADD_ACTIONS: readonly AddAction[] = [
+  { label: 'Lote de fotos', description: 'Fotografía varios artículos y revísalos después', icon: 'collections', route: '/app/batches' },
+  { label: 'Artículo a mano', description: 'Escribe los datos o rellénalos con una foto', icon: 'add_box', route: '/app/items/new' },
+  { label: 'Caja nueva', description: 'Crea una caja o una subcaja', icon: 'inventory_2', route: '/app/items/new', queryParams: { type: 'box' } },
+];

@@ -137,9 +137,9 @@ test.describe('Detalle de caja', () => {
 
   test('ajustar stock y borrar un artículo desde la caja', async ({ page, api, nativeDialogs }, testInfo) => {
     await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
-    await page.getByRole('button', { name: 'Incrementar stock de Juego de destornilladores' }).click();
+    await page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' }).first().click();
     await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(5);
-    await itemAction(page, testInfo, 'Juego de destornilladores', 'Borrar');
+    await itemAction(page, testInfo, 'Juego de destornilladores', 'Papelera');
     await confirmDestructive(page, nativeDialogs, /papelera/i);
     await expectToast(page, 'Artículo enviado a papelera');
     await expect(page.getByText('1 resultados')).toBeVisible();

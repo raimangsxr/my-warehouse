@@ -24,7 +24,7 @@ import { NotificationService } from '../services/notification.service';
 import { PwaService } from '../services/pwa.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { NavCountsService } from './nav-counts.service';
-import { NAV_ENTRIES, NavBadgeSource, NavEntry, initialsOf, navSectionsFor } from './navigation';
+import { ADD_ACTIONS, NAV_ENTRIES, NavBadgeSource, NavEntry, initialsOf, navSectionsFor } from './navigation';
 import { ShellSessionService } from './shell-session.service';
 import { SyncIndicatorComponent } from './sync-indicator.component';
 import { WarehouseSwitcherComponent } from './warehouse-switcher.component';
@@ -151,9 +151,9 @@ export function isEditableTarget(target: EventTarget | null): boolean {
             @if (layout() !== 'phone') {
               <button type="button" class="mw-add" [matMenuTriggerFor]="addMenu"><mat-icon aria-hidden="true">add</mat-icon><span>Añadir</span></button>
               <mat-menu #addMenu="matMenu" xPosition="before">
-                <a mat-menu-item routerLink="/app/items/new"><mat-icon>add_box</mat-icon><span>Nuevo artículo</span></a>
-                <a mat-menu-item routerLink="/app/items/from-photo"><mat-icon>photo_camera</mat-icon><span>Añadir artículo por foto</span></a>
-                <a mat-menu-item routerLink="/app/batches"><mat-icon>collections</mat-icon><span>Captura masiva en un lote</span></a>
+                @for (action of addActions; track action.label) {
+                  <a mat-menu-item [routerLink]="action.route" [queryParams]="action.queryParams ?? null"><mat-icon>{{ action.icon }}</mat-icon><span>{{ action.label }}</span></a>
+                }
               </mat-menu>
             }
           } @else if (layout() === 'phone') {
@@ -336,6 +336,7 @@ export class ShellComponent {
   readonly currentUser = this.authService.currentUser;
   readonly sections = computed(() => navSectionsFor(this.isAdministrator()));
   readonly tabs: NavEntry[] = TAB_ORDER.map((id) => NAV_ENTRIES.find((entry) => entry.id === id)!);
+  readonly addActions = ADD_ACTIONS;
   readonly shortcutHint = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
   private readonly currentUrl = toSignal(

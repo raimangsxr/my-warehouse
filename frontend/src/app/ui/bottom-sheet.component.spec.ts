@@ -49,4 +49,23 @@ describe('MwBottomSheetComponent', () => {
       expect(fixture.componentInstance.open()).toBe(false);
     }
   });
+
+  it('closes when the grip is dragged down past the threshold, and not before', () => {
+    const fixture = render();
+    fixture.componentInstance.open.set(true);
+    fixture.detectChanges();
+    const drag = (to: number) => {
+      const handle = fixture.nativeElement.querySelector('.mw-sheet__handle') as HTMLElement;
+      for (const [type, y] of [['pointerdown', 0], ['pointermove', to], ['pointerup', to]] as const) {
+        const event = new MouseEvent(type, { bubbles: true, clientX: 0, clientY: y });
+        Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'touch' } });
+        handle.dispatchEvent(event);
+      }
+      fixture.detectChanges();
+    };
+    drag(60);
+    expect(fixture.componentInstance.open()).toBe(true);
+    drag(120);
+    expect(fixture.componentInstance.open()).toBe(false);
+  });
 });

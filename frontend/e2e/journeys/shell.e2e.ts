@@ -4,12 +4,11 @@ import {
   CASA,
   TRASTERO,
   accountAction,
-  confirmDestructive,
+  detailAction,
   expect,
   expectNoHorizontalOverflow,
   expectToast,
   isMobileProject,
-  itemAction,
   openNav,
   test,
   visit,
@@ -64,7 +63,7 @@ test.describe('Shell y navegación', () => {
   test('un Contribuidor no ve la sección de administración', async ({ page, api, loginAs }, testInfo) => {
     void api;
     await loginAs('luis');
-    await visit(page, testInfo, '/app/home', 'Consulta rápida de artículos');
+    await visit(page, testInfo, '/app/home', 'Taladro percutor');
     await expectSections(page, testInfo, false);
   });
 
@@ -92,7 +91,7 @@ test.describe('Shell y navegación', () => {
 
   test('la cuenta lleva a Perfil y cierra la sesión', async ({ page, api, loginAs }, testInfo) => {
     await loginAs('ana');
-    await visit(page, testInfo, '/app/home', 'Consulta rápida de artículos');
+    await visit(page, testInfo, '/app/home', 'Taladro percutor');
     await accountAction(page, testInfo, 'Perfil');
     await expect(page).toHaveURL(/\/app\/profile$/);
     await accountAction(page, testInfo, 'Cerrar sesión');
@@ -104,7 +103,7 @@ test.describe('Shell y navegación', () => {
   test('cerrar sesión con error de red la cierra localmente', async ({ page, api, loginAs }, testInfo) => {
     void api;
     await loginAs('ana');
-    await visit(page, testInfo, '/app/home', 'Consulta rápida de artículos');
+    await visit(page, testInfo, '/app/home', 'Taladro percutor');
     await page.route(/\/api\/auth\/logout$/, (route) => route.abort('internetdisconnected'));
     await accountAction(page, testInfo, 'Cerrar sesión');
     await expect(page).toHaveURL(/\/login$/);
@@ -171,7 +170,7 @@ test.describe('Shell y navegación', () => {
     void api;
     test.skip(!isMobileProject(testInfo), 'La barra inferior y Más solo existen en móvil.');
     await loginAs('ana');
-    await visit(page, testInfo, '/app/home', 'Consulta rápida de artículos');
+    await visit(page, testInfo, '/app/home', 'Taladro percutor');
     await openMore(page);
     const main = page.getByRole('main');
     await expect(main.getByRole('button', { name: /^Almacén Casa, Administrador/ })).toBeVisible();
@@ -202,14 +201,14 @@ test.describe('Búsqueda global', () => {
 
   test('⌘K y Ctrl+K enfocan la búsqueda, salvo desde otro campo', async ({ page, api }, testInfo) => {
     void api;
-    await visit(page, testInfo, '/app/home', 'Consulta rápida de artículos');
+    await visit(page, testInfo, '/app/home', 'Taladro percutor');
     const global = page.getByRole('searchbox', { name: 'Buscar en el inventario' });
     await page.keyboard.press('Control+k');
     await expect(global).toBeFocused();
     await page.getByRole('heading', { name: 'Inicio', level: 1 }).click();
     await page.keyboard.press('Meta+k');
     await expect(global).toBeFocused();
-    const local = page.getByRole('textbox', { name: 'Buscar artículo' });
+    const local = page.getByRole('searchbox', { name: 'Buscar artículo' });
     await local.click();
     await page.keyboard.press('Control+k');
     await expect(local).toBeFocused();
@@ -221,8 +220,8 @@ test.describe('Búsqueda global', () => {
     await global.fill('taladradora');
     await global.press('Enter');
     await expect(page).toHaveURL(/\/app\/home\?q=taladradora$/);
-    await expect(page.getByRole('textbox', { name: 'Buscar artículo' })).toHaveValue('taladradora');
-    await expect(page.getByText('1 artículos')).toBeVisible();
+    await expect(page.getByRole('searchbox', { name: 'Buscar artículo' })).toHaveValue('taladradora');
+    await expect(page.locator('.home__summary')).toContainText('1 artículo ');
     await expect(page.getByRole('main').getByText('Taladro percutor', { exact: true })).toBeVisible();
     expect(api.callsTo('GET', /\/items$/).some((call) => call.query.get('q') === 'taladradora')).toBe(true);
   });
@@ -237,7 +236,7 @@ test.describe('Indicador de sincronización', () => {
     await context.setOffline(true);
     await expect(syncPill(page)).toHaveAccessibleName('Estado de sincronización: Sin conexión');
     await page.route(stockRoute, (route) => route.abort('internetdisconnected'));
-    await page.getByRole('button', { name: 'Incrementar stock de Juego de destornilladores' }).click();
+    await page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' }).first().click();
     await expectToast(page, 'Sin conexión: ajuste de stock en cola para sincronizar');
     // Navigation keeps working while offline.
     await openNav(page, testInfo, 'Cajas');
@@ -288,9 +287,8 @@ test.describe('Contadores de navegación', () => {
     await expect(await trashLink()).toContainText(String(before));
 
     if (isMobileProject(testInfo)) await tabbar(page).getByRole('link', { name: 'Inicio' }).click();
-    await itemAction(page, testInfo, 'Juego de destornilladores', 'Borrar');
-    await confirmDestructive(page, [], /papelera/i);
-    await expectToast(page, 'Artículo enviado a papelera');
+    await detailAction(page, testInfo, 'Juego de destornilladores', 'Papelera');
+    await expectToast(page, 'Juego de destornilladores enviado a la papelera.');
     expect(trashCount()).toBe(before + 1);
     await expect(await trashLink()).toContainText(String(before + 1));
 
