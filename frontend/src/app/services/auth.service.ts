@@ -76,8 +76,8 @@ export class AuthService {
     }).pipe(tap((user) => this.currentUser.set(user)));
   }
 
-  forgotPassword(email: string): Observable<{ message: string; reset_token?: string }> {
-    return this.http.post<{ message: string; reset_token?: string }>(
+  forgotPassword(email: string): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>(
       `${environment.apiBaseUrl}/auth/forgot-password`,
       { email }
     );

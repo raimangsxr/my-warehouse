@@ -6,3 +6,10 @@ metadata:
 data:
   FRONTEND_URL: "https://warehouse.rromani.eu"
   CORS_ORIGINS: "https://warehouse.rromani.eu,http://localhost:4200"
+  # Optional system SMTP for password recovery emails. Leave SYSTEM_SMTP_HOST empty to disable.
+  SYSTEM_SMTP_HOST: ""
+  SYSTEM_SMTP_PORT: "587"
+  SYSTEM_SMTP_USERNAME: ""
+  SYSTEM_SMTP_ENCRYPTION: "starttls"
+  SYSTEM_SMTP_FROM_ADDRESS: ""
+  SYSTEM_SMTP_FROM_NAME: "My Warehouse"

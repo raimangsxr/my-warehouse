@@ -22,6 +22,17 @@ class Settings(BaseSettings):
     media_root: str = "./media"
     media_url_path: str = "/media"
     log_level: str = "INFO"
+    system_smtp_host: str | None = None
+    system_smtp_port: int = 587
+    system_smtp_username: str | None = None
+    system_smtp_password: str | None = None
+    system_smtp_encryption: str = "starttls"
+    system_smtp_from_address: str | None = None
+    system_smtp_from_name: str | None = None
+
+    @property
+    def system_smtp_configured(self) -> bool:
+        return bool((self.system_smtp_host or "").strip() and (self.system_smtp_from_address or "").strip())
 
 
 settings = Settings()
