@@ -1,8 +1,18 @@
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -34,6 +44,12 @@ from app.services.security import (
     hash_password,
     hash_token,
     verify_password,
+)
+from app.services.smtp_mailer import (
+    SMTPConfigurationError,
+    SMTPDeliveryError,
+    send_smtp_message,
+    system_smtp_config,
 )
 from app.utils.datetime import ensure_utc, utcnow
 
@@ -227,32 +243,65 @@ def logout(
     return MessageResponse(message="Logged out")
 
 
+FORGOT_PASSWORD_MESSAGE = "If the email exists, reset instructions have been sent"
+RESET_TOKEN_TTL = timedelta(hours=1)
+
+
+def _send_password_reset_email(user_id: str, to_email: str, reset_url: str) -> None:
+    config = system_smtp_config()
+    if config is None:
+        logger.warning("Password reset email not sent: system SMTP is not configured user_id=%s", user_id)
+        return
+    try:
+        send_smtp_message(
+            config,
+            to_email=to_email,
+            subject="Restablece tu contraseña de My Warehouse",
+            body=(
+                "Hemos recibido una solicitud para restablecer la contraseña de tu cuenta.\n\n"
+                f"Elige una contraseña nueva desde este enlace, válido durante 1 hora:\n{reset_url}\n\n"
+                "Si no lo has pedido tú, puedes ignorar este mensaje: tu contraseña no cambiará."
+            ),
+        )
+    except SMTPConfigurationError:
+        logger.warning("Password reset email not sent: invalid system SMTP configuration user_id=%s", user_id)
+    except SMTPDeliveryError as exc:
+        logger.warning("Password reset email delivery failed user_id=%s failure=%s", user_id, exc.code)
+    else:
+        logger.info("Password reset email sent user_id=%s", user_id)
+
+
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
-def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)) -> ForgotPasswordResponse:
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> ForgotPasswordResponse:
     normalized_email = payload.email.lower()
-    logger.debug("Forgot-password requested email=%s", normalized_email)
     user = db.scalar(select(User).where(User.email == normalized_email))
     if user is None:
-        logger.error("Forgot-password requested for non-existing email=%s", normalized_email)
-        return ForgotPasswordResponse(message="If the email exists, reset instructions were generated")
+        logger.info("Forgot-password requested for an unknown email")
+        return ForgotPasswordResponse(message=FORGOT_PASSWORD_MESSAGE)
 
     raw_token = secrets.token_urlsafe(32)
-    token_hash_value = hash_token(raw_token)
+    db.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used.is_(False))
+        .values(used=True)
+    )
     db.add(
         PasswordResetToken(
             user_id=user.id,
-            token_hash=token_hash_value,
-            expires_at=utcnow() + timedelta(hours=1),
+            token_hash=hash_token(raw_token),
+            expires_at=utcnow() + RESET_TOKEN_TTL,
         )
     )
     db.commit()
     logger.info("Forgot-password token issued user_id=%s", user.id)
 
-    # Dev bootstrap: expose token until SMTP flow is fully wired.
-    return ForgotPasswordResponse(
-        message="Reset token generated",
-        reset_token=raw_token,
-    )
+    reset_url = f"{settings.frontend_url.rstrip('/')}/reset-password?{urlencode({'token': raw_token})}"
+    background_tasks.add_task(_send_password_reset_email, user.id, user.email, reset_url)
+    return ForgotPasswordResponse(message=FORGOT_PASSWORD_MESSAGE)
 
 
 @router.post("/reset-password", response_model=MessageResponse)
