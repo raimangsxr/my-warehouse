@@ -1,27 +1,26 @@
-@import "@angular/material/prebuilt-themes/indigo-pink.css";
-
 :root {
-  --app-bg: #eef2f7;
-  --app-bg-soft: #f8fafd;
-  --surface-1: #ffffff;
-  --surface-2: #f4f7fc;
-  --surface-3: #e9eef8;
-  --text-1: #1f2937;
-  --text-2: #4b5563;
-  --text-3: #6b7280;
-  --border-soft: #dbe3ef;
-  --brand: #3949ab;
-  --brand-strong: #283593;
-  --danger: #b3261e;
-  --snackbar-success-bg: #1f6f42;
-  --snackbar-info-bg: #1f4ea7;
-  --snackbar-error-bg: #b3261e;
+  /* Legacy aliases, mapped onto the design tokens (styles/tokens.css) until each screen is redesigned. */
+  --app-bg: var(--mw-color-bg);
+  --app-bg-soft: var(--mw-color-bg);
+  --surface-1: var(--mw-color-surface);
+  --surface-2: var(--mw-color-surface-muted);
+  --surface-3: var(--mw-color-surface-hover);
+  --text-1: var(--mw-color-ink);
+  --text-2: var(--mw-color-muted);
+  --text-3: var(--mw-color-subtle);
+  --border-soft: var(--mw-color-border);
+  --brand: var(--mw-color-accent);
+  --brand-strong: var(--mw-color-accent-strong);
+  --danger: var(--mw-color-danger);
+  --snackbar-success-bg: var(--mw-color-success);
+  --snackbar-info-bg: var(--mw-color-accent-strong);
+  --snackbar-error-bg: var(--mw-color-danger);
   --page-max-width: 1160px;
   --shell-page-max-width-desktop: 1480px;
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 20px;
-  --shadow-soft: 0 8px 28px rgba(31, 41, 55, 0.08);
+  --shadow-soft: var(--mw-shadow-md);
 }
 
 * {
@@ -36,13 +35,10 @@ body {
 body {
   margin: 0;
   color: var(--text-1);
-  font-family: Roboto, 'Helvetica Neue', sans-serif;
+  font-family: var(--mw-font-family);
   overflow-x: hidden;
-  -webkit-tap-highlight-color: rgba(57, 73, 171, 0.14);
-  background:
-    radial-gradient(circle at 16% 10%, rgba(57, 73, 171, 0.09), transparent 30%),
-    radial-gradient(circle at 84% 0%, rgba(2, 136, 209, 0.08), transparent 28%),
-    linear-gradient(180deg, var(--app-bg-soft) 0%, var(--app-bg) 100%);
+  -webkit-tap-highlight-color: rgba(36, 87, 214, 0.14);
+  background: var(--mw-color-bg);
 }
 
 a {
@@ -218,9 +214,9 @@ a:hover {
 }
 
 .mat-mdc-snack-bar-container.app-snackbar .mdc-snackbar__surface {
-  border-radius: 12px;
+  border-radius: var(--mw-radius-md);
   min-width: min(480px, calc(100vw - 24px));
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
+  box-shadow: var(--mw-shadow-lg);
 }
 
 .mat-mdc-snack-bar-container.app-snackbar .mdc-snackbar__label {
@@ -228,24 +224,23 @@ a:hover {
 }
 
 .mat-mdc-snack-bar-container.app-snackbar-success .mdc-snackbar__surface {
-  background: linear-gradient(180deg, #2b7f4f 0%, var(--snackbar-success-bg) 100%);
-  color: #effcf3;
+  background: var(--snackbar-success-bg);
+  color: var(--mw-color-on-accent);
 }
 
 .mat-mdc-snack-bar-container.app-snackbar-info .mdc-snackbar__surface {
-  background: linear-gradient(180deg, #2b5dbd 0%, var(--snackbar-info-bg) 100%);
-  color: #f1f6ff;
+  background: var(--snackbar-info-bg);
+  color: var(--mw-color-on-accent);
 }
 
 .mat-mdc-snack-bar-container.app-snackbar-error .mdc-snackbar__surface {
-  background: linear-gradient(180deg, #cb342c 0%, var(--snackbar-error-bg) 100%);
-  color: #fff6f6;
+  background: var(--snackbar-error-bg);
+  color: var(--mw-color-on-accent);
 }
 
-.mat-mdc-snack-bar-container.app-snackbar-success .mat-mdc-button,
-.mat-mdc-snack-bar-container.app-snackbar-info .mat-mdc-button,
-.mat-mdc-snack-bar-container.app-snackbar-error .mat-mdc-button {
-  color: #ffffff;
+.mat-mdc-snack-bar-container.app-snackbar .mat-mdc-button {
+  color: var(--mw-color-on-accent);
+  font-weight: 600;
 }
 
 .inline-chip {
@@ -257,73 +252,9 @@ a:hover {
   padding: 4px 10px;
 }
 
-.shell-container {
-  height: 100dvh;
-  background: transparent;
-}
-
-.shell-sidenav {
-  width: 272px;
-  border-right: 1px solid var(--border-soft);
-  background: #f3f6fb;
-}
-
-.shell-brand {
-  padding: 22px 20px 14px;
-}
-
-.shell-brand-title {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 700;
-}
-
-.shell-brand-subtitle {
-  margin: 6px 0 0;
-  font-size: 0.85rem;
-  color: var(--text-2);
-}
-
-.shell-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  border-bottom: 1px solid var(--border-soft);
-  backdrop-filter: blur(10px);
-  background: rgba(255, 255, 255, 0.92) !important;
-  color: var(--text-1);
-  padding-left: max(4px, env(safe-area-inset-left));
-  padding-right: max(4px, env(safe-area-inset-right));
-}
-
-.shell-toolbar-mobile {
-  min-height: 60px;
-}
-
-.shell-toolbar-mobile .mat-mdc-icon-button {
-  width: 42px;
-  height: 42px;
-  padding: 9px;
-}
-
-.shell-toolbar-title {
-  font-size: 1.02rem;
-  font-weight: 600;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.shell-toolbar-mobile .shell-toolbar-title {
-  max-width: clamp(92px, 42vw, 150px);
-}
-
-.shell-warehouse-chip {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* Keep scrolled-to and focused controls clear of the sticky top bar. */
+html {
+  scroll-padding-top: calc(var(--mw-topbar-height) + 16px);
 }
 
 .shell-content {
@@ -336,17 +267,6 @@ a:hover {
   .shell-content .app-page {
     max-width: var(--shell-page-max-width-desktop);
   }
-}
-
-.shell-link {
-  border-radius: 12px;
-  margin: 2px 10px;
-}
-
-a.shell-link-active {
-  background: rgba(57, 73, 171, 0.12);
-  color: var(--brand);
-  font-weight: 600;
 }
 
 .full-width {
@@ -629,8 +549,8 @@ a.shell-link-active {
   font-size: 0.74rem;
   font-weight: 600;
   color: var(--brand-strong);
-  background: rgba(57, 73, 171, 0.12);
-  border: 1px solid rgba(57, 73, 171, 0.2);
+  background: rgba(36, 87, 214, 0.12);
+  border: 1px solid rgba(36, 87, 214, 0.2);
 }
 
 .box-tree-actions {
@@ -795,14 +715,6 @@ mat-divider {
 
   .page-title {
     font-size: 1.35rem;
-  }
-
-  .shell-toolbar-title {
-    font-size: 0.95rem;
-  }
-
-  .shell-toolbar-mobile .shell-toolbar-title {
-    max-width: clamp(84px, 38vw, 136px);
   }
 
   .page-wide,

@@ -9,6 +9,7 @@ import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { HomeComponent } from './home.component';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 describe('HomeComponent', () => {
   let httpMock: HttpTestingController;
@@ -21,6 +22,7 @@ describe('HomeComponent', () => {
     if (httpMock) {
       httpMock.verify();
     }
+    vi.restoreAllMocks();
   });
 
   async function createHome() {
@@ -214,13 +216,13 @@ describe('HomeComponent', () => {
     const component = fixture.componentInstance;
     const notificationService = TestBed.inject(NotificationService);
     vi.spyOn(notificationService, 'success');
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(true);
 
     const item = testItem({ id: 'item-del', name: 'To delete' });
     component.items = [item];
     component.selectedItemIds.add(item.id);
 
-    component.deleteItem(item);
+    await component.deleteItem(item);
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-del`);
     expect(req.request.method).toBe('DELETE');
@@ -271,10 +273,10 @@ describe('HomeComponent', () => {
     const component = fixture.componentInstance;
     const notificationService = TestBed.inject(NotificationService);
     vi.spyOn(notificationService, 'success');
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(true);
 
     component.selectedItemIds.add('item-1');
-    component.batchDelete();
+    await component.batchDelete();
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/batch`);
     expect(req.request.body).toEqual({
@@ -330,6 +332,27 @@ describe('HomeComponent', () => {
     if (status === 0) await vi.waitFor(() => expect(component.items[0].stock).toBe(4));
     else expect(component.items[0].stock).toBe(3);
     expect(error).toHaveBeenCalledTimes(status === 0 ? 0 : 2);
+  });
+
+  it('reports an offline queued action as info without filling the error area', async () => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+    const sync = TestBed.inject(SyncService);
+    const notifications = TestBed.inject(NotificationService);
+    vi.spyOn(sync, 'enqueueCommand').mockResolvedValue();
+    const info = vi.spyOn(notifications, 'info');
+    const error = vi.spyOn(notifications, 'error');
+    component.items = [testItem({ id: 'item-offline', stock: 3 })];
+
+    component.adjustStock(component.items[0], 1);
+    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-offline/stock/adjust`)
+      .flush({}, { status: 0, statusText: 'offline' });
+
+    await vi.waitFor(() => expect(info).toHaveBeenCalledWith('Sin conexión: ajuste de stock en cola para sincronizar.'));
+    expect(error).not.toHaveBeenCalled();
+    expect(component.errorMessage).toBe('');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.error')).toBeNull();
   });
 
   it('lets a contributor send pending commands without administrative pull', async () => {

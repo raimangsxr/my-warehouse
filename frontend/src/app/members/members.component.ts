@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -14,6 +14,7 @@ import {
   WarehouseRole,
   WarehouseService,
 } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 @Component({
   selector: 'app-members',
@@ -153,6 +154,8 @@ export class MembersComponent implements OnInit {
     { label: 'Eliminar el warehouse', contributor: false },
   ];
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private readonly authService: AuthService,
     private readonly warehouseService: WarehouseService,
@@ -180,15 +183,18 @@ export class MembersComponent implements OnInit {
     return member.display_name?.trim() || member.email;
   }
 
-  removeMember(member: WarehouseMember): void {
+  async removeMember(member: WarehouseMember): Promise<void> {
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId || !this.canRemoveMember(member)) {
       return;
     }
     const label = this.memberLabel(member);
-    const confirmed = window.confirm(
-      `¿Retirar a ${label} de este warehouse? Perderá el acceso inmediatamente.`
-    );
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Retirar a esta persona del almacén?',
+      message: 'Perderá el acceso al almacén inmediatamente.',
+      itemName: label,
+      confirmLabel: 'Retirar'
+    });
     if (!confirmed) {
       return;
     }

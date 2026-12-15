@@ -65,6 +65,8 @@ export interface ActivityEvent {
 export class WarehouseService {
   private readonly selectedWarehouseKey = 'mw_selected_warehouse_id';
   private readonly knownWarehouses = signal<Warehouse[]>([]);
+  /** Warehouses of the current person, as last loaded by `list()` or `overview()`. */
+  readonly warehouses = this.knownWarehouses.asReadonly();
   readonly selectedWarehouseId = signal<string | null>(localStorage.getItem(this.selectedWarehouseKey));
   readonly selectedWarehouseRole = signal<WarehouseRole | null>(null);
   readonly selectedWarehouseName = computed(() => {

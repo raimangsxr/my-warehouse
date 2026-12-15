@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatCardModule } from '@angular/material/card';
@@ -12,7 +12,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { EMPTY, of, Subject, timer } from 'rxjs';
-import { catchError, distinctUntilChanged, finalize, switchMap, takeUntil, tap } from 'rxjs/operators';
+import { catchError, distinctUntilChanged, filter, finalize, map, switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { BoxService } from '../services/box.service';
 import { generateUuid } from '../core/uuid';
@@ -25,6 +25,7 @@ import { isConnectivityFailure } from '../services/offline-error';
 import { SettingsService } from '../services/settings.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 interface BoxMoveOption {
   id: string;
@@ -937,6 +938,9 @@ export class HomeComponent implements OnInit, OnDestroy {
     stockZero: false
   });
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly route = inject(ActivatedRoute);
+
   constructor(
     private readonly fb: FormBuilder,
     private readonly itemService: ItemService,
@@ -996,6 +1000,12 @@ export class HomeComponent implements OnInit, OnDestroy {
       )
       .subscribe();
 
+    // The global search in the top bar lands here as ?q=.
+    const initialQuery = this.route.snapshot.queryParamMap.get('q');
+    if (initialQuery !== null) {
+      this.filtersForm.controls.q.setValue(initialQuery, { emitEvent: false });
+    }
+
     this.loadBoxes();
     this.loadTagsCloud();
     this.loadItems();
@@ -1004,6 +1014,24 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.filtersForm.valueChanges
       .pipe(distinctUntilChanged((a, b) => JSON.stringify(a) === JSON.stringify(b)), takeUntil(this.destroy$))
       .subscribe(() => this.itemLoadRequests$.next(true));
+
+    this.route.queryParamMap
+      .pipe(
+        map((params) => params.get('q')),
+        filter((q): q is string => q !== null && q !== this.filtersForm.controls.q.value),
+        takeUntil(this.destroy$)
+      )
+      .subscribe((q) => this.filtersForm.controls.q.setValue(q));
+
+    this.syncService.synced$
+      .pipe(
+        filter((warehouseId) => warehouseId === this.selectedWarehouseId),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(() => {
+        this.loadItems();
+        void this.refreshQueueCount();
+      });
   }
 
   ngOnDestroy(): void {
@@ -1217,15 +1245,23 @@ export class HomeComponent implements OnInit, OnDestroy {
     });
   }
 
-  deleteItem(item: Item): void {
+  async deleteItem(item: Item): Promise<void> {
     if (!this.selectedWarehouseId) {
       return;
     }
-    if (!confirm(`¿Enviar "${item.name}" a papelera?`)) {
+    const warehouseId = this.selectedWarehouseId;
+    if (
+      !(await this.confirmDialog.confirm({
+        title: '¿Enviar el artículo a la papelera?',
+        message: 'Podrás restaurarlo desde la papelera.',
+        itemName: item.name,
+        confirmLabel: 'Enviar a la papelera'
+      }))
+    ) {
       return;
     }
 
-    this.itemService.delete(this.selectedWarehouseId, item.id).subscribe({
+    this.itemService.delete(warehouseId, item.id).subscribe({
       next: () => {
         this.items = this.items.filter((it) => it.id !== item.id);
         this.selectedItemIds.delete(item.id);
@@ -1308,16 +1344,23 @@ export class HomeComponent implements OnInit, OnDestroy {
       });
   }
 
-  batchDelete(): void {
+  async batchDelete(): Promise<void> {
     if (!this.selectedWarehouseId || this.selectedItemIds.size === 0) {
       return;
     }
-    if (!confirm('¿Borrar los artículos seleccionados?')) {
+    const warehouseId = this.selectedWarehouseId;
+    const count = this.selectedItemIds.size;
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Enviar los artículos seleccionados a la papelera?',
+      message: count === 1 ? 'Se enviará 1 artículo seleccionado a la papelera.' : `Se enviarán ${count} artículos seleccionados a la papelera.`,
+      confirmLabel: 'Enviar a la papelera'
+    });
+    if (!confirmed) {
       return;
     }
 
     this.itemService
-      .batch(this.selectedWarehouseId, {
+      .batch(warehouseId, {
         item_ids: [...this.selectedItemIds],
         action: 'delete'
       })
@@ -1338,7 +1381,6 @@ export class HomeComponent implements OnInit, OnDestroy {
   }
 
   private setActionInfo(message: string): void {
-    this.errorMessage = message;
     this.notificationService.info(message);
   }
 

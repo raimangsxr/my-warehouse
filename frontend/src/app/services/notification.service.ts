@@ -19,6 +19,16 @@ export class NotificationService {
     this.open(message, 'info', 3800);
   }
 
+  /**
+   * Announces a completed action that can still be reverted. `onUndo` runs at
+   * most once, only when the user picks the action before the toast closes.
+   */
+  undo(message: string, onUndo: () => void, actionLabel = 'Deshacer', duration = 8000): MatSnackBarRef<TextOnlySnackBar> {
+    const ref = this.snackBar.open(message, actionLabel, this.buildConfig('success', duration));
+    ref.onAction().subscribe(() => onUndo());
+    return ref;
+  }
+
   action(message: string, actionLabel: string, tone: NotificationTone = 'info', duration = 9000): MatSnackBarRef<TextOnlySnackBar> {
     const config = this.buildConfig(tone, duration);
     return this.snackBar.open(message, actionLabel, config);

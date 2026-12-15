@@ -1,0 +1,262 @@
+# Functional parity inventory (frontend, before redesign)
+
+This is the checklist for the redesign changes. Every bullet must stay reachable after its screen is redesigned, unless a change's design explicitly moves or replaces it. The end-to-end suite of `redesign-ui-foundation` encodes these journeys. Each later change ticks its section.
+
+It was taken from the code on `main` at commit `edb673e`. Paths are relative to `frontend/src/app/`.
+
+## Cross-cutting
+
+- Guards:
+  - `authGuard` → `/login?redirect=<url>`.
+  - `guestGuard` → `/app`.
+  - `warehouseSelectedGuard`: with no selection → `/app`. A selected warehouse that no longer exists is cleared, with the snack «Este almacén ya no está disponible». On a network failure the guard lets you in.
+  - `warehouseEntryGuard`:
+    - no warehouses → `/app/warehouses`.
+    - otherwise → the default warehouse. If the default is invalid it falls back to the oldest membership, stores that as the new default and shows an info snack.
+    - offline → `/app/home` if a warehouse is selected, else `/app/warehouses`.
+  - `warehouseAdministratorGuard`: non-admins get a snack and go to `/app/home`. Offline it uses the cached role.
+- Auth interceptor:
+  - Adds the bearer token.
+  - On 401 with a persistent session it refreshes and retries; if that fails it clears tokens and goes to `/login?redirect=`.
+  - On 401 without a persistent session it clears tokens and redirects the same way.
+- Storage:
+  - localStorage: `mw_access_token`, `mw_refresh_token`, `mw_persistent_session`, `mw_selected_warehouse_id`, `mw_device_id`, `home_view_mode`, `box_detail_view_mode`.
+  - sessionStorage: `my-warehouse:pwa-updated-version`.
+- The warehouse selection changes on: Open (Warehouses), accept invite, create warehouse, the entry guard, and scan resolution (which can switch to another warehouse). Logout clears it.
+- SyncService:
+  - IndexedDB stores `commands`, `meta`, `conflicts`.
+  - Only connectivity failures (status 0) queue a command, and only favorite toggles and ±1 stock on Home and Box detail.
+  - Nothing is sent automatically: «Enviar pendientes» (Home, any role) or «Forzar sync» (Settings, admin).
+  - Pull reads up to 10 pages; resolve is followed by a pull; there is a purge per warehouse.
+- PWA:
+  - Captures the install prompt; detects standalone and iOS.
+  - Checks for updates once at startup; the update is applied only from Profile.
+  - After reload, the shell shows the snack «App actualizada correctamente a la versión X».
+  - At startup it purges the legacy `/media/` cache.
+- Private media directive: authenticated blob loading and lazy loading. Offline it marks `unavailable` and reloads when back online; 401/403 mark `forbidden`.
+- Notifications: a MatSnackBar service with success, error and info variants. MatDialog is used only for deleting a warehouse. `confirm()` is used in Home batch delete, item delete (Home, Box detail, Item form), box delete-then-force, batch delete, draft delete and member removal.
+
+## Shell
+
+- Sidenav:
+  - `over` at ≤900 px, `side` otherwise.
+  - Entries: Warehouses (always); Inicio, Cajas, Lotes, Escanear QR, Papelera and Actividad (with a warehouse); Conflictos, Miembros and Configuración (admin only).
+- Toolbar:
+  - Warehouse/role button linking to `/app/warehouses`.
+  - Icons for Escanear, Lotes and Añadir por foto.
+  - Account menu: name and email, Perfil, Cerrar sesión.
+- Logout:
+  - POST logout. On a network error it clears tokens locally and shows an error snack; on success an info snack.
+  - In both cases it clears the selection and goes to `/login`.
+- Loads `me()` on startup if needed.
+
+## Auth
+
+- Login:
+  - Email; password (min 8); «Mantener sesión en este dispositivo».
+  - Shows a progress bar and an inline error.
+  - Accepts a safe relative `?redirect=`, which it passes on to Signup.
+  - Links to Crear cuenta and Recuperar.
+- Signup: email and password (min 8), then auto-login without remember-me. If that login fails it goes to `/login?redirect`. Link «Ya tengo cuenta».
+- Forgot password: email. Changed by `secure-password-reset-delivery`, which shows a neutral message and no token.
+- Reset password:
+  - Token (prefilled from `?token=`, min 10) and new password (min 8).
+  - On success: message, then `/login` after 900 ms.
+- Accept invite (`/invites/:token`, requires auth):
+  - Accepts automatically. On success it selects the warehouse, makes it the default if there is no valid one, and goes to `/app/home`.
+  - Errors: 400 expired or used, 403 other email, 404 invalid.
+  - Button «Ir a warehouses».
+
+## Warehouses
+
+- Cards from `overview()`:
+  - name, role, Activo, Predeterminado;
+  - counts: artículos, unidades, cajas, lotes abiertos;
+  - member list with names, emails and roles.
+- Footer: app version.
+- Actions:
+  - Abrir: disabled for the active warehouse.
+  - Marcar por defecto.
+  - Eliminar (admin, online only):
+    - opens a dialog that requires the exact name typed;
+    - then clears the selection, purges local IDB data and refreshes `me()`;
+    - mapped errors: name mismatch, batches processing, admin required.
+- Crear warehouse: shown when you have none or administer any. Name max 120; selects the new warehouse and goes to Home; a 403 has its own message.
+- Invitar miembro: shown when you administer any warehouse.
+  - Fields: admin warehouse; optional email; role (Contribuidor by default, or Administrador).
+  - Shows the link, the token and the delivery message.
+- States: loading, error, empty.
+
+## Profile
+
+- Display name (max 120; empty → null); email read-only.
+- Change password: current and new (min 8); the form resets on success.
+- Application panel:
+  - Instalada; versión; nueva versión; última comprobación.
+  - Admin-only diagnostics: SW, install prompt, update pending, last error, iOS hint, API-not-cached note.
+  - Buttons: Instalar (when available), Buscar actualización, Aplicar actualización (when available).
+
+## Home
+
+- «Nuevo elemento» → `/app/items/new`.
+- «Enviar pendientes (N)»: push the queue; disabled when empty; error when offline; after success it reloads and shows a snack with counts.
+- Filters:
+  - search `q` (title, description, tags, alias, location; debounced);
+  - «Solo favoritos» and «Stock = 0»;
+  - weighted tag cloud, one tag at a time, plus «Quitar tag».
+- Batch actions (a collapsible panel; collapsing clears the selection):
+  - checkboxes, selected count, target box select;
+  - Mover, Marcar favorito, Quitar favorito, Borrar (confirm).
+- Results:
+  - count;
+  - Cards/Lista toggle on desktop, stored in `home_view_mode`; cards are forced at ≤700 px;
+  - empty state.
+- Per item:
+  - favorite and stock ±1, queued offline with an optimistic update and info message;
+  - edit;
+  - reprocess tags (admin, on cards), which reloads the tag cloud;
+  - delete to trash (confirm).
+- Photo preview:
+  - desktop: hover panel, pinned by click or Enter/Space;
+  - touch or ≤1024 px: modal;
+  - Esc closes it;
+  - shows photo, name, description, location, stock, path, tags, aliases, favorite.
+
+## Shared item components
+
+- Card:
+  - avatar, name, description, box path (inbound style, optional path links), stock ±;
+  - desktop buttons: favorite, edit, reprocess, delete;
+  - mobile: favorite plus a menu (Editar, Reprocesar, Borrar);
+  - optional checkbox;
+  - touch guard: moving ≥12 px suppresses the click for 500 ms.
+- List: select, item, path, stock ±, tags (two, then +N), actions. Quirk: «−» is hidden when `!canReprocess`, and reprocess is not gated by role.
+
+## Boxes
+
+- Nueva caja: optional name, parent (Raíz or a path).
+- Tree:
+  - expand and collapse; levels 0–1 open the first time;
+  - per node: level, name, inbound badge, path, recursive item and sub-box counts, short code.
+- Per node:
+  - Ver;
+  - Imprimir etiqueta (popup with QR from `api.qrserver.com`, print, close);
+  - Renombrar inline;
+  - Mover (parent select excluding the box and its descendants);
+  - Papelera (disabled for inbound; if it fails, confirm a recursive force delete).
+
+## Box detail
+
+- Imprimir etiqueta.
+- Nuevo elemento (`items/new?boxId`).
+- Añadir por foto (`items/from-photo?boxId&lockBox=1`).
+- Captura masiva (`batches?boxId&lockBox=1`).
+- Code and QR token chips.
+- Search inside the box (recursive).
+- Results count; Cards/Lista stored in `box_detail_view_mode`; path links.
+- Item actions as on Home: offline queue, confirm before delete, preview, Esc.
+- If the box fails to load: snack, then `/app/boxes`.
+
+## Batches list
+
+- Query parameters:
+  - `?batchId` redirects to the batch;
+  - `?boxId&lockBox=1` locks the box and changes the back label;
+  - the legacy `items/intake-batch` route redirects here.
+- Nuevo lote: box (defaults to the first box), optional name (max 120).
+- List (limit 80, including committed):
+  - name or «Lote sin nombre», box, status, age, counts;
+  - Abrir; Eliminar (disabled while processing; confirm); refresh.
+
+## Batch detail
+
+- Polling every 5 s.
+- Header:
+  - back, title, box, age, count;
+  - Añadir foto, Guardar procesados (commit), Reprocesar errores, Eliminar lote (confirm).
+- Capture:
+  - camera overlay with Capturar, Repetir, Aceptar y siguiente, Subir desde galería;
+  - falls back to a multi-file picker.
+- Upload queue:
+  - in memory, sequential;
+  - counts, «Reintentar fallos», remove per entry.
+- Board:
+  - columns Nuevo, Procesado, Error, Guardado;
+  - selecting a card by click, Enter or Space;
+  - quantity −/+ (1–9999) on processed and saved drafts (on saved drafts it edits the stock).
+- Editor:
+  - opens automatically on the first draft by priority: error, then processed, then new, then saved;
+  - photo, status, confidence, quantity;
+  - fields: name, description, tags, aliases; unsaved edits survive the refresh;
+  - warnings and error;
+  - actions: Guardar cambios, Reprocesar IA por foto, Reprocesar IA por título, Marcar como procesado (error drafts only; name required), Eliminar (confirm);
+  - read-only while committing, while processing and once committed.
+
+## Item form
+
+- Artículo/Caja toggle (`?type=`); hidden when the box is locked. The Caja variant uses a parent box.
+- Fields: Nombre (required, max 160), Caja (required; defaults to the first box), Descripción, Ubicación física, URL foto, Tags (CSV), Aliases (CSV).
+- `?boxId`, `?lockBox=1`. If the locked box is missing: error and unlock.
+- Photo draft from `history.state`: prefill, confidence and warnings.
+- Edit mode: Guardar, Volver, Borrar (confirm), Restaurar. No stock or favorite fields.
+
+## Add by photo
+
+- File input with `capture=environment`: png, jpg, webp, heic, heif; ≤10 MB; not empty.
+- Preview, then Analizar: upload, then draft, then the item form with state and box lock. If the AI fails, the form opens with the photo only.
+- Cancelar returns to the box or to Home.
+- The selection is kept in memory for 15 minutes. Errors are shown inline.
+
+## Scan
+
+- Camera:
+  - Iniciar / Detener;
+  - `BarcodeDetector` QR, polling every 700 ms on the rear camera;
+  - errors for unsupported or denied.
+- Manual code or QR token, then «Abrir caja».
+- Resolution selects the box's warehouse (it may switch), shows a snack, and goes to `/app/boxes/:id`.
+- Errors: 403, 404, 409 (ambiguous).
+- `/app/scan/:qrToken` and `?token=` resolve automatically.
+
+## Trash
+
+- Deleted boxes and deleted items, each with Restaurar.
+- A box-restore error hints that the parent is deleted.
+- Empty states.
+
+## Activity
+
+- Last 50 events: `event_type`, short date, raw `actor_user_id`.
+- Empty state.
+
+## Conflicts (admin)
+
+- Actualizar (pull).
+- Card fields: entity, versions, date, command id, payload JSON.
+- Actions: Mantener servidor, Mantener cliente.
+- Empty state.
+
+## Members (admin)
+
+- List of members.
+- Role select with «Guardar rol»: 409 when it would leave no admin; refreshes your own role.
+- Retirar: not offered for yourself; confirm; 404 and 409 mapped.
+- Static «Permisos efectivos» table.
+
+## Settings (admin)
+
+- SMTP:
+  - host, port, username;
+  - password (empty keeps the current one; masked);
+  - encryption, from address, from name;
+  - Guardar; test email field and Test SMTP.
+- LLM (Gemini):
+  - provider, language es/en, API key with show/hide;
+  - Auto-tags, Auto-alias;
+  - workers 1–8;
+  - order of the 4 models with up/down and «Restablecer orden»;
+  - Guardar.
+- Offline + Sync:
+  - online state, queued commands, last seq, open conflicts;
+  - Forzar sync, Refrescar estado, Ir a conflictos.
+- Export JSON (file download); import JSON (file input, result counts).

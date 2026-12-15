@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -25,6 +25,7 @@ import { isConnectivityFailure } from '../services/offline-error';
 import { SettingsService } from '../services/settings.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 type DetailViewMode = 'cards' | 'list';
 
@@ -56,7 +57,7 @@ type DetailViewMode = 'cards' | 'list';
           <p class="page-subtitle">Detalle recursivo de contenido y rutas navegables</p>
         </div>
         <div class="box-detail-header-actions" role="group" aria-label="Acciones de la caja">
-          <button mat-icon-button type="button" matTooltip="Imprimir etiqueta" (click)="printLabel()">
+          <button mat-icon-button type="button" matTooltip="Imprimir etiqueta" aria-label="Imprimir etiqueta" (click)="printLabel()">
             <mat-icon>print</mat-icon>
           </button>
           <button
@@ -65,6 +66,7 @@ type DetailViewMode = 'cards' | 'list';
             [routerLink]="['/app/items/new']"
             [queryParams]="{ boxId: box.id }"
             matTooltip="Nuevo elemento"
+            aria-label="Nuevo elemento"
           >
             <mat-icon>add</mat-icon>
           </button>
@@ -74,6 +76,7 @@ type DetailViewMode = 'cards' | 'list';
             [routerLink]="['/app/items/from-photo']"
             [queryParams]="{ boxId: box.id, lockBox: 1 }"
             matTooltip="Añadir por foto"
+            aria-label="Añadir por foto"
           >
             <mat-icon>photo_camera</mat-icon>
           </button>
@@ -83,6 +86,7 @@ type DetailViewMode = 'cards' | 'list';
             [routerLink]="['/app/batches']"
             [queryParams]="{ boxId: box.id, lockBox: 1 }"
             matTooltip="Captura masiva"
+            aria-label="Captura masiva"
           >
             <mat-icon>collections</mat-icon>
           </button>
@@ -353,6 +357,8 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     q: ''
   });
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private readonly fb: FormBuilder,
     private readonly route: ActivatedRoute,
@@ -521,15 +527,23 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     });
   }
 
-  deleteItem(item: BoxItem): void {
+  async deleteItem(item: BoxItem): Promise<void> {
     if (!this.selectedWarehouseId) {
       return;
     }
-    if (!confirm(`¿Enviar "${item.name}" a papelera?`)) {
+    const warehouseId = this.selectedWarehouseId;
+    if (
+      !(await this.confirmDialog.confirm({
+        title: '¿Enviar el artículo a la papelera?',
+        message: 'Podrás restaurarlo desde la papelera.',
+        itemName: item.name,
+        confirmLabel: 'Enviar a la papelera'
+      }))
+    ) {
       return;
     }
 
-    this.itemService.delete(this.selectedWarehouseId, item.id).subscribe({
+    this.itemService.delete(warehouseId, item.id).subscribe({
       next: () => {
         this.items = this.items.filter((current) => current.id !== item.id);
         delete this.boxPathIdsByItemId[item.id];

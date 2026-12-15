@@ -45,14 +45,56 @@ describe('SyncService', () => {
     expect(await service.getQueueCount('wh-2')).toBe(0);
   });
 
+  it('keeps the reactive pending count in step with the queue', async () => {
+    expect(service.pendingCounts()['wh-1']).toBe(0);
+    await service.enqueueCommand('wh-1', { command_id: 'cmd-a', type: 'stock.adjust', entity_id: 'item-1', payload: { delta: 1 } });
+    await service.enqueueCommand('wh-1', { command_id: 'cmd-b', type: 'item.favorite', entity_id: 'item-1', payload: {} });
+    expect(service.pendingCounts()['wh-1']).toBe(2);
+
+    const push = service.pushQueue('wh-1');
+    await vi.waitFor(() => httpMock.expectOne(`${environment.apiBaseUrl}/sync/push`).flush({
+      applied_command_ids: ['cmd-a'], skipped_command_ids: [], conflicts: []
+    }));
+    const summary = await push;
+    expect(summary.queueCountAfter).toBe(1);
+    expect(service.pendingCounts()['wh-1']).toBe(1);
+    expect(service.lastSyncAt()['wh-1']).toBeTruthy();
+
+    await service.purgeWarehouse('wh-1');
+    expect(service.pendingCounts()['wh-1']).toBe(0);
+  });
+
+  it('syncNow sends only the queue for a contributor and announces completion', async () => {
+    const synced: string[] = [];
+    service.synced$.subscribe((id) => synced.push(id));
+    const pull = vi.spyOn(service, 'pull');
+    await service.syncNow('wh-1', false);
+    expect(pull).not.toHaveBeenCalled();
+    expect(synced).toEqual(['wh-1']);
+  });
+
+  it('syncNow also pulls for an administrator', async () => {
+    const force = vi.spyOn(service, 'forceSync').mockResolvedValue({
+      queueCountBefore: 0, queueCountAfter: 0, applied: 0, skipped: 0, conflicts: 0, lastSeq: 3
+    });
+    await service.syncNow('wh-1', true);
+    expect(force).toHaveBeenCalledWith('wh-1');
+  });
+
+  it('tracks the browser connection state', () => {
+    window.dispatchEvent(new Event('offline'));
+    expect(service.online()).toBe(false);
+    expect(service.isOnline()).toBe(false);
+    window.dispatchEvent(new Event('online'));
+    expect(service.online()).toBe(true);
+  });
+
   it('pulls sync changes for warehouse', async () => {
     await service.getQueueCount('wh-1');
     const pullPromise = service.pull('wh-1');
-    await new Promise((r) => setTimeout(r, 0));
-
-    const req = httpMock.expectOne(
+    const req = await vi.waitFor(() => httpMock.expectOne(
       (request) => request.url === `${environment.apiBaseUrl}/sync/pull`
-    );
+    ));
     expect(req.request.params.get('warehouse_id')).toBe('wh-1');
     expect(req.request.params.get('since_seq')).toBe('0');
     req.flush({ changes: [], conflicts: [], last_seq: 42 });
@@ -145,9 +187,7 @@ describe('SyncService', () => {
 
   it('resolveConflict posts resolution then pulls', async () => {
     const resolvePromise = service.resolveConflict('wh-1', 'conflict-1', 'keep_server');
-    await new Promise((r) => setTimeout(r, 0));
-
-    const resolveReq = httpMock.expectOne(`${environment.apiBaseUrl}/sync/resolve`);
+    const resolveReq = await vi.waitFor(() => httpMock.expectOne(`${environment.apiBaseUrl}/sync/resolve`));
     expect(resolveReq.request.method).toBe('POST');
     expect(resolveReq.request.body).toEqual({
       warehouse_id: 'wh-1',
@@ -157,11 +197,9 @@ describe('SyncService', () => {
     });
     resolveReq.flush({});
 
-    await new Promise((r) => setTimeout(r, 0));
-
-    const pullReq = httpMock.expectOne(
+    const pullReq = await vi.waitFor(() => httpMock.expectOne(
       (request) => request.url === `${environment.apiBaseUrl}/sync/pull`
-    );
+    ));
     expect(pullReq.request.params.get('warehouse_id')).toBe('wh-1');
     pullReq.flush({ changes: [], conflicts: [], last_seq: 10 });
 
@@ -170,9 +208,7 @@ describe('SyncService', () => {
 
   it('resolveConflict posts keep_client then pulls', async () => {
     const resolvePromise = service.resolveConflict('wh-1', 'conflict-2', 'keep_client');
-    await new Promise((r) => setTimeout(r, 0));
-
-    const resolveReq = httpMock.expectOne(`${environment.apiBaseUrl}/sync/resolve`);
+    const resolveReq = await vi.waitFor(() => httpMock.expectOne(`${environment.apiBaseUrl}/sync/resolve`));
     expect(resolveReq.request.body).toEqual({
       warehouse_id: 'wh-1',
       conflict_id: 'conflict-2',
@@ -181,11 +217,9 @@ describe('SyncService', () => {
     });
     resolveReq.flush({});
 
-    await new Promise((r) => setTimeout(r, 0));
-
-    const pullReq = httpMock.expectOne(
+    const pullReq = await vi.waitFor(() => httpMock.expectOne(
       (request) => request.url === `${environment.apiBaseUrl}/sync/pull`
-    );
+    ));
     expect(pullReq.request.params.get('warehouse_id')).toBe('wh-1');
     pullReq.flush({ changes: [], conflicts: [], last_seq: 11 });
 

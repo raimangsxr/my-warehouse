@@ -24,6 +24,7 @@ import { ShellComponent } from './shell/shell.component';
 import { TrashComponent } from './trash/trash.component';
 import { WarehousesComponent } from './warehouses/warehouses.component';
 import { ProfileComponent } from './profile/profile.component';
+import { MoreComponent } from './shell/more.component';
 
 export const routes: Routes = [
   { path: 'login', component: LoginComponent, canActivate: [guestGuard] },
@@ -39,6 +40,7 @@ export const routes: Routes = [
     children: [
       { path: 'warehouses', component: WarehousesComponent },
       { path: 'profile', component: ProfileComponent },
+      { path: 'more', component: MoreComponent },
       { path: 'home', component: HomeComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'boxes', component: BoxesComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'boxes/:id', component: BoxDetailComponent, canActivate: [warehouseSelectedGuard] },

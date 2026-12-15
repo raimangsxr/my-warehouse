@@ -1,12 +1,15 @@
 {
   "name": "my-warehouse-frontend",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "private": true,
   "scripts": {
     "start": "ng serve",
     "build": "node scripts/build-app.mjs",
     "test": "NODE_OPTIONS=--no-experimental-webstorage ng test",
-    "test:release-version": "node --test scripts/*.test.mjs"
+    "test:release-version": "node --test scripts/*.test.mjs",
+    "e2e": "npm run e2e:typecheck && npm run build && npm run e2e:test",
+    "e2e:typecheck": "tsc -p e2e/tsconfig.json",
+    "e2e:test": "playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
     "@angular/animations": "^20.0.0",
@@ -27,6 +30,7 @@
     "@angular-devkit/build-angular": "^20.0.0",
     "@angular/cli": "^20.0.0",
     "@angular/compiler-cli": "^20.0.0",
+    "@playwright/test": "1.66.0",
     "fake-indexeddb": "^6.2.5",
     "jsdom": "^29.1.1",
     "typescript": "^5.8.0",

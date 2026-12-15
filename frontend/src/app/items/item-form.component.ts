@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -16,6 +16,7 @@ import { Box, BoxService, BoxTreeNode } from '../services/box.service';
 import { Item, ItemPhotoDraft, ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 
 type CreateEntityType = 'item' | 'box';
 
@@ -154,6 +155,8 @@ export class ItemFormComponent implements OnInit {
     aliases: ['']
   });
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private readonly fb: FormBuilder,
     private readonly route: ActivatedRoute,
@@ -270,12 +273,24 @@ export class ItemFormComponent implements OnInit {
     });
   }
 
-  remove(): void {
-    if (!this.selectedWarehouseId || !this.itemId || !confirm('¿Enviar artículo a papelera?')) {
+  async remove(): Promise<void> {
+    const warehouseId = this.selectedWarehouseId;
+    const itemId = this.itemId;
+    if (!warehouseId || !itemId) {
+      return;
+    }
+    if (
+      !(await this.confirmDialog.confirm({
+        title: '¿Enviar el artículo a la papelera?',
+        message: 'Podrás restaurarlo desde la papelera.',
+        itemName: this.form.controls.name.value || undefined,
+        confirmLabel: 'Enviar a la papelera'
+      }))
+    ) {
       return;
     }
 
-    this.itemService.delete(this.selectedWarehouseId, this.itemId).subscribe({
+    this.itemService.delete(warehouseId, itemId).subscribe({
       next: () => {
         this.notificationService.success('Artículo enviado a papelera.');
         this.router.navigateByUrl('/app/home');

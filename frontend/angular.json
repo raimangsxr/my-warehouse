@@ -20,7 +20,12 @@
                 "output": "/"
               }
             ],
-            "styles": ["src/styles.css"]
+            "styles": [
+              "src/styles/theme.scss",
+              "src/styles/tokens.css",
+              "src/styles/primitives.css",
+              "src/styles.css"
+            ]
           },
           "configurations": {
             "production": {
@@ -33,7 +38,11 @@
                 }
               ]
             },
-            "development": {}
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
           }
         },
         "serve": {
@@ -48,8 +57,7 @@
             "development": {
               "buildTarget": "my-warehouse:build:development"
             }
-          }
-          ,
+          },
           "defaultConfiguration": "development"
         },
         "test": {
@@ -58,7 +66,9 @@
             "buildTarget": "my-warehouse:build:development",
             "tsConfig": "tsconfig.spec.json",
             "runner": "vitest",
-            "setupFiles": ["src/testing/vitest-setup.ts"]
+            "setupFiles": [
+              "src/testing/vitest-setup.ts"
+            ]
           },
           "configurations": {
             "ci": {

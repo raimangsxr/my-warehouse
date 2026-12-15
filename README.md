@@ -97,6 +97,18 @@ npm start
 - Frontend: `http://localhost:4200`
 - API: `http://localhost:8000`
 
+### Recorridos end-to-end de la interfaz
+
+Los recorridos de `frontend/e2e/` (Playwright) cubren todas las pantallas en escritorio (1440×900), móvil (390×844) y móvil compacto (320×640). Sirven la build de producción con una API simulada y determinista, así que no necesitan backend ni base de datos. También comprueban que no haya desplazamiento horizontal en móvil ni diálogos nativos del navegador.
+
+```bash
+cd frontend
+npx playwright install chromium   # solo la primera vez
+npm run e2e                       # typecheck de los fixtures, build y recorridos
+npm run e2e:test -- --project=mobile   # solo los recorridos, sobre la build ya generada
+```
+
+Se ejecutan en cada Pull Request (job `Frontend e2e`). Si fallan, el informe, las trazas y las capturas se publican como artefacto `playwright-report`.
 ### Recuperación de contraseña (SMTP del sistema)
 
 La recuperación de contraseña envía un enlace `FRONTEND_URL/reset-password?token=…`, válido durante 1 hora, al email de la cuenta. La API nunca devuelve el token y responde igual exista o no la cuenta. El envío usa un SMTP del sistema, independiente del SMTP de cada almacén, configurado con variables de entorno:
