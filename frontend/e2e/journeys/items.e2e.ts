@@ -14,8 +14,16 @@ test.describe('Formulario de artículo', () => {
     await chooseOption(page, 'Caja', /Garaje > Herramientas/);
     await page.getByRole('textbox', { name: 'Descripción' }).fill('Linterna frontal');
     await page.getByRole('textbox', { name: 'Ubicación física' }).fill('Cajón 2');
-    await page.getByRole('textbox', { name: 'Tags (coma separada)' }).fill('iluminación, camping');
-    await page.getByRole('textbox', { name: 'Aliases (coma separada)' }).fill('frontal');
+    const tags = page.getByRole('textbox', { name: 'Etiquetas' });
+    await tags.fill('iluminación');
+    await tags.press('Enter');
+    await tags.fill('camping,');
+    await expect(page.getByRole('button', { name: 'Quitar camping' })).toBeVisible();
+    const aliases = page.getByRole('textbox', { name: 'Alias' });
+    await aliases.fill('frontal');
+    await aliases.press('Enter');
+    await expect(page.getByRole('button', { name: 'Quitar frontal' })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo, 'item form');
     await create.click();
     await expectToast(page, 'Artículo creado correctamente');
     await expect(page).toHaveURL(/\/app\/home$/);
@@ -38,11 +46,31 @@ test.describe('Formulario de artículo', () => {
     await expect(page).toHaveURL(new RegExp(`/app/boxes/${created.id}$`));
   });
 
+  test('sin caja de contexto la caja empieza vacía y hay que elegirla', async ({ page, api }, testInfo) => {
+    void api;
+    await visit(page, testInfo, '/app/items/new', 'Nuevo artículo');
+    await page.getByRole('textbox', { name: 'Nombre' }).fill('Linterna');
+    await expect(page.getByRole('combobox', { name: 'Caja' })).toContainText('Elige una caja');
+    await expect(page.getByRole('button', { name: 'Crear artículo' })).toBeDisabled();
+    await chooseOption(page, 'Caja', /Cocina/);
+    await expect(page.getByRole('button', { name: 'Crear artículo' })).toBeEnabled();
+  });
+
   test('con la caja fijada no se puede cambiar el tipo ni la caja', async ({ page, api }, testInfo) => {
     void api;
     await visit(page, testInfo, '/app/items/new?boxId=box-cocina&lockBox=1', 'Nuevo artículo');
     await expect(page.getByRole('radiogroup', { name: 'Tipo de elemento' })).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: 'Caja' })).toContainText('Cocina');
+    await page.getByRole('button', { name: 'Rellenar con una foto' }).click();
+    await expect(page).toHaveURL(/\/app\/items\/from-photo\?boxId=box-cocina&lockBox=1$/);
+  });
+
+  test('desde una caja, la caja viene elegida pero se puede cambiar', async ({ page, api }, testInfo) => {
+    void api;
+    await visit(page, testInfo, '/app/items/new?boxId=box-cocina', 'Nuevo artículo');
+    await expect(page.getByRole('combobox', { name: 'Caja' })).toContainText('Cocina');
+    await chooseOption(page, 'Caja', /Garaje > Herramientas/);
+    await expect(page.getByRole('combobox', { name: 'Caja' })).toContainText('Herramientas');
   });
 
   test('editar, borrar y restaurar un artículo', async ({ page, api, nativeDialogs }, testInfo) => {
@@ -52,10 +80,46 @@ test.describe('Formulario de artículo', () => {
     await expectToast(page, 'Artículo actualizado correctamente');
     expect(api.items.find((item) => item.id === 'item-alargador')!.name).toBe('Alargador 10 m');
     await page.goto('/app/items/item-alargador');
+    await expect(page.getByRole('button', { name: 'Restaurar' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Borrar' }).click();
     await confirmDestructive(page, nativeDialogs, /papelera/i);
     await expectToast(page, 'Artículo enviado a papelera');
     expect(api.items.find((item) => item.id === 'item-alargador')!.deleted_at).not.toBeNull();
+
+    // A trashed item opens read-only with «Restaurar» and no «Borrar».
+    await visit(page, testInfo, '/app/items/item-alargador', 'Este artículo está en la papelera');
+    await expect(page.getByRole('button', { name: 'Borrar' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Restaurar' }).click();
+    await expect.poll(() => api.items.find((item) => item.id === 'item-alargador')!.deleted_at).toBeNull();
+    await expect(page.getByRole('button', { name: 'Borrar' })).toBeVisible();
+  });
+
+  test('la foto se muestra como imagen y se puede quitar', async ({ page, api }, testInfo) => {
+    await visit(page, testInfo, '/app/items/item-sarten', 'Editar artículo');
+    await expect(page.getByRole('img', { name: 'Foto de Sartén 28 cm' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'URL de la foto' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Usar una URL' }).click();
+    await expect(page.getByRole('textbox', { name: 'URL de la foto' })).toHaveValue('');
+    await page.getByRole('button', { name: 'Quitar foto' }).click();
+    await expect(page.getByText('Sin foto')).toBeVisible();
+    await page.getByRole('button', { name: 'Guardar' }).click();
+    await expectToast(page, 'Artículo actualizado correctamente');
+    expect(api.items.find((item) => item.id === 'item-sarten')!.photo_url).toBeFalsy();
+  });
+
+  test('subir una foto desde el formulario valida el archivo y la muestra', async ({ page, api }, testInfo) => {
+    void api;
+    await visit(page, testInfo, '/app/items/item-alargador', 'Editar artículo');
+    const file = page.locator('input.mw-photo__file');
+    await file.setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') });
+    await expect(page.getByRole('alert').filter({ hasText: 'Formato no soportado. Usa PNG, JPG, WEBP, HEIC o HEIF.' })).toBeVisible();
+    await file.setInputFiles({ name: 'vacia.png', mimeType: 'image/png', buffer: Buffer.alloc(0) });
+    await expect(page.getByRole('alert').filter({ hasText: 'La imagen seleccionada está vacía. Repite la captura.' })).toBeVisible();
+    await file.setInputFiles(PHOTO);
+    await expect(page.getByRole('img', { name: 'Foto de Alargador 5 m' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cambiar foto' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'URL de la foto' })).toHaveCount(0);
   });
 
   test('un borrador de foto rellena el formulario con la confianza de la IA', async ({ page, api }, testInfo) => {
@@ -66,7 +130,8 @@ test.describe('Formulario de artículo', () => {
     await expect(page).toHaveURL(/\/app\/items\/new/);
     await expect(page.getByRole('textbox', { name: 'Nombre' })).toHaveValue('Linterna LED');
     await expect(page.getByText(/confianza 82%/)).toBeVisible();
-    await expect(page.getByRole('textbox', { name: 'URL foto' })).toHaveValue(/\/media\/.+\/photos\/upload-\d+\.png$/);
+    await expect(page.getByRole('img', { name: 'Foto de Linterna LED' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'URL de la foto' })).toHaveCount(0);
     await expectNoHorizontalOverflow(page, testInfo);
   });
 
@@ -77,7 +142,8 @@ test.describe('Formulario de artículo', () => {
     await page.getByRole('button', { name: 'Analizar foto' }).click();
     await expect(page).toHaveURL(/\/app\/items\/new\?boxId=box-cocina&lockBox=1/);
     await expect(page.getByRole('textbox', { name: 'Nombre' })).toHaveValue('');
-    await expect(page.getByRole('textbox', { name: 'URL foto' })).toHaveValue(/upload-\d+\.png$/);
+    await expect(page.getByRole('img', { name: 'Foto del artículo' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Caja' })).toContainText('Cocina');
   });
 
   test('un archivo que no es imagen se rechaza en línea', async ({ page, api }, testInfo) => {

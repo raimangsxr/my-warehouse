@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 
-import { NotificationService } from '../services/notification.service';
+import { ManualSyncService } from '../services/manual-sync.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
@@ -82,10 +82,10 @@ type SyncState = 'synced' | 'pending' | 'offline';
 export class SyncIndicatorComponent {
   private readonly syncService = inject(SyncService);
   private readonly warehouseService = inject(WarehouseService);
-  private readonly notificationService = inject(NotificationService);
+  private readonly manualSync = inject(ManualSyncService);
 
   readonly online = this.syncService.online;
-  readonly syncing = signal(false);
+  readonly syncing = this.manualSync.syncing;
   readonly isAdministrator = this.warehouseService.isSelectedWarehouseAdministrator;
   private readonly warehouseId = this.warehouseService.selectedWarehouseId;
 
@@ -136,25 +136,6 @@ export class SyncIndicatorComponent {
   }
 
   async syncNow(): Promise<void> {
-    const warehouseId = this.warehouseId();
-    if (!warehouseId || this.syncing()) return;
-    if (!this.syncService.isOnline()) {
-      this.notificationService.error('Sin conexión: los cambios siguen pendientes.');
-      return;
-    }
-    this.syncing.set(true);
-    try {
-      const summary = await this.syncService.syncNow(warehouseId, this.isAdministrator());
-      this.notificationService.success(
-        summary.queueCountAfter === 0
-          ? 'Sincronización completada.'
-          : `Sincronización completada. Siguen pendientes: ${summary.queueCountAfter}.`,
-      );
-    } catch {
-      await this.syncService.refreshPendingCount(warehouseId);
-      this.notificationService.error('No se pudo sincronizar. Los cambios pendientes se conservan.');
-    } finally {
-      this.syncing.set(false);
-    }
+    await this.manualSync.run();
   }
 }

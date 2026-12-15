@@ -9,17 +9,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { ItemService } from '../services/item.service';
 import { ItemPhotoCaptureStateService } from '../services/item-photo-capture-state.service';
 import { WarehouseService } from '../services/warehouse.service';
-
-const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
-const SUPPORTED_IMAGE_TYPES = new Set([
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/webp',
-  'image/heic',
-  'image/heif'
-]);
-const SUPPORTED_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif']);
+import { ITEM_PHOTO_ACCEPT, validateItemPhoto } from './photo-file';
 
 @Component({
   selector: 'app-item-photo-capture',
@@ -55,7 +45,7 @@ const SUPPORTED_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'heic'
             id="photo-input"
             #photoInput
             type="file"
-            accept="image/png,image/jpeg,image/jpg,image/webp,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.heic,.heif"
+            [accept]="photoAccept"
             capture="environment"
             (change)="onFileSelected($event)"
             class="sr-only-input"
@@ -106,6 +96,7 @@ export class ItemPhotoCaptureComponent implements OnInit {
   previewUrl: string | null = null;
   previewLoadFailed = false;
   analyzing = false;
+  readonly photoAccept = ITEM_PHOTO_ACCEPT;
   errorMessage = '';
   statusMessage = '';
   targetBoxId: string | null = null;
@@ -165,7 +156,7 @@ export class ItemPhotoCaptureComponent implements OnInit {
       return;
     }
 
-    const validationError = this.validateSelectedImage(file);
+    const validationError = validateItemPhoto(file);
     if (validationError) {
       this.setActionError(validationError);
       return;
@@ -333,40 +324,6 @@ export class ItemPhotoCaptureComponent implements OnInit {
       reader.onerror = () => reject(reader.error || new Error('File read error'));
       reader.readAsDataURL(file);
     });
-  }
-
-  private validateSelectedImage(file: File): string | null {
-    if (!this.isSupportedImageFile(file)) {
-      return 'Formato no soportado. Usa PNG, JPG, WEBP, HEIC o HEIF.';
-    }
-    if (file.size <= 0) {
-      return 'La imagen seleccionada está vacía. Repite la captura.';
-    }
-    if (file.size > MAX_IMAGE_SIZE_BYTES) {
-      return 'La imagen es demasiado grande. Máximo 10MB.';
-    }
-    return null;
-  }
-
-  private isSupportedImageFile(file: File): boolean {
-    const normalizedType = (file.type || '').toLowerCase();
-    if (SUPPORTED_IMAGE_TYPES.has(normalizedType)) {
-      return true;
-    }
-    if (normalizedType && normalizedType !== 'application/octet-stream') {
-      return false;
-    }
-
-    const extension = this.getFileExtension(file.name);
-    return !!extension && SUPPORTED_IMAGE_EXTENSIONS.has(extension);
-  }
-
-  private getFileExtension(fileName: string): string | null {
-    const lastDot = fileName.lastIndexOf('.');
-    if (lastDot <= 0 || lastDot === fileName.length - 1) {
-      return null;
-    }
-    return fileName.slice(lastDot + 1).toLowerCase();
   }
 
   private setActionError(message: string): void {

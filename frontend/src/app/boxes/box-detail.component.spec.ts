@@ -77,7 +77,7 @@ describe('BoxDetailComponent', () => {
     component.isMobileView = false;
     fixture.detectChanges();
 
-    const avatar = fixture.nativeElement.querySelector('.product-avatar-clickable') as HTMLElement;
+    const avatar = fixture.nativeElement.querySelector(`button[aria-label="Foto de ${item.name}"]`) as HTMLElement;
     expect(avatar).toBeTruthy();
     avatar.dispatchEvent(new MouseEvent('mouseenter'));
     fixture.detectChanges();
@@ -102,7 +102,8 @@ describe('BoxDetailComponent', () => {
     fixture.detectChanges();
     expect(component.avatarPreviewItem).toBeNull();
 
-    avatar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    // The photo is a native button: Enter and Space activate it with a click.
+    avatar.click();
     fixture.detectChanges();
     expect(component.avatarPreviewItem?.id).toBe(item.id);
     expect(component.avatarPreviewPinned).toBe(true);
@@ -121,7 +122,7 @@ describe('BoxDetailComponent', () => {
     component.isMobileView = true;
     fixture.detectChanges();
 
-    const avatar = fixture.nativeElement.querySelector('.product-avatar-clickable') as HTMLElement;
+    const avatar = fixture.nativeElement.querySelector(`button[aria-label="Foto de ${item.name}"]`) as HTMLElement;
     avatar.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     fixture.detectChanges();
 

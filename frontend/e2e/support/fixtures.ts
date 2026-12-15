@@ -1,4 +1,4 @@
-import { expect, test as base, type Page, type TestInfo } from '@playwright/test';
+import { expect, test as base, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { CASA, MockApi } from './mock-api';
 
@@ -125,15 +125,76 @@ export async function expectToast(page: Page, text: string | RegExp): Promise<vo
   await expect(page.locator('mat-snack-bar-container, .mat-mdc-snack-bar-container').getByText(text).first()).toBeVisible();
 }
 
-/** Runs an item action from a card, using the inline buttons on desktop and the overflow menu on mobile. */
-export async function itemAction(page: Page, testInfo: TestInfo, itemName: string, action: 'Editar' | 'Reprocesar' | 'Borrar'): Promise<void> {
-  if (isMobileProject(testInfo)) {
-    await page.getByRole('button', { name: `Más acciones para ${itemName}` }).click();
-    await page.getByRole('menuitem', { name: new RegExp(action) }).click();
-    return;
-  }
-  const label = action === 'Reprocesar' ? `Reprocesar tags de ${itemName}` : `${action} ${itemName}`;
-  await page.getByRole('button', { name: label, exact: true }).click();
+/** Runs an item action from the «Más acciones» menu of an inventory card or list row. */
+export async function itemAction(page: Page, testInfo: TestInfo, itemName: string, action: 'Editar' | 'Reprocesar' | 'Papelera'): Promise<void> {
+  void testInfo;
+  await page.getByRole('button', { name: `Más acciones para ${itemName}` }).click();
+  await page.getByRole('menuitem', { name: action === 'Reprocesar' ? /Reprocesar/ : action }).click();
+}
+
+/** Opens an item from Home: the side panel on desktop, the detail screen on phones. Returns the detail. */
+export async function openItem(page: Page, testInfo: TestInfo, itemName: string) {
+  await page.getByRole('button', { name: `Abrir ${itemName}`, exact: true }).first().click();
+  const detail = page.locator('app-item-detail-panel');
+  await expect(detail.getByRole('heading', { name: itemName })).toBeVisible();
+  if (isMobileProject(testInfo)) await expect(page).toHaveURL(/\/app\/items\/[^/]+\/view$/);
+  return detail;
+}
+
+/** Runs an action from the item detail (side panel or detail screen). */
+export async function detailAction(page: Page, testInfo: TestInfo, itemName: string, action: 'Editar' | 'Mover' | 'Papelera' | 'Reprocesar etiquetas'): Promise<void> {
+  const detail = await openItem(page, testInfo, itemName);
+  await (action === 'Editar' ? detail.getByRole('link', { name: 'Editar' }) : detail.getByRole('button', { name: action })).click();
+}
+
+/** Picks a destination in the «Mover» box picker. */
+export async function pickBox(page: Page, box: string | RegExp): Promise<void> {
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('radio', { name: box }).check();
+  await dialog.getByRole('button', { name: 'Mover aquí' }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/**
+ * Touch gesture with pointer events, as a finger produces them: down, moves, up and, unless the
+ * browser would not send one, the click that follows. Coordinates are relative to the element centre.
+ */
+export async function touchGesture(
+  locator: Locator,
+  path: Array<[number, number]>,
+  options: { holdMs?: number; click?: boolean } = {},
+): Promise<void> {
+  // Resolve the element once: a gesture can change its accessible name (for example a long press).
+  const target = (await locator.elementHandle())!;
+  const box = (await target.boundingBox())!;
+  const x0 = box.x + box.width / 2;
+  const y0 = box.y + box.height / 2;
+  const init = (dx: number, dy: number) => ({ pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x0 + dx, clientY: y0 + dy, bubbles: true, cancelable: true });
+  await target.dispatchEvent('pointerdown', init(0, 0));
+  if (options.holdMs) await locator.page().waitForTimeout(options.holdMs);
+  for (const [dx, dy] of path) await target.dispatchEvent('pointermove', init(dx, dy));
+  const [lastX, lastY] = path.at(-1) ?? [0, 0];
+  await target.dispatchEvent('pointerup', init(lastX, lastY));
+  if (options.click !== false) await target.dispatchEvent('click', init(lastX, lastY));
+  await target.dispose();
+}
+
+/** Pulls the page down with touch events starting at the element (pull-to-refresh). */
+export async function touchPull(locator: Locator, distance: number): Promise<void> {
+  await locator.evaluate((element, pull) => {
+    const rect = element.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + 10;
+    const touch = (dy: number) => new Touch({ identifier: 3, target: element, clientX: x, clientY: y + dy });
+    const fire = (type: string, dy: number) => {
+      const t = touch(dy);
+      element.dispatchEvent(new TouchEvent(type, { touches: type === 'touchend' ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true }));
+    };
+    fire('touchstart', 0);
+    for (let step = 1; step <= 5; step += 1) fire('touchmove', (pull * step) / 5);
+    fire('touchend', pull);
+  }, distance);
 }
 
 /** Confirms a destructive action through the in-app dialog: names the element, focuses cancel, no native dialog. */

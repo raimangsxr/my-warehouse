@@ -857,6 +857,7 @@ export class MockApi {
       .filter((entry) => !tag || entry.tags.includes(tag))
       .filter((entry) => query.get('favorites_only') !== 'true' || entry.is_favorite)
       .filter((entry) => query.get('stock_zero') !== 'true' || entry.stock === 0)
+      .filter((entry) => !query.has('with_photo') || (query.get('with_photo') === 'true') === !!entry.photo_url)
       .filter((entry) => !q || [entry.name, entry.description ?? '', entry.physical_location ?? '', ...entry.tags, ...entry.aliases].join(' ').toLowerCase().includes(q))
       .map((entry) => this.itemView(entry));
   }

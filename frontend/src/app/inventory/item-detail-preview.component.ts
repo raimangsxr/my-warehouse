@@ -96,7 +96,7 @@ import { Item } from '../services/item.service';
         max-height: min(220px, 35vh);
         flex: 0 0 auto;
         border-radius: 10px;
-        background: #f4f7fb;
+        background: var(--mw-color-surface-muted);
         object-fit: contain;
       }
 
@@ -109,7 +109,7 @@ import { Item } from '../services/item.service';
         overflow-x: hidden;
         overflow-y: auto;
         overscroll-behavior: contain;
-        color: var(--text-1);
+        color: var(--mw-color-ink);
       }
 
       .item-detail-name,
@@ -143,14 +143,14 @@ import { Item } from '../services/item.service';
         height: 18px;
         flex: 0 0 18px;
         font-size: 18px;
-        color: var(--text-2);
+        color: var(--mw-color-muted);
       }
 
       .item-detail-section h3 {
         margin-bottom: 5px;
         font-size: 0.72rem;
         font-weight: 700;
-        color: var(--text-2);
+        color: var(--mw-color-muted);
         text-transform: uppercase;
       }
 
@@ -166,9 +166,9 @@ import { Item } from '../services/item.service';
       .item-detail-section li {
         max-width: 100%;
         padding: 3px 7px;
-        border: 1px solid var(--border-soft);
+        border: 1px solid var(--mw-color-border);
         border-radius: 999px;
-        background: #f6f8fc;
+        background: var(--mw-color-surface-muted);
         font-size: 0.75rem;
         overflow-wrap: anywhere;
       }

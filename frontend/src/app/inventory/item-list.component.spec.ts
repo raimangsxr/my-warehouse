@@ -8,6 +8,7 @@ import { environment } from '../core/environment';
 import { testItem } from '../../testing/fixtures';
 import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
+import { Item } from '../services/item.service';
 import { ItemListComponent } from './item-list.component';
 
 const WAREHOUSE_ID = '11111111-1111-4111-8111-111111111111';
@@ -18,7 +19,7 @@ describe('ItemListComponent', () => {
     vi.unstubAllGlobals();
   });
 
-  async function createList(item = testItem({ id: 'item-1', box_path: ['Root', 'Shelf'] }), authenticated = false) {
+  async function createList(item: Item = testItem({ id: 'item-1', name: 'Martillo', box_path: ['Root', 'Shelf'] }), inputs: Record<string, unknown> = {}, authenticated = false) {
     await TestBed.configureTestingModule({
       imports: [ItemListComponent],
       providers: [
@@ -29,8 +30,9 @@ describe('ItemListComponent', () => {
     }).compileComponents();
 
     const fixture = TestBed.createComponent(ItemListComponent);
-    fixture.componentInstance.items = [item];
-    fixture.componentInstance.boxPathIdsByItemId = { [item.id]: ['box-1', 'box-2'] };
+    fixture.componentRef.setInput('items', [item]);
+    fixture.componentRef.setInput('boxPathIdsByItemId', { [item.id]: ['box-1', 'box-2'] });
+    for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
     fixture.detectChanges();
     return fixture;
   }
@@ -40,36 +42,44 @@ describe('ItemListComponent', () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     URL.createObjectURL = vi.fn(() => 'blob:list-photo');
     URL.revokeObjectURL = vi.fn();
-    const fixture = await createList(testItem({ id: 'item-1', photo_url: `/media/${WAREHOUSE_ID}/list.png` }), true);
+    const fixture = await createList(testItem({ id: 'item-1', photo_url: `/media/${WAREHOUSE_ID}/list.png` }), {}, true);
 
     const http = TestBed.inject(HttpTestingController);
-    const image = fixture.nativeElement.querySelector('.table-avatar img') as HTMLImageElement;
+    const image = fixture.nativeElement.querySelector('.mw-table__photo img') as HTMLImageElement;
     expect(image.getAttribute('src')).toBeNull();
     const request = http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_ID}/list.png`);
-    expect(request.request.method).toBe('GET');
     expect(request.request.headers.get('Authorization')).toBe('Bearer media-test-token');
     request.flush(new Blob(['list image'], { type: 'image/png' }));
 
     expect(image.src).toContain('blob:list-photo');
-    expect(image.getAttribute('src')).not.toContain('/media/');
     http.expectNone((candidate) => /\/media\//.test(candidate.url));
     fixture.destroy();
     http.verify();
   });
 
-  it('should create', async () => {
-    const fixture = await createList();
-    expect(fixture.componentInstance).toBeTruthy();
+  it('enables path links when ids match path segments', async () => {
+    const fixture = await createList(undefined, { showPathLinks: true });
+    const item = fixture.componentInstance.items()[0];
+    expect(fixture.componentInstance.canLinkPath(item)).toBe(true);
+    expect(fixture.componentInstance.pathIdsFor(item)).toEqual(['box-1', 'box-2']);
   });
 
-  it('enables path links when ids match path segments', async () => {
-    const fixture = await createList();
-    const component = fixture.componentInstance;
-    const item = testItem({ box_path: ['Root', 'Shelf'] });
+  it('gives a contributor both stock buttons in the list view', async () => {
+    const fixture = await createList(undefined, { canReprocess: false });
+    const spy = vi.fn();
+    fixture.componentInstance.stockAdjust.subscribe(spy);
+    const minus = fixture.nativeElement.querySelector('[aria-label="Restar una unidad de Martillo"]') as HTMLButtonElement;
+    expect(minus).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('[aria-label="Sumar una unidad a Martillo"]')).toBeTruthy();
+    minus.click();
+    expect(spy).toHaveBeenCalledWith({ item: fixture.componentInstance.items()[0], delta: -1 });
+  });
 
-    component.showPathLinks = true;
-    component.boxPathIdsByItemId = { [item.id]: ['box-1', 'box-2'] };
-    expect(component.canLinkPath(item)).toBe(true);
-    expect(component.pathIdsFor(item)).toEqual(['box-1', 'box-2']);
+  it('opens the item from its name when openable', async () => {
+    const fixture = await createList(undefined, { openable: true });
+    const spy = vi.fn();
+    fixture.componentInstance.open.subscribe(spy);
+    (fixture.nativeElement.querySelector('[aria-label="Abrir Martillo"]') as HTMLButtonElement).click();
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

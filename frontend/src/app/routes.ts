@@ -11,6 +11,7 @@ import { ConflictsComponent } from './conflicts/conflicts.component';
 import { authGuard, guestGuard } from './core/auth.guard';
 import { warehouseAdministratorGuard } from './core/warehouse-admin.guard';
 import { warehouseEntryGuard, warehouseSelectedGuard } from './core/warehouse.guard';
+import { ItemDetailPageComponent } from './inventory/item-detail-page.component';
 import { HomeComponent } from './home/home.component';
 import { AcceptInviteComponent } from './invites/accept-invite.component';
 import { ItemFormComponent } from './items/item-form.component';
@@ -49,6 +50,7 @@ export const routes: Routes = [
       { path: 'items/new', component: ItemFormComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'items/intake-batch', redirectTo: 'batches', pathMatch: 'full' },
       { path: 'items/from-photo', component: ItemPhotoCaptureComponent, canActivate: [warehouseSelectedGuard] },
+      { path: 'items/:id/view', component: ItemDetailPageComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'items/:id', component: ItemFormComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'scan', component: ScanComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'scan/:qrToken', component: ScanComponent, canActivate: [warehouseSelectedGuard] },

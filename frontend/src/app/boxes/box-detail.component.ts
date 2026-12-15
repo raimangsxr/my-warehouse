@@ -13,17 +13,15 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { EMPTY, of, Subject, timer } from 'rxjs';
 import { catchError, distinctUntilChanged, switchMap, takeUntil, tap } from 'rxjs/operators';
 
-import { generateUuid } from '../core/uuid';
-import { ItemCardComponent } from '../items/item-card.component';
-import { ItemDetailPreviewComponent } from '../items/item-detail-preview.component';
-import { ItemListComponent } from '../items/item-list.component';
+import { ItemCardComponent } from '../inventory/item-card.component';
+import { ItemDetailPreviewComponent } from '../inventory/item-detail-preview.component';
+import { ItemListComponent } from '../inventory/item-list.component';
 import { Box, BoxItem, BoxService } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
 import { ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
-import { isConnectivityFailure } from '../services/offline-error';
+import { ItemActionsService } from '../services/item-actions.service';
 import { SettingsService } from '../services/settings.service';
-import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { ConfirmDialogService } from '../ui/confirm-dialog';
 
@@ -142,9 +140,8 @@ type DetailViewMode = 'cards' | 'list';
           <ng-container *ngIf="items.length > 0; else noItems">
             <div class="cards-grid" *ngIf="effectiveViewMode === 'cards'; else listView">
               <app-item-card
-                *ngFor="let item of items"
+                *ngFor="let item of items; trackBy: trackItemById"
                 [item]="item"
-                [isMobileView]="isMobileView"
                 [isReprocessing]="reprocessingItemIds.has(item.id)"
                 [canReprocess]="isAdministrator()"
                 [enablePhotoPreview]="true"
@@ -157,7 +154,6 @@ type DetailViewMode = 'cards' | 'list';
                 (avatarMouseEnter)="onAvatarMouseEnter(item, $event)"
                 (avatarMouseLeave)="onAvatarMouseLeave()"
                 (avatarClick)="onAvatarClick(item, $event)"
-                (avatarKey)="onAvatarKey(item, $event)"
               ></app-item-card>
             </div>
 
@@ -176,7 +172,6 @@ type DetailViewMode = 'cards' | 'list';
                 (avatarMouseEnter)="onAvatarMouseEnter($event.item, $event.event)"
                 (avatarMouseLeave)="onAvatarMouseLeave()"
                 (avatarClick)="onAvatarClick($event.item, $event.event)"
-                (avatarKey)="onAvatarKey($event.item, $event.event)"
               ></app-item-list>
             </ng-template>
           </ng-container>
@@ -358,6 +353,7 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
   });
 
   private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly itemActions = inject(ItemActionsService);
 
   constructor(
     private readonly fb: FormBuilder,
@@ -366,7 +362,6 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     private readonly boxService: BoxService,
     private readonly itemService: ItemService,
     private readonly settingsService: SettingsService,
-    private readonly syncService: SyncService,
     private readonly boxLabelPrintService: BoxLabelPrintService,
     private readonly warehouseService: WarehouseService,
     private readonly notificationService: NotificationService
@@ -472,59 +467,24 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     this.loadItems();
   }
 
-  toggleFavorite(item: BoxItem): void {
+  async toggleFavorite(item: BoxItem): Promise<void> {
     if (!this.selectedWarehouseId) {
       return;
     }
-
-    const nextFavorite = !item.is_favorite;
-    const commandId = generateUuid();
-    this.itemService.setFavorite(this.selectedWarehouseId, item.id, nextFavorite).subscribe({
-      next: (updated) => {
-        this.upsertItem(updated);
-      },
-      error: async (error: unknown) => {
-        if (!isConnectivityFailure(error)) {
-          this.notificationService.error('No se pudo actualizar el favorito.');
-          return;
-        }
-        await this.syncService.enqueueCommand(this.selectedWarehouseId!, {
-          command_id: commandId,
-          type: nextFavorite ? 'item.favorite' : 'item.unfavorite',
-          entity_id: item.id,
-          payload: {}
-        });
-        this.upsertItem({ ...item, is_favorite: nextFavorite });
-        this.notificationService.info('Sin conexión: favorito en cola para sincronizar.');
-      }
-    });
+    const updated = await this.itemActions.toggleFavorite(this.selectedWarehouseId, item);
+    if (updated) {
+      this.upsertItem(updated);
+    }
   }
 
-  adjustStock(item: BoxItem, delta: 1 | -1): void {
+  async adjustStock(item: BoxItem, delta: 1 | -1): Promise<void> {
     if (!this.selectedWarehouseId) {
       return;
     }
-
-    const commandId = generateUuid();
-    this.itemService.adjustStock(this.selectedWarehouseId, item.id, delta, commandId).subscribe({
-      next: (updated) => {
-        this.upsertItem(updated);
-      },
-      error: async (error: unknown) => {
-        if (!isConnectivityFailure(error)) {
-          this.notificationService.error('No se pudo ajustar el stock.');
-          return;
-        }
-        await this.syncService.enqueueCommand(this.selectedWarehouseId!, {
-          command_id: commandId,
-          type: 'stock.adjust',
-          entity_id: item.id,
-          payload: { delta }
-        });
-        this.upsertItem({ ...item, stock: item.stock + delta });
-        this.notificationService.info('Sin conexión: ajuste de stock en cola para sincronizar.');
-      }
-    });
+    const updated = await this.itemActions.adjustStock(this.selectedWarehouseId, item, delta);
+    if (updated) {
+      this.upsertItem(updated);
+    }
   }
 
   async deleteItem(item: BoxItem): Promise<void> {
@@ -560,15 +520,15 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.reprocessingItemIds.add(item.id);
+    this.reprocessingItemIds = new Set(this.reprocessingItemIds).add(item.id);
     this.settingsService.reprocessItem(this.selectedWarehouseId, item.id, ['tags']).subscribe({
       next: (res) => {
-        this.reprocessingItemIds.delete(item.id);
+        this.reprocessingItemIds = new Set([...this.reprocessingItemIds].filter((id) => id !== item.id));
         this.upsertItem({ ...item, tags: res.tags });
         this.notificationService.success('Tags reprocesados.');
       },
       error: () => {
-        this.reprocessingItemIds.delete(item.id);
+        this.reprocessingItemIds = new Set([...this.reprocessingItemIds].filter((id) => id !== item.id));
         this.notificationService.error('No se pudieron reprocesar los tags del artículo.');
       }
     });
@@ -605,20 +565,6 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     this.openAvatarPreview(item, event, true);
   }
 
-  onAvatarKey(item: BoxItem, event: KeyboardEvent): void {
-    if (!item.photo_url) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    if (this.avatarPreviewPinned && this.avatarPreviewItem?.id === item.id) {
-      this.closeAvatarPreview(true);
-      return;
-    }
-    const target = event.currentTarget as HTMLElement | null;
-    this.openAvatarPreview(item, { currentTarget: target } as MouseEvent, true);
-  }
-
   onPreviewMouseEnter(): void {
     this.avatarPreviewHovering = true;
   }
@@ -647,6 +593,8 @@ export class BoxDetailComponent implements OnInit, OnDestroy {
     }
     this.boxLabelPrintService.printLabel(this.box);
   }
+
+  readonly trackItemById = (_index: number, item: BoxItem): string => item.id;
 
   private upsertItem(updated: Partial<BoxItem> & { id: string }): void {
     this.items = this.items.map((current) => {

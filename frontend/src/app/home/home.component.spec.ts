@@ -1,405 +1,347 @@
 import { TestBed } from '@angular/core/testing';
-import { HttpTestingController } from '@angular/common/http/testing';
+import { HttpTestingController, TestRequest } from '@angular/common/http/testing';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { Router } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { testItem } from '../../testing/fixtures';
 import { environment } from '../core/environment';
 import { createStandaloneComponent } from '../../testing/component-test-helpers';
+import { BoxPickerService } from '../inventory/box-picker';
+import { ManualSyncService } from '../services/manual-sync.service';
 import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
-import { WarehouseService } from '../services/warehouse.service';
 import { HomeComponent } from './home.component';
-import { ConfirmDialogService } from '../ui/confirm-dialog';
+
+const ITEMS_URL = `${environment.apiBaseUrl}/warehouses/wh-test/items`;
 
 describe('HomeComponent', () => {
   let httpMock: HttpTestingController;
 
-  beforeEach(async () => {
+  beforeEach(() => {
     localStorage.setItem('mw_selected_warehouse_id', 'wh-test');
+    localStorage.removeItem('home_view_mode');
   });
 
   afterEach(() => {
-    if (httpMock) {
-      httpMock.verify();
-    }
+    httpMock?.verify();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  async function createHome() {
+  async function createHome(items = [] as ReturnType<typeof testItem>[]) {
     const fixture = await createStandaloneComponent(HomeComponent);
     httpMock = TestBed.inject(HttpTestingController);
-
-    // Initial ngOnInit requests
-    httpMock.expectOne((request) => request.url.includes('/tags/cloud')).flush([]);
+    httpMock.expectOne((request) => request.url.includes('/tags/cloud')).flush([{ tag: 'cocina', count: 2 }, { tag: 'taller', count: 1 }]);
     httpMock.expectOne((request) => request.url.includes('/boxes/tree')).flush([]);
-    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
-
+    httpMock.expectOne((request) => request.url === ITEMS_URL).flush(items);
+    fixture.detectChanges();
     return fixture;
   }
 
-  it('should create', async () => {
-    const fixture = await createHome();
-    expect(fixture.componentInstance).toBeTruthy();
+  function expectItemsRequest(predicate: (request: TestRequest['request']) => boolean = () => true): TestRequest {
+    return httpMock.expectOne((request) => request.url === ITEMS_URL && request.method === 'GET' && predicate(request));
+  }
+
+  it('summarises items, units and boxes', async () => {
+    const fixture = await createHome([
+      testItem({ id: 'a', stock: 2, box_id: 'box-1' }),
+      testItem({ id: 'b', stock: 1, box_id: 'box-1' }),
+      testItem({ id: 'c', stock: 0, box_id: 'box-2' })
+    ]);
+    expect(fixture.nativeElement.querySelector('.home__summary').textContent.replace(/\s+/g, ' ')).toContain('3 artículos · 3 unidades · 2 cajas');
   });
 
   it('explains which item text fields are searchable', async () => {
     const fixture = await createHome();
-    const input: HTMLInputElement | null = fixture.nativeElement.querySelector('input[formControlName="q"]');
-
-    expect(input?.placeholder).toBe('título, descripción, tags, alias, ubicación');
+    const input: HTMLInputElement = fixture.nativeElement.querySelector('input[aria-label="Buscar artículo"]');
+    expect(input.placeholder).toBe('Nombre, descripción, etiqueta, alias o ubicación');
   });
 
-  it('cancels a pending search when a newer query is entered', async () => {
+  it('debounces the search and cancels a pending one when a newer query is entered', async () => {
     const fixture = await createHome();
     const component = fixture.componentInstance;
 
-    component.filtersForm.controls.q.setValue('slow query');
+    component.setQuery('slow query');
+    httpMock.expectNone((request) => request.url === ITEMS_URL);
     await new Promise((resolve) => setTimeout(resolve, 320));
-    const slowRequest = httpMock.expectOne(
-      (request) => request.url.includes('/items') && request.params.get('q') === 'slow query'
-    );
+    const slowRequest = expectItemsRequest((request) => request.params.get('q') === 'slow query');
 
-    component.filtersForm.controls.q.setValue('latest query');
+    component.setQuery('latest query');
     expect(slowRequest.cancelled).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 320));
+    const latest = testItem({ id: 'latest-search-result', name: 'Latest result' });
+    expectItemsRequest((request) => request.params.get('q') === 'latest query').flush([latest]);
 
-    const latestRequest = httpMock.expectOne(
-      (request) => request.url.includes('/items') && request.params.get('q') === 'latest query'
-    );
-    const latestItem = testItem({ id: 'latest-search-result', name: 'Latest result' });
-    latestRequest.flush([latestItem]);
-
-    expect(component.items.map((item) => item.id)).toEqual([latestItem.id]);
+    expect(component.items().map((item) => item.id)).toEqual([latest.id]);
   });
 
-  it('persists selected view mode in localStorage', async () => {
+  it('maps the quick filters to the item query, «Con foto» included', async () => {
     const fixture = await createHome();
     const component = fixture.componentInstance;
 
-    component.setViewMode('list');
+    component.setFilters({ favoritesOnly: true, stockZero: true, withPhoto: true });
+    const request = expectItemsRequest();
+    expect(request.request.params.get('favorites_only')).toBe('true');
+    expect(request.request.params.get('stock_zero')).toBe('true');
+    expect(request.request.params.get('with_photo')).toBe('true');
+    request.flush([]);
+
+    component.setFilters({ favoritesOnly: false, stockZero: false, withPhoto: false });
+    const cleared = expectItemsRequest();
+    expect(cleared.request.params.has('with_photo')).toBe(false);
+    expect(cleared.request.params.has('favorites_only')).toBe(false);
+    cleared.flush([]);
+  });
+
+  it('filters by one tag at a time and clears it', async () => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+
+    (fixture.nativeElement.querySelector('[aria-label^="Filtrar por etiqueta cocina"]') as HTMLButtonElement).click();
+    expectItemsRequest((request) => request.params.get('tag') === 'cocina').flush([]);
+    expect(component.tag()).toBe('cocina');
+    fixture.detectChanges();
+
+    const buttons = [...fixture.nativeElement.querySelectorAll('button')] as HTMLButtonElement[];
+    buttons.find((button) => button.textContent?.trim() === 'Quitar etiqueta')!.click();
+    expectItemsRequest((request) => !request.params.has('tag')).flush([]);
+    expect(component.tag()).toBeNull();
+  });
+
+  it('persists the selected view mode in localStorage', async () => {
+    const fixture = await createHome();
+    fixture.componentInstance.setViewMode('list');
     expect(localStorage.getItem('home_view_mode')).toBe('list');
-    expect(component.viewMode).toBe('list');
+    expect(fixture.componentInstance.viewMode()).toBe('list');
   });
 
-  it.each(['cards', 'list'] as const)('shows and pins item details from the %s view', async (viewMode) => {
+  it.each(['cards', 'list'] as const)('shows and pins the photo quick view from the %s view', async (viewMode) => {
     const fixture = await createHome();
     const component = fixture.componentInstance;
-    const item = testItem({
-      id: `preview-${viewMode}`,
-      name: `Artículo ${viewMode}`,
-      photo_url: 'https://example.com/item.jpg',
-      stock: 0,
-      tags: ['muestra']
-    });
-    component.items = [item];
-    component.viewMode = viewMode;
-    component.isMobileView = false;
+    const item = testItem({ id: `preview-${viewMode}`, name: `Artículo ${viewMode}`, photo_url: 'https://example.com/item.jpg', stock: 0, tags: ['muestra'] });
+    component.items.set([item]);
+    component.setViewMode(viewMode);
     fixture.detectChanges();
 
-    const avatar = fixture.nativeElement.querySelector('.product-avatar-clickable') as HTMLElement;
-    expect(avatar).toBeTruthy();
-    avatar.dispatchEvent(new MouseEvent('mouseenter'));
+    const photo = fixture.nativeElement.querySelector(`[aria-label="Foto de ${item.name}"]`) as HTMLElement;
+    photo.dispatchEvent(new MouseEvent('mouseenter'));
     fixture.detectChanges();
-
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
-    expect(component.avatarPreviewPinned).toBe(false);
-    expect(fixture.nativeElement.querySelector('.item-detail-name')?.textContent).toContain(item.name);
+    expect(component.preview.item()?.id).toBe(item.id);
+    expect(component.preview.pinned()).toBe(false);
     expect(fixture.nativeElement.querySelector('.item-detail-stock')?.textContent).toContain('Stock: 0');
 
-    (fixture.nativeElement.querySelector('.avatar-preview-panel') as HTMLElement).dispatchEvent(new MouseEvent('mouseenter'));
-    avatar.dispatchEvent(new MouseEvent('mouseleave'));
+    (fixture.nativeElement.querySelector('.mw-preview') as HTMLElement).dispatchEvent(new MouseEvent('mouseenter'));
+    photo.dispatchEvent(new MouseEvent('mouseleave'));
     await new Promise((resolve) => setTimeout(resolve, 80));
-    fixture.detectChanges();
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
+    expect(component.preview.item()?.id).toBe(item.id);
 
-    avatar.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    photo.click();
     fixture.detectChanges();
-    expect(component.avatarPreviewPinned).toBe(true);
-    expect(fixture.nativeElement.querySelector('.avatar-preview-backdrop')).toBeTruthy();
-
-    (fixture.nativeElement.querySelector('.avatar-preview-backdrop') as HTMLElement).click();
+    expect(component.preview.pinned()).toBe(true);
+    (fixture.nativeElement.querySelector('.mw-preview__backdrop') as HTMLElement).click();
     fixture.detectChanges();
-    expect(component.avatarPreviewItem).toBeNull();
+    expect(component.preview.item()).toBeNull();
 
-    avatar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    photo.click();
     fixture.detectChanges();
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
-    expect(component.avatarPreviewPinned).toBe(true);
-
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     fixture.detectChanges();
-    expect(component.avatarPreviewItem).toBeNull();
+    expect(component.preview.item()).toBeNull();
   });
 
-  it('opens the item detail modal on a mobile tap and closes it from the panel', async () => {
+  it('opens the photo quick view as a modal on touch screens', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('pointer: coarse'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined
+    }));
     const fixture = await createHome();
     const component = fixture.componentInstance;
     const item = testItem({ id: 'preview-touch', photo_url: 'https://example.com/item.jpg' });
-    component.items = [item];
-    component.viewMode = 'cards';
-    component.isMobileView = true;
+    component.items.set([item]);
     fixture.detectChanges();
 
-    const avatar = fixture.nativeElement.querySelector('.product-avatar-clickable') as HTMLElement;
-    avatar.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    (fixture.nativeElement.querySelector(`[aria-label="Foto de ${item.name}"]`) as HTMLElement).click();
     fixture.detectChanges();
-
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
-    expect(fixture.nativeElement.querySelector('.avatar-preview-panel')?.classList.contains('avatar-preview-modal')).toBe(true);
-    expect(fixture.nativeElement.querySelector('.item-detail-close')).toBeTruthy();
-
+    expect(component.preview.modal()).toBe(true);
     (fixture.nativeElement.querySelector('.item-detail-close') as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(component.avatarPreviewItem).toBeNull();
+    expect(component.preview.item()).toBeNull();
   });
 
-  it('toggles batch selection state', async () => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
+  it('opens the detail panel from a card, closes it with Escape and returns the focus', async () => {
+    const item = testItem({ id: 'detail-1', name: 'Taladro', description: 'Percutor', physical_location: 'Balda 2', aliases: ['taladradora'] });
+    const fixture = await createHome([item]);
+    const open = fixture.nativeElement.querySelector('[aria-label="Abrir Taladro"]') as HTMLButtonElement;
+    open.focus();
+    open.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
 
-    component.toggleBatchActions();
-    expect(component.batchActionsExpanded).toBe(true);
+    const panel = fixture.nativeElement.querySelector('aside[aria-label="Detalle del artículo"]') as HTMLElement;
+    expect(panel.textContent).toContain('Percutor');
+    expect(panel.textContent).toContain('Balda 2');
+    expect(panel.textContent).toContain('taladradora');
+    await vi.waitFor(() => expect(document.activeElement?.classList.contains('mw-detail__name')).toBe(true));
 
-    component.toggleSelected('item-1');
-    expect(component.selectedItemIds.has('item-1')).toBe(true);
-
-    component.toggleBatchActions();
-    expect(component.batchActionsExpanded).toBe(false);
-    expect(component.selectedItemIds.size).toBe(0);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('aside[aria-label="Detalle del artículo"]')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(open));
   });
 
-  it('toggles active tag filter', async () => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
-
-    component.toggleTag('tools');
-    expect(component.activeTag).toBe('tools');
-
-    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
-
-    component.toggleTag('tools');
-    expect(component.activeTag).toBeNull();
-    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
+  it('keeps the panel open when Escape closes a dialog above it', async () => {
+    const item = testItem({ id: 'detail-2', name: 'Sierra' });
+    const fixture = await createHome([item]);
+    (fixture.nativeElement.querySelector('[aria-label="Abrir Sierra"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const dialog = TestBed.inject(MatDialog);
+    vi.spyOn(dialog, 'openDialogs', 'get').mockReturnValue([{} as MatDialogRef<unknown>]);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('aside[aria-label="Detalle del artículo"]')).not.toBeNull();
   });
 
-  it('updates favorite state after API success', async () => {
+  it('opens the detail screen on phones', async () => {
     const fixture = await createHome();
-    const component = fixture.componentInstance;
-    const item = testItem({ id: 'item-1', is_favorite: false });
-    component.items = [item];
-
-    component.toggleFavorite(item);
-
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-1/favorite`);
-    req.flush(testItem({ id: 'item-1', is_favorite: true }));
-
-    expect(component.items[0].is_favorite).toBe(true);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture.componentInstance.phone.set(true);
+    fixture.componentInstance.openItem$(testItem({ id: 'phone-item' }));
+    expect(navigate).toHaveBeenCalledWith(['/app/items', 'phone-item', 'view']);
   });
 
-  it('adjusts stock after API success', async () => {
-    const fixture = await createHome();
+  it('updates the favourite and the stock after API success', async () => {
+    const fixture = await createHome([testItem({ id: 'item-1', name: 'Martillo', is_favorite: false, stock: 2 })]);
     const component = fixture.componentInstance;
-    const item = testItem({ id: 'item-1', stock: 3 });
-    component.items = [item];
 
-    component.adjustStock(item, 1);
+    (fixture.nativeElement.querySelector('[aria-label="Favorito Martillo"]') as HTMLButtonElement).click();
+    httpMock.expectOne(`${ITEMS_URL}/item-1/favorite`).flush(testItem({ id: 'item-1', name: 'Martillo', is_favorite: true, stock: 2 }));
+    await vi.waitFor(() => expect(component.items()[0].is_favorite).toBe(true));
 
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-1/stock/adjust`);
-    expect(req.request.body).toMatchObject({ delta: 1 });
-    req.flush(testItem({ id: 'item-1', stock: 4 }));
-
-    expect(component.items[0].stock).toBe(4);
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('[aria-label="Sumar una unidad a Martillo"]') as HTMLButtonElement).click();
+    const stock = httpMock.expectOne(`${ITEMS_URL}/item-1/stock/adjust`);
+    expect(stock.request.body.delta).toBe(1);
+    stock.flush(testItem({ id: 'item-1', name: 'Martillo', is_favorite: true, stock: 3 }));
+    await vi.waitFor(() => expect(component.items()[0].stock).toBe(3));
   });
 
-  it('deletes item after confirmation', async () => {
-    const fixture = await createHome();
+  it('reports an offline queued action as info without an error message', async () => {
+    const fixture = await createHome([testItem({ id: 'item-offline', stock: 3 })]);
     const component = fixture.componentInstance;
-    const notificationService = TestBed.inject(NotificationService);
-    vi.spyOn(notificationService, 'success');
-    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(true);
-
-    const item = testItem({ id: 'item-del', name: 'To delete' });
-    component.items = [item];
-    component.selectedItemIds.add(item.id);
-
-    await component.deleteItem(item);
-
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-del`);
-    expect(req.request.method).toBe('DELETE');
-    req.flush({ message: 'deleted' });
-
-    expect(component.items).toEqual([]);
-    expect(component.selectedItemIds.has(item.id)).toBe(false);
-    expect(notificationService.success).toHaveBeenCalledWith('Artículo enviado a papelera.');
-  });
-
-  it('toggles quick filter controls', async () => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
-
-    expect(component.filtersForm.controls.favoritesOnly.value).toBe(false);
-    component.toggleQuickFilter('favoritesOnly');
-    expect(component.filtersForm.controls.favoritesOnly.value).toBe(true);
-
-    component.toggleQuickFilter('stockZero');
-    expect(component.filtersForm.controls.stockZero.value).toBe(true);
-  });
-
-  it('batch moves selected items to target box', async () => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
-    const notificationService = TestBed.inject(NotificationService);
-    vi.spyOn(notificationService, 'success');
-
-    component.selectedItemIds.add('item-1');
-    component.selectedItemIds.add('item-2');
-    component.targetBoxId = 'box-target';
-    component.batchMove();
-
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/batch`);
-    expect(req.request.body).toEqual({
-      item_ids: ['item-1', 'item-2'],
-      action: 'move',
-      target_box_id: 'box-target'
-    });
-    req.flush({ message: 'ok' });
-    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
-
-    expect(notificationService.success).toHaveBeenCalledWith('Lote movido correctamente.');
-  });
-
-  it('batch deletes selected items after confirmation', async () => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
-    const notificationService = TestBed.inject(NotificationService);
-    vi.spyOn(notificationService, 'success');
-    vi.spyOn(ConfirmDialogService.prototype, 'confirm').mockResolvedValue(true);
-
-    component.selectedItemIds.add('item-1');
-    await component.batchDelete();
-
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/batch`);
-    expect(req.request.body).toEqual({
-      item_ids: ['item-1'],
-      action: 'delete'
-    });
-    req.flush({ message: 'ok' });
-    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
-
-    expect(notificationService.success).toHaveBeenCalledWith('Lote enviado a papelera.');
-  });
-
-  it('batch favorites selected items', async () => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
-    const notificationService = TestBed.inject(NotificationService);
-    vi.spyOn(notificationService, 'success');
-
-    component.selectedItemIds.add('item-1');
-    component.batchFavorite(true);
-
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/batch`);
-    expect(req.request.body).toEqual({
-      item_ids: ['item-1'],
-      action: 'favorite'
-    });
-    req.flush({ message: 'ok' });
-    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
-
-    expect(notificationService.success).toHaveBeenCalledWith('Favoritos del lote actualizados.');
-  });
-
-  it.each([0, 400, 403, 404, 409, 500])('classifies favorite and stock failures with status %i', async (status) => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
-    const sync = TestBed.inject(SyncService);
+    vi.spyOn(TestBed.inject(SyncService), 'enqueueCommand').mockResolvedValue();
     const notifications = TestBed.inject(NotificationService);
-    const enqueue = vi.spyOn(sync, 'enqueueCommand').mockResolvedValue();
-    const error = vi.spyOn(notifications, 'error');
-    component.items = [testItem({ id: 'item-failure', stock: 3, is_favorite: false })];
-
-    component.toggleFavorite(component.items[0]);
-    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/favorite`)
-      .flush({}, { status, statusText: 'failure' });
-    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 1 : 0));
-    if (status === 0) await vi.waitFor(() => expect(component.items[0].is_favorite).toBe(true));
-    else expect(component.items[0].is_favorite).toBe(false);
-
-    component.adjustStock(component.items[0], 1);
-    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/stock/adjust`)
-      .flush({}, { status, statusText: 'failure' });
-    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 2 : 0));
-    if (status === 0) await vi.waitFor(() => expect(component.items[0].stock).toBe(4));
-    else expect(component.items[0].stock).toBe(3);
-    expect(error).toHaveBeenCalledTimes(status === 0 ? 0 : 2);
-  });
-
-  it('reports an offline queued action as info without filling the error area', async () => {
-    const fixture = await createHome();
-    const component = fixture.componentInstance;
-    const sync = TestBed.inject(SyncService);
-    const notifications = TestBed.inject(NotificationService);
-    vi.spyOn(sync, 'enqueueCommand').mockResolvedValue();
     const info = vi.spyOn(notifications, 'info');
     const error = vi.spyOn(notifications, 'error');
-    component.items = [testItem({ id: 'item-offline', stock: 3 })];
 
-    component.adjustStock(component.items[0], 1);
-    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-offline/stock/adjust`)
-      .flush({}, { status: 0, statusText: 'offline' });
+    void component.adjustStock(component.items()[0], 1);
+    httpMock.expectOne(`${ITEMS_URL}/item-offline/stock/adjust`).flush({}, { status: 0, statusText: 'offline' });
 
-    await vi.waitFor(() => expect(info).toHaveBeenCalledWith('Sin conexión: ajuste de stock en cola para sincronizar.'));
+    await vi.waitFor(() => expect(component.items()[0].stock).toBe(4));
+    expect(info).toHaveBeenCalledWith('Sin conexión: ajuste de stock en cola para sincronizar.');
     expect(error).not.toHaveBeenCalled();
-    expect(component.errorMessage).toBe('');
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.error')).toBeNull();
+    expect(component.errorMessage()).toBe('');
   });
 
-  it('lets a contributor send pending commands without administrative pull', async () => {
-    const fixture = await createHome();
+  it('sends one item to the trash without a confirmation and undoes it', async () => {
+    const fixture = await createHome([testItem({ id: 'gone', name: 'Viejo' }), testItem({ id: 'kept' })]);
     const component = fixture.componentInstance;
-    TestBed.inject(WarehouseService).selectedWarehouseRole.set('contributor');
-    const sync = TestBed.inject(SyncService);
-    const push = vi.spyOn(sync, 'pushQueue').mockResolvedValue({
-      queueCountBefore: 2, queueCountAfter: 0, applied: 2, skipped: 0, conflicts: 0, lastSeq: 0
+    let undo: (() => void) | undefined;
+    vi.spyOn(TestBed.inject(NotificationService), 'undo').mockImplementation((_message, onUndo) => {
+      undo = onUndo;
+      return {} as never;
     });
-    const pull = vi.spyOn(sync, 'pull');
-    component.syncQueueCount = 2;
+
+    const trashed = component.trashItems([component.items()[0]]);
+    httpMock.expectOne((request) => request.method === 'DELETE' && request.url === `${ITEMS_URL}/gone`).flush({ message: 'ok' });
+    expect(await trashed).toBe(true);
+    expect(component.items().map((item) => item.id)).toEqual(['kept']);
+    httpMock.expectOne((request) => request.url.includes('/tags/cloud')).flush([]);
+
+    undo!();
+    httpMock.expectOne(`${ITEMS_URL}/gone/restore`).flush(testItem({ id: 'gone' }));
+    await vi.waitFor(() => expectItemsRequest().flush([testItem({ id: 'gone' }), testItem({ id: 'kept' })]));
+    httpMock.expectOne((request) => request.url.includes('/tags/cloud')).flush([]);
+    expect(component.items()).toHaveLength(2);
+  });
+
+  it('enters and leaves the selection mode, clearing the selection', async () => {
+    const fixture = await createHome([testItem({ id: 'a', name: 'Uno' }), testItem({ id: 'b', name: 'Dos' })]);
+    const component = fixture.componentInstance;
+
+    component.toggleSelecting();
     fixture.detectChanges();
-    const button: HTMLButtonElement = fixture.nativeElement.querySelector('[aria-label="Enviar comandos pendientes"]');
-    expect(button.disabled).toBe(false);
-    button.click();
-    await vi.waitFor(() => expect(push).toHaveBeenCalledWith('wh-test'));
-    await vi.waitFor(() => expect(component.syncQueueCount).toBe(0));
-    expect(pull).not.toHaveBeenCalled();
-    httpMock.expectOne((request) => request.url.includes('/items')).flush([]);
+    (fixture.nativeElement.querySelector('input[aria-label="Seleccionar Uno"]') as HTMLInputElement).click();
+    fixture.detectChanges();
+    expect([...component.selectedIds()]).toEqual(['a']);
+    expect(fixture.nativeElement.querySelector('.mw-selbar__count').textContent).toContain('1 seleccionado');
+
+    const buttons = [...fixture.nativeElement.querySelectorAll('.mw-selbar button')] as HTMLButtonElement[];
+    buttons.find((button) => button.textContent?.trim() === 'Cancelar')!.click();
+    fixture.detectChanges();
+    expect(component.selecting()).toBe(false);
+    expect(component.selectedIds().size).toBe(0);
+    expect(fixture.nativeElement.querySelector('input[aria-label="Seleccionar Uno"]')).toBeNull();
+
+    component.startSelection('b');
+    expect([...component.selectedIds()]).toEqual(['b']);
   });
 
-  it('keeps the queue visible after a rejected manual push', async () => {
-    const fixture = await createHome();
+  it('moves the selection to the picked box', async () => {
+    const fixture = await createHome([testItem({ id: 'a', box_id: 'box-1' }), testItem({ id: 'b', box_id: 'box-2' })]);
     const component = fixture.componentInstance;
-    const sync = TestBed.inject(SyncService);
-    vi.spyOn(sync, 'pushQueue').mockRejectedValue(new Error('Forbidden'));
-    vi.spyOn(sync, 'getQueueCount').mockResolvedValue(2);
-    component.syncQueueCount = 2;
-    await component.sendPendingCommands();
-    expect(component.syncQueueCount).toBe(2);
-    expect(TestBed.inject(WarehouseService).selectedWarehouseRole()).not.toBe('administrator');
+    const pick = vi.spyOn(TestBed.inject(BoxPickerService), 'pick').mockResolvedValue('box-9');
+    component.startSelection('a');
+    component.toggleSelected('b');
+
+    const moved = component.moveSelection();
+    const batch = await vi.waitFor(() => httpMock.expectOne(`${ITEMS_URL}/batch`));
+    expect(pick).toHaveBeenCalledWith(expect.objectContaining({ title: 'Mover 2 artículos', currentBoxId: null }));
+    expect(batch.request.body).toEqual({ item_ids: ['a', 'b'], action: 'move', target_box_id: 'box-9' });
+    batch.flush({ message: 'ok' });
+    await moved;
+    expectItemsRequest().flush([]);
+    expect(component.selectedIds().size).toBe(0);
   });
 
-
-  it('does not present an offline manual attempt as sent', async () => {
-    const fixture = await createHome();
+  it('applies the batch favourite and the trash with undo to the selection', async () => {
+    const fixture = await createHome([testItem({ id: 'a' }), testItem({ id: 'b' })]);
     const component = fixture.componentInstance;
-    const sync = TestBed.inject(SyncService);
-    vi.spyOn(sync, 'isOnline').mockReturnValue(false);
-    const push = vi.spyOn(sync, 'pushQueue');
-    const error = vi.spyOn(TestBed.inject(NotificationService), 'error');
-    component.syncQueueCount = 1;
-    await component.sendPendingCommands();
-    expect(push).not.toHaveBeenCalled();
-    expect(component.syncQueueCount).toBe(1);
-    expect(error).toHaveBeenCalledWith('Sin conexión: los comandos siguen pendientes.');
+    const undo = vi.spyOn(TestBed.inject(NotificationService), 'undo').mockReturnValue({} as never);
+    component.startSelection('a');
+    component.toggleSelected('b');
+
+    const favorite = component.favoriteSelection(true);
+    const favoriteRequest = httpMock.expectOne(`${ITEMS_URL}/batch`);
+    expect(favoriteRequest.request.body).toEqual({ item_ids: ['a', 'b'], action: 'favorite' });
+    favoriteRequest.flush({ message: 'ok' });
+    await favorite;
+    expectItemsRequest().flush([testItem({ id: 'a' }), testItem({ id: 'b' })]);
+    expect(component.selectedIds().size).toBe(0);
+
+    component.toggleSelected('a');
+    component.toggleSelected('b');
+    const trash = component.trashSelection();
+    const trashRequest = httpMock.expectOne(`${ITEMS_URL}/batch`);
+    expect(trashRequest.request.body).toEqual({ item_ids: ['a', 'b'], action: 'delete' });
+    trashRequest.flush({ message: 'ok' });
+    await trash;
+    httpMock.expectOne((request) => request.url.includes('/tags/cloud')).flush([]);
+    expect(component.items()).toEqual([]);
+    expect(undo).toHaveBeenCalledWith('2 artículos enviados a la papelera.', expect.any(Function), 'Deshacer', 6000);
   });
 
+  it('syncs when pulled past the threshold and not before', async () => {
+    const fixture = await createHome();
+    const run = vi.spyOn(TestBed.inject(ManualSyncService), 'run').mockResolvedValue(true);
+    fixture.componentInstance.onPullEnd(30);
+    expect(run).not.toHaveBeenCalled();
+    fixture.componentInstance.onPullEnd(70);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
 });
