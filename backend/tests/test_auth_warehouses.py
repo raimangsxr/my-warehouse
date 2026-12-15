@@ -49,7 +49,20 @@ def test_signup_login_and_create_warehouse(client):
     assert nodes[0]["box"]["name"] == "Entrada de mercancias"
 
 
-def test_forgot_reset_and_change_password_flow(client):
+def test_forgot_reset_and_change_password_flow(client, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    from app.api.v1.endpoints import auth as auth_endpoint
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "system_smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "system_smtp_from_address", "noreply@example.com")
+    sent_bodies: list[str] = []
+    monkeypatch.setattr(
+        auth_endpoint,
+        "send_smtp_message",
+        lambda _config, *, to_email, subject, body: sent_bodies.append(body),
+    )
     client.post(
         "/api/auth/signup",
         json={"email": "reset@example.com", "password": "password123", "display_name": "Reset User"},
@@ -60,7 +73,9 @@ def test_forgot_reset_and_change_password_flow(client):
         json={"email": "reset@example.com"},
     )
     assert forgot_res.status_code == 200
-    reset_token = forgot_res.json()["reset_token"]
+    assert "reset_token" not in forgot_res.json()
+    reset_link = next(line for line in sent_bodies[0].splitlines() if "/reset-password?" in line)
+    reset_token = parse_qs(urlparse(reset_link).query)["token"][0]
     assert reset_token
 
     reset_res = client.post(

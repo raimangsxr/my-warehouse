@@ -11,6 +11,9 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 
 import { AuthService } from '../services/auth.service';
 
+export const FORGOT_PASSWORD_CONFIRMATION =
+  'Si existe una cuenta con ese email, recibirás un enlace en unos minutos. Revisa también la carpeta de spam.';
+
 @Component({
   selector: 'app-forgot-password',
   standalone: true,
@@ -31,7 +34,7 @@ import { AuthService } from '../services/auth.service';
         <section class="auth-panel">
           <h1>Recuperación segura</h1>
           <p>
-            Introduce tu email para generar un enlace de recuperación. En desarrollo también verás el token para pruebas.
+            Introduce el email de tu cuenta y te enviaremos un enlace para elegir una contraseña nueva.
           </p>
         </section>
 
@@ -51,10 +54,9 @@ import { AuthService } from '../services/auth.service';
 
               <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
               <div class="status-message" *ngIf="message">{{ message }}</div>
-              <div class="status-line" *ngIf="devToken"><strong>Token dev:</strong> {{ devToken }}</div>
 
               <button class="full-width" mat-flat-button color="primary" [disabled]="loading || form.invalid">
-                {{ loading ? 'Generando...' : 'Generar enlace' }}
+                {{ loading ? 'Enviando...' : 'Enviar enlace' }}
               </button>
             </form>
           </mat-card-content>
@@ -70,7 +72,6 @@ export class ForgotPasswordComponent {
   loading = false;
   message = '';
   errorMessage = '';
-  devToken = '';
 
   readonly form = this.fb.nonNullable.group({
     email: ['', [Validators.required]]
@@ -86,13 +87,11 @@ export class ForgotPasswordComponent {
     this.loading = true;
     this.message = '';
     this.errorMessage = '';
-    this.devToken = '';
 
     this.authService.forgotPassword(this.form.controls.email.value).subscribe({
-      next: (res) => {
+      next: () => {
         this.loading = false;
-        this.message = res.message;
-        this.devToken = res.reset_token ?? '';
+        this.message = FORGOT_PASSWORD_CONFIRMATION;
       },
       error: () => {
         this.loading = false;

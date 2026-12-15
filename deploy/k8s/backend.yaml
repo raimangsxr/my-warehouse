@@ -80,6 +80,48 @@ spec:
                 configMapKeyRef:
                   name: my-warehouse-config
                   key: CORS_ORIGINS
+            - name: SYSTEM_SMTP_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: my-warehouse-config
+                  key: SYSTEM_SMTP_HOST
+                  optional: true
+            - name: SYSTEM_SMTP_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: my-warehouse-config
+                  key: SYSTEM_SMTP_PORT
+                  optional: true
+            - name: SYSTEM_SMTP_USERNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: my-warehouse-config
+                  key: SYSTEM_SMTP_USERNAME
+                  optional: true
+            - name: SYSTEM_SMTP_ENCRYPTION
+              valueFrom:
+                configMapKeyRef:
+                  name: my-warehouse-config
+                  key: SYSTEM_SMTP_ENCRYPTION
+                  optional: true
+            - name: SYSTEM_SMTP_FROM_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: my-warehouse-config
+                  key: SYSTEM_SMTP_FROM_ADDRESS
+                  optional: true
+            - name: SYSTEM_SMTP_FROM_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: my-warehouse-config
+                  key: SYSTEM_SMTP_FROM_NAME
+                  optional: true
+            - name: SYSTEM_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: my-warehouse-secrets
+                  key: SYSTEM_SMTP_PASSWORD
+                  optional: true
           readinessProbe:
             httpGet:
               path: /health
