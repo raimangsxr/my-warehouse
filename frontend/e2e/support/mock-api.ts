@@ -191,6 +191,8 @@ export class MockApi {
     for (const entry of this.batches) this.refreshBatch(entry);
   }
 
+  /** Like a warehouse without an AI key: starting a batch turns its uploaded photos into errors. */
+  aiUnconfigured = false;
   smtp: Record<string, SMTPSettings> = {};
   llm: Record<string, LLMSettings> = {};
   readonly pushed: PushedCommand[] = [];
@@ -211,7 +213,6 @@ export class MockApi {
 
   async attach(page: Page): Promise<void> {
     await page.route(/\/api\//, (route) => this.handle(route));
-    await page.route(/api\.qrserver\.com/, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
     await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.fulfill({ status: 200, body: '' }));
   }
 
@@ -553,7 +554,10 @@ export class MockApi {
       }
       if (action === 'start' && method === 'POST') {
         for (const entry of this.draftsOf(target.id)) {
-          if (entry.status === 'uploaded' || (body?.retry_errors && entry.status === 'error')) {
+          if (this.aiUnconfigured && entry.status === 'uploaded') {
+            entry.status = 'error';
+            entry.error_message = 'No hay API key de IA configurada para procesar el lote.';
+          } else if (entry.status === 'uploaded' || (body?.retry_errors && entry.status === 'error')) {
             entry.status = 'ready';
             entry.name = entry.name ?? 'Objeto detectado';
             entry.error_message = null;

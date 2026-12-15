@@ -52,7 +52,7 @@ test.describe('Shell y navegación', () => {
   test('un Administrador ve inventario, historial y administración, con la entrada activa marcada', async ({ page, api, loginAs }, testInfo) => {
     void api;
     await loginAs('ana');
-    await visit(page, testInfo, '/app/boxes', 'Listado jerárquico');
+    await visit(page, testInfo, '/app/boxes', /3 artículos · 1 subcaja · GAR1/);
     const active = isMobileProject(testInfo) ? tabbar(page) : sidebar(page);
     await expect(active.getByRole('link', { name: 'Cajas' })).toHaveAttribute('aria-current', 'page');
     await expect(active.getByRole('link', { name: 'Inicio' })).not.toHaveAttribute('aria-current', 'page');
@@ -72,9 +72,9 @@ test.describe('Shell y navegación', () => {
     await loginAs('ana');
     await page.goto('/app/home');
     for (const [label, url, heading] of [
-      ['Cajas', /\/app\/boxes$/, 'Árbol de cajas'],
+      ['Cajas', /\/app\/boxes$/, 'Cajas'],
       ['Lotes', /\/app\/batches$/, 'Lotes'],
-      ['Escanear', /\/app\/scan$/, 'Escáner QR'],
+      ['Escanear', /\/app\/scan$/, 'Escanear'],
       ['Papelera', /\/app\/trash$/, 'Papelera'],
       ['Actividad', /\/app\/activity$/, 'Actividad'],
       ['Miembros', /\/app\/members$/, 'Miembros y roles'],
@@ -181,7 +181,7 @@ test.describe('Shell y navegación', () => {
     await expectNoHorizontalOverflow(page, testInfo, '/app/more');
     await tabbar(page).getByRole('link', { name: 'Escanear' }).click();
     await expect(page).toHaveURL(/\/app\/scan$/);
-    await expect(page.getByRole('heading', { name: 'Escáner QR', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Escanear', level: 1 })).toBeVisible();
   });
 
   test('en escritorio /app/more vuelve a Inicio', async ({ page, api, loginAs }, testInfo) => {

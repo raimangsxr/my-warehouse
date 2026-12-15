@@ -1,680 +1,736 @@
-import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnDestroy, OnInit, inject } from '@angular/core';
-import { FormBuilder, FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
-import { MatButtonToggleModule } from '@angular/material/button-toggle';
-import { MatCardModule } from '@angular/material/card';
-import { MatChipsModule } from '@angular/material/chips';
-import { MatFormFieldModule } from '@angular/material/form-field';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Router, RouterLink } from '@angular/router';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
-import { MatInputModule } from '@angular/material/input';
-import { MatTooltipModule } from '@angular/material/tooltip';
-import { EMPTY, of, Subject, timer } from 'rxjs';
-import { catchError, distinctUntilChanged, switchMap, takeUntil, tap } from 'rxjs/operators';
+import { EMPTY, Subject, of, timer } from 'rxjs';
+import { catchError, switchMap, tap } from 'rxjs/operators';
 
+import { BoxOption, BoxPickerService } from '../inventory/box-picker';
 import { ItemCardComponent } from '../inventory/item-card.component';
-import { ItemDetailPreviewComponent } from '../inventory/item-detail-preview.component';
 import { ItemListComponent } from '../inventory/item-list.component';
+import { ItemRowComponent } from '../inventory/item-row.component';
+import { PhotoPreviewComponent, PhotoPreviewController } from '../inventory/photo-preview';
 import { Box, BoxItem, BoxService } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
+import { ItemActionsService } from '../services/item-actions.service';
 import { ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
-import { ItemActionsService } from '../services/item-actions.service';
+import { isConnectivityFailure } from '../services/offline-error';
 import { SettingsService } from '../services/settings.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { MwButtonDirective } from '../ui/button.directive';
 import { ConfirmDialogService } from '../ui/confirm-dialog';
+import { MwEmptyStateComponent } from '../ui/empty-state.component';
+import { BoxParentDialogService } from './box-parent-dialog';
+import { BoxForest, EMPTY_FOREST } from './box-tree';
 
 type DetailViewMode = 'cards' | 'list';
+export const BOX_VIEW_MODE_KEY = 'box_detail_view_mode';
+const PHONE_QUERY = '(max-width: 599.98px)';
+const SEARCH_DEBOUNCE_MS = 300;
 
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function readViewMode(): DetailViewMode {
+  const saved = localStorage.getItem(BOX_VIEW_MODE_KEY);
+  return saved === 'list' ? 'list' : 'cards';
+}
+
+/** Where an item is relative to the box being viewed: «Directamente aquí» or the sub-box path. */
+export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path_ids'>, boxId: string): string {
+  if (item.box_id === boxId) return 'Directamente aquí';
+  const index = item.box_path_ids.indexOf(boxId);
+  const below = index >= 0 ? item.box_path.slice(index + 1) : item.box_path.slice(-1);
+  return below.join(' › ') || 'Directamente aquí';
+}
+
+/**
+ * Detail of one box inside the explorer: breadcrumbs, labelled actions (Añadir artículo, Nuevo lote
+ * en esta caja, Imprimir etiqueta QR, Mover, Renombrar, Papelera), sub-box tiles and the items of the
+ * whole subtree with their description and where they are, with a recursive search.
+ */
 @Component({
   selector: 'app-box-detail',
   standalone: true,
   imports: [
-    CommonModule,
-    FormsModule,
-    ReactiveFormsModule,
     RouterLink,
-    MatCardModule,
-    MatFormFieldModule,
-    MatInputModule,
-    MatButtonModule,
-    MatButtonToggleModule,
     MatIconModule,
-    MatChipsModule,
-    MatTooltipModule,
+    MwButtonDirective,
+    MwEmptyStateComponent,
     ItemCardComponent,
-    ItemDetailPreviewComponent,
-    ItemListComponent
+    ItemListComponent,
+    ItemRowComponent,
+    PhotoPreviewComponent,
   ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(window:keydown.escape)': 'onEscape()' },
   template: `
-    <div class="app-page" *ngIf="box">
-      <header class="page-header box-detail-header">
-        <div>
-          <h1 class="page-title">{{ box.name }}</h1>
-          <p class="page-subtitle">Detalle recursivo de contenido y rutas navegables</p>
-        </div>
-        <div class="box-detail-header-actions" role="group" aria-label="Acciones de la caja">
-          <button mat-icon-button type="button" matTooltip="Imprimir etiqueta" aria-label="Imprimir etiqueta" (click)="printLabel()">
-            <mat-icon>print</mat-icon>
-          </button>
-          <button
-            mat-icon-button
-            type="button"
-            [routerLink]="['/app/items/new']"
-            [queryParams]="{ boxId: box.id }"
-            matTooltip="Nuevo elemento"
-            aria-label="Nuevo elemento"
-          >
-            <mat-icon>add</mat-icon>
-          </button>
-          <button
-            mat-icon-button
-            type="button"
-            [routerLink]="['/app/items/from-photo']"
-            [queryParams]="{ boxId: box.id, lockBox: 1 }"
-            matTooltip="Añadir por foto"
-            aria-label="Añadir por foto"
-          >
-            <mat-icon>photo_camera</mat-icon>
-          </button>
-          <button
-            mat-icon-button
-            type="button"
-            [routerLink]="['/app/batches']"
-            [queryParams]="{ boxId: box.id, lockBox: 1 }"
-            matTooltip="Captura masiva"
-            aria-label="Captura masiva"
-          >
-            <mat-icon>collections</mat-icon>
-          </button>
-        </div>
-      </header>
+    @if (box(); as box) {
+      <article class="bd" aria-labelledby="box-title">
+        <nav class="bd__crumbs" aria-label="Ruta">
+          <a routerLink="/app/boxes">Todas las cajas</a>
+          @for (crumb of crumbs(); track crumb.id) {
+            <span aria-hidden="true">›</span>
+            <a [routerLink]="['/app/boxes', crumb.id]">{{ crumb.name }}</a>
+          }
+          <span aria-hidden="true">›</span>
+          <span aria-current="page" class="bd__crumb-current">{{ box.name }}</span>
+        </nav>
 
-      <mat-card class="surface-card">
-        <mat-card-content>
-          <div class="inline-actions">
-            <span class="inline-chip">Código: {{ box.short_code }}</span>
-            <span class="inline-chip">Token QR: {{ box.qr_token }}</span>
+        <header class="bd__header">
+          <span class="bd__icon" aria-hidden="true"><mat-icon>inventory_2</mat-icon></span>
+          <div class="bd__heading">
+            @if (renaming()) {
+              <form class="bd__rename" (submit)="$event.preventDefault(); saveRename()">
+                <label class="bd__rename-field">
+                  <span class="mw-sr-only">Nuevo nombre</span>
+                  <input
+                    #renameInput
+                    class="bd__rename-input"
+                    aria-label="Nuevo nombre"
+                    maxlength="120"
+                    [value]="renameValue()"
+                    (input)="renameValue.set($any($event.target).value)"
+                    (keydown.escape)="$event.stopPropagation(); cancelRename()"
+                  />
+                </label>
+                <button type="submit" mwButton="primary" size="sm" [disabled]="!renameValue().trim()" [loading]="busy()">Guardar</button>
+                <button type="button" mwButton="ghost" size="sm" (click)="cancelRename()">Cancelar</button>
+              </form>
+            } @else {
+              <h1 id="box-title" class="bd__title">{{ box.name }}</h1>
+            }
+            <p class="bd__meta">
+              <span>Código: <strong>{{ box.short_code }}</strong></span>
+              @if (box.physical_location) {
+                <span>Ubicación: <strong>{{ box.physical_location }}</strong></span>
+              }
+              <span>{{ summary() }}</span>
+              @if (box.is_inbound) {
+                <span class="bd__inbound">Caja de entrada</span>
+              }
+            </p>
+            @if (box.description) {
+              <p class="bd__description">{{ box.description }}</p>
+            }
+            <p class="bd__token">Token QR: {{ box.qr_token }}</p>
           </div>
+        </header>
 
-          <div [formGroup]="searchForm" class="form-row mt-10">
-            <mat-form-field class="grow">
-              <mat-label>Buscar dentro de esta caja</mat-label>
-              <mat-icon matPrefix>search</mat-icon>
-              <input matInput formControlName="q" />
-            </mat-form-field>
-            <div class="inline-actions">
-              <button mat-stroked-button type="button" (click)="clearSearch()">Limpiar</button>
-            </div>
-          </div>
-        </mat-card-content>
-      </mat-card>
+        <div class="bd__actions" role="group" aria-label="Acciones de la caja">
+          <a mwButton="primary" [routerLink]="['/app/items/new']" [queryParams]="{ boxId: box.id }">
+            <mat-icon aria-hidden="true">add</mat-icon>Añadir artículo
+          </a>
+          <a mwButton="secondary" [routerLink]="['/app/batches']" [queryParams]="{ boxId: box.id, lockBox: 1 }">
+            <mat-icon aria-hidden="true">collections</mat-icon>Nuevo lote en esta caja
+          </a>
+          <button type="button" mwButton="secondary" (click)="printLabel(box)">
+            <mat-icon aria-hidden="true">qr_code_2</mat-icon>Imprimir etiqueta QR
+          </button>
+          <button type="button" mwButton="secondary" [disabled]="box.is_inbound || busy()" (click)="moveBox(box)">
+            <mat-icon aria-hidden="true">drive_file_move</mat-icon>Mover
+          </button>
+          <button #renameButton type="button" mwButton="secondary" [disabled]="busy()" (click)="startRename(box)">
+            <mat-icon aria-hidden="true">edit</mat-icon>Renombrar
+          </button>
+          <button
+            type="button"
+            mwButton="danger"
+            [disabled]="box.is_inbound || busy()"
+            [attr.title]="box.is_inbound ? 'La caja de entrada no se puede enviar a la papelera' : null"
+            (click)="trashBox(box)"
+          >
+            <mat-icon aria-hidden="true">delete</mat-icon>Papelera
+          </button>
+        </div>
 
-      <mat-card class="surface-card">
-        <mat-card-content>
-          <section class="results-toolbar" aria-label="Preferencias de visualización de resultados">
-            <div>
-              <p class="results-title">Artículos en subárbol</p>
-              <p class="results-count">{{ items.length }} resultados</p>
-            </div>
-            <mat-button-toggle-group
-              *ngIf="!isMobileView"
-              [ngModel]="viewMode"
-              (ngModelChange)="setViewMode($event)"
-              [ngModelOptions]="{ standalone: true }"
-              aria-label="Vista de resultados"
-              class="view-toggle"
-            >
-              <mat-button-toggle value="cards">
-                <mat-icon>grid_view</mat-icon>
-                Cards
-              </mat-button-toggle>
-              <mat-button-toggle value="list">
-                <mat-icon>table_rows</mat-icon>
-                Lista
-              </mat-button-toggle>
-            </mat-button-toggle-group>
+        @if (children().length) {
+          <section class="bd__section" aria-labelledby="box-children-title">
+            <h2 id="box-children-title" class="bd__section-title">Subcajas</h2>
+            <ul class="bd__tiles">
+              @for (child of children(); track child.box.id) {
+                <li>
+                  <a class="bd__tile" [routerLink]="['/app/boxes', child.box.id]">
+                    <mat-icon aria-hidden="true">inventory_2</mat-icon>
+                    <span class="bd__tile-copy">
+                      <span class="bd__tile-name">{{ child.box.name }}</span>
+                      <span class="bd__tile-meta">{{ itemsLabel(child.total_items_recursive) }} · {{ child.box.short_code }}</span>
+                    </span>
+                    <mat-icon class="bd__tile-chevron" aria-hidden="true">chevron_right</mat-icon>
+                  </a>
+                </li>
+              }
+            </ul>
           </section>
+        }
 
-          <ng-container *ngIf="items.length > 0; else noItems">
-            <div class="cards-grid" *ngIf="effectiveViewMode === 'cards'; else listView">
-              <app-item-card
-                *ngFor="let item of items; trackBy: trackItemById"
-                [item]="item"
-                [isReprocessing]="reprocessingItemIds.has(item.id)"
-                [canReprocess]="isAdministrator()"
-                [enablePhotoPreview]="true"
-                [showPathLinks]="true"
-                [boxPathIds]="item.box_path_ids"
-                (favoriteToggle)="toggleFavorite(item)"
-                (stockAdjust)="adjustStock(item, $event)"
-                (reprocess)="reprocessItemTags(item)"
-                (deleteItem)="deleteItem(item)"
-                (avatarMouseEnter)="onAvatarMouseEnter(item, $event)"
-                (avatarMouseLeave)="onAvatarMouseLeave()"
-                (avatarClick)="onAvatarClick(item, $event)"
-              ></app-item-card>
+        <section class="bd__section" aria-labelledby="box-items-title">
+          <div class="bd__items-head">
+            <div>
+              <h2 id="box-items-title" class="bd__section-title">Artículos aquí y en subcajas</h2>
+              <p class="bd__count" aria-live="polite">{{ items().length }} resultados</p>
             </div>
+            @if (!phone()) {
+              <div class="bd__view" role="radiogroup" aria-label="Vista de resultados">
+                <button type="button" role="radio" class="bd__view-btn" [attr.aria-checked]="viewMode() === 'cards'" (click)="setViewMode('cards')">
+                  <mat-icon aria-hidden="true">grid_view</mat-icon><span>Tarjetas</span>
+                </button>
+                <button type="button" role="radio" class="bd__view-btn" [attr.aria-checked]="viewMode() === 'list'" (click)="setViewMode('list')">
+                  <mat-icon aria-hidden="true">table_rows</mat-icon><span>Lista</span>
+                </button>
+              </div>
+            }
+          </div>
 
-            <ng-template #listView>
-              <app-item-list
-                [items]="items"
-                [reprocessingItemIds]="reprocessingItemIds"
-                [canReprocess]="isAdministrator()"
-                [enablePhotoPreview]="true"
-                [showPathLinks]="true"
-                [boxPathIdsByItemId]="boxPathIdsByItemId"
-                (favoriteToggle)="toggleFavorite($event)"
-                (stockAdjust)="adjustStock($event.item, $event.delta)"
-                (reprocess)="reprocessItemTags($event)"
-                (deleteItem)="deleteItem($event)"
-                (avatarMouseEnter)="onAvatarMouseEnter($event.item, $event.event)"
-                (avatarMouseLeave)="onAvatarMouseLeave()"
-                (avatarClick)="onAvatarClick($event.item, $event.event)"
-              ></app-item-list>
-            </ng-template>
-          </ng-container>
+          <div class="bd__search">
+            <mat-icon aria-hidden="true">search</mat-icon>
+            <input
+              type="search"
+              aria-label="Buscar dentro de esta caja"
+              placeholder="Buscar dentro de esta caja"
+              autocomplete="off"
+              [value]="q()"
+              (input)="setQuery($any($event.target).value)"
+            />
+            @if (q()) {
+              <button type="button" class="bd__search-clear" aria-label="Limpiar búsqueda" (click)="setQuery('', true)"><mat-icon aria-hidden="true">close</mat-icon></button>
+            }
+          </div>
 
-          <ng-template #noItems>
-            <div class="empty-state">No hay artículos para mostrar en esta caja.</div>
-          </ng-template>
-        </mat-card-content>
-      </mat-card>
+          @if (items().length === 0) {
+            @if (itemsLoaded()) {
+              <mw-empty-state
+                icon="inventory_2"
+                [title]="q() ? 'Ningún artículo coincide con la búsqueda' : 'No hay artículos para mostrar en esta caja.'"
+                [description]="q() ? 'Prueba con otras palabras.' : 'Añade uno o crea un lote de fotos en esta caja.'"
+              />
+            }
+          } @else if (phone()) {
+            <ul class="bd__rows" aria-label="Artículos de la caja">
+              @for (item of items(); track item.id) {
+                <li>
+                  <app-item-row
+                    [item]="item"
+                    [showDescription]="true"
+                    [where]="whereOf(item)"
+                    [revealed]="revealedRowId() === item.id"
+                    (open)="openItem(item)"
+                    (favoriteToggle)="toggleFavorite(item)"
+                    (stockAdjust)="adjustStock(item, $event)"
+                    (move)="moveItem(item)"
+                    (trash)="trashItem(item)"
+                    (revealChange)="revealedRowId.set($event ? item.id : null)"
+                    (photoClick)="preview.onPhotoActivate(item, $event)"
+                  />
+                </li>
+              }
+            </ul>
+          } @else if (viewMode() === 'list') {
+            <app-item-list
+              [items]="items()"
+              [showEmptyDescription]="true"
+              [whereByItemId]="whereByItemId()"
+              [reprocessingItemIds]="reprocessingIds()"
+              [canReprocess]="isAdministrator()"
+              [enablePhotoPreview]="true"
+              [showPathLinks]="true"
+              [boxPathIdsByItemId]="pathIdsByItemId()"
+              (favoriteToggle)="toggleFavorite($event)"
+              (stockAdjust)="adjustStock($event.item, $event.delta)"
+              (reprocess)="reprocessTags($event)"
+              (deleteItem)="trashItem($event)"
+              (avatarMouseEnter)="preview.onPhotoEnter($event.item, $event.event)"
+              (avatarMouseLeave)="preview.onPhotoLeave()"
+              (avatarClick)="preview.onPhotoActivate($event.item, $event.event)"
+            />
+          } @else {
+            <div class="bd__grid">
+              @for (item of items(); track item.id) {
+                <app-item-card
+                  [item]="item"
+                  [showEmptyDescription]="true"
+                  [where]="whereOf(item)"
+                  [isReprocessing]="reprocessingIds().has(item.id)"
+                  [canReprocess]="isAdministrator()"
+                  [enablePhotoPreview]="true"
+                  [showPathLinks]="true"
+                  [boxPathIds]="item.box_path_ids"
+                  (favoriteToggle)="toggleFavorite(item)"
+                  (stockAdjust)="adjustStock(item, $event)"
+                  (reprocess)="reprocessTags(item)"
+                  (deleteItem)="trashItem(item)"
+                  (avatarMouseEnter)="preview.onPhotoEnter(item, $event)"
+                  (avatarMouseLeave)="preview.onPhotoLeave()"
+                  (avatarClick)="preview.onPhotoActivate(item, $event)"
+                />
+              }
+            </div>
+          }
+        </section>
 
-      <div
-        class="avatar-preview-backdrop"
-        *ngIf="avatarPreviewItem && avatarPreviewPinned"
-        (click)="closeAvatarPreview(true)"
-      ></div>
-      <aside
-        class="avatar-preview-panel"
-        *ngIf="avatarPreviewItem as previewItem"
-        [ngStyle]="avatarPreviewStyle"
-        [class.avatar-preview-pinned]="avatarPreviewPinned"
-        [class.avatar-preview-modal]="avatarPreviewModal"
-        (mouseenter)="onPreviewMouseEnter()"
-        (mouseleave)="onPreviewMouseLeave()"
-        (click)="$event.stopPropagation()"
-      >
-        <app-item-detail-preview
-          [item]="previewItem"
-          [isModal]="avatarPreviewModal"
-          (close)="closeAvatarPreview(true)"
-        ></app-item-detail-preview>
-      </aside>
-    </div>
+        <app-photo-preview [controller]="preview" />
+      </article>
+    } @else {
+      <div class="bd__loading" role="status" aria-label="Cargando caja"></div>
+    }
   `,
   styles: [
     `
-      .box-detail-header {
-        align-items: flex-start;
+      :host { display: block; min-width: 0; }
+      .bd { display: grid; gap: var(--mw-space-5); min-width: 0; color: var(--mw-color-ink-2); }
+      .bd__crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mw-space-1); font-size: var(--mw-font-size-sm); color: var(--mw-color-subtle); }
+      .bd__crumbs a { color: var(--mw-color-accent-strong); text-decoration: none; border-radius: var(--mw-radius-sm); }
+      .bd__crumbs a:hover { text-decoration: underline; }
+      .bd__crumbs a:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: 2px; }
+      .bd__crumb-current { color: var(--mw-color-ink-2); font-weight: var(--mw-font-weight-medium); overflow-wrap: anywhere; }
+      .bd__header { display: flex; align-items: flex-start; gap: var(--mw-space-3); min-width: 0; }
+      .bd__icon {
+        display: grid; flex: none; place-items: center; width: 48px; height: 48px; border-radius: var(--mw-radius-lg);
+        background: var(--mw-color-accent-tint); color: var(--mw-color-accent-strong);
       }
-
-      .box-detail-header-actions {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        border: 1px solid var(--border-soft);
-        border-radius: 999px;
-        padding: 2px;
-        background: linear-gradient(180deg, #ffffff 0%, #f7f9fd 100%);
+      .bd__heading { display: grid; gap: var(--mw-space-1); min-width: 0; flex: 1; }
+      .bd__title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-2xl); line-height: var(--mw-line-height-tight); overflow-wrap: anywhere; }
+      .bd__rename { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mw-space-2); }
+      .bd__rename-field { flex: 1 1 220px; min-width: 0; }
+      .bd__rename-input {
+        box-sizing: border-box; width: 100%; min-height: var(--mw-touch-target); padding: 0 var(--mw-space-3); border: 1px solid var(--mw-color-accent);
+        border-radius: var(--mw-radius-md); color: var(--mw-color-ink); font: var(--mw-font-weight-semibold) var(--mw-font-size-xl) / 1.2 var(--mw-font-family);
+        box-shadow: 0 0 0 3px var(--mw-color-accent-soft); outline: none;
       }
-
-      .box-detail-header-actions .mat-mdc-icon-button {
-        color: #334155;
+      .bd__meta { display: flex; flex-wrap: wrap; gap: var(--mw-space-1) var(--mw-space-4); margin: 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .bd__meta strong { color: var(--mw-color-ink-2); font-weight: var(--mw-font-weight-semibold); }
+      .bd__inbound {
+        padding: 0 var(--mw-space-2); border-radius: var(--mw-radius-pill); background: var(--mw-color-warning-tint);
+        color: var(--mw-color-warning); font-weight: var(--mw-font-weight-semibold);
       }
+      .bd__description { margin: 0; color: var(--mw-color-ink-2); font-size: var(--mw-font-size-md); overflow-wrap: anywhere; }
+      .bd__token { margin: 0; color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); overflow-wrap: anywhere; }
+      .bd__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
+      .bd__actions .mat-icon { width: 18px; height: 18px; font-size: 18px; }
 
-      .results-toolbar {
-        margin-bottom: 10px;
-        padding: 10px 2px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
+      .bd__section { display: grid; gap: var(--mw-space-3); min-width: 0; }
+      .bd__section-title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-lg); }
+      .bd__tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--mw-space-2); margin: 0; padding: 0; list-style: none; }
+      .bd__tile {
+        display: flex; align-items: center; gap: var(--mw-space-3); min-height: 56px; padding: var(--mw-space-2) var(--mw-space-3);
+        border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-md); background: var(--mw-color-surface);
+        color: inherit; text-decoration: none;
       }
+      .bd__tile:hover { border-color: var(--mw-color-accent); background: var(--mw-color-accent-tint); }
+      .bd__tile:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: 2px; }
+      .bd__tile > .mat-icon:first-child { color: var(--mw-color-accent-strong); }
+      .bd__tile-copy { display: grid; flex: 1; min-width: 0; }
+      .bd__tile-name { color: var(--mw-color-ink); font-weight: var(--mw-font-weight-medium); overflow-wrap: anywhere; }
+      .bd__tile-meta { color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); }
+      .bd__tile-chevron { color: var(--mw-color-subtle); }
 
-      .results-title {
-        margin: 0;
-        font-size: 0.93rem;
-        font-weight: 600;
-        color: var(--text-1);
+      .bd__items-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--mw-space-3); }
+      .bd__count { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .bd__view { display: inline-flex; padding: 2px; border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-md); background: var(--mw-color-surface); }
+      .bd__view-btn {
+        display: inline-flex; align-items: center; gap: var(--mw-space-1); min-height: 36px; padding: 0 var(--mw-space-3); border: 0;
+        border-radius: var(--mw-radius-sm); background: transparent; color: var(--mw-color-muted);
+        font: var(--mw-font-weight-medium) var(--mw-font-size-sm) / 1 var(--mw-font-family); cursor: pointer;
       }
-
-      .results-count {
-        margin: 2px 0 0;
-        color: var(--text-2);
-        font-size: 0.83rem;
+      .bd__view-btn .mat-icon { width: 18px; height: 18px; font-size: 18px; }
+      .bd__view-btn[aria-checked='true'] { background: var(--mw-color-accent-tint); color: var(--mw-color-accent-strong); }
+      .bd__search {
+        display: flex; align-items: center; gap: var(--mw-space-2); min-width: 0; padding: 0 var(--mw-space-3);
+        border: 1px solid var(--mw-color-border-strong); border-radius: var(--mw-radius-md); background: var(--mw-color-surface); color: var(--mw-color-muted);
       }
-
-      .view-toggle {
-        border-radius: 10px;
+      .bd__search:focus-within { border-color: var(--mw-color-accent); box-shadow: 0 0 0 3px var(--mw-color-accent-soft); }
+      .bd__search input {
+        flex: 1; min-width: 0; min-height: var(--mw-touch-target); border: 0; outline: none; background: transparent;
+        color: var(--mw-color-ink); font: var(--mw-font-weight-regular) var(--mw-font-size-md) / 1.2 var(--mw-font-family);
       }
+      .bd__search-clear { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: var(--mw-radius-pill); background: transparent; color: var(--mw-color-muted); cursor: pointer; }
+      .bd__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--mw-space-3); }
+      .bd__rows { display: grid; margin: 0 calc(var(--mw-space-4) * -1); padding: 0; list-style: none; border-top: 1px solid var(--mw-color-divider); }
+      .bd__rows li { border-bottom: 1px solid var(--mw-color-divider); }
+      .bd__loading { min-height: 200px; border-radius: var(--mw-radius-lg); background: var(--mw-color-surface-muted); }
 
-      .view-toggle mat-button-toggle {
-        font-size: 0.84rem;
+      @media (max-width: 599.98px) {
+        .bd { gap: var(--mw-space-4); }
+        .bd__icon { display: none; }
+        .bd__title { font-size: var(--mw-font-size-xl); }
+        .bd__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .bd__actions > :first-child { grid-column: 1 / -1; }
+        .bd__actions .mw-btn { justify-content: center; min-width: 0; padding-inline: var(--mw-space-2); white-space: normal; text-align: center; }
+        .bd__tiles { grid-template-columns: minmax(0, 1fr); }
       }
-
-      .cards-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-        gap: 10px;
-      }
-
-      .avatar-preview-backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(14, 23, 38, 0.18);
-        z-index: 1200;
-      }
-
-      .avatar-preview-panel {
-        position: fixed;
-        background: #ffffff;
-        border: 1px solid rgba(191, 201, 219, 0.9);
-        border-radius: 14px;
-        padding: 10px;
-        box-shadow: 0 18px 38px rgba(15, 23, 42, 0.22);
-        z-index: 1201;
-        display: flex;
-        flex-direction: column;
-      }
-
-      .avatar-preview-modal {
-        left: 50% !important;
-        top: 50% !important;
-        transform: translate(-50%, -50%);
-        width: min(92vw, 960px) !important;
-        height: min(88vh, 900px) !important;
-        max-width: calc(100vw - 24px);
-        max-height: calc(100vh - 24px);
-        padding: 12px;
-      }
-
-      @media (max-width: 900px) {
-        .cards-grid {
-          grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-        }
-      }
-
-      @media (max-width: 640px) {
-        .box-detail-header {
-          gap: 10px;
-        }
-
-        .box-detail-header-actions {
-          width: 100%;
-          display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          border-radius: 12px;
-          gap: 8px;
-          padding: 8px;
-        }
-
-        .box-detail-header-actions .mat-mdc-icon-button {
-          width: 100% !important;
-          border-radius: 10px;
-          border: 1px solid var(--border-soft);
-          background: #fff;
-        }
-
-        .cards-grid {
-          grid-template-columns: 1fr;
-          gap: 8px;
-        }
-
-      }
-    `
-  ]
+    `,
+  ],
 })
-export class BoxDetailComponent implements OnInit, OnDestroy {
-  readonly isAdministrator = this.warehouseService.isSelectedWarehouseAdministrator;
-  readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
-  private readonly viewModeStorageKey = 'box_detail_view_mode';
-  private readonly destroy$ = new Subject<void>();
-  private readonly itemLoadRequests$ = new Subject<boolean>();
-
-  box: Box | null = null;
-  items: BoxItem[] = [];
-  reprocessingItemIds = new Set<string>();
-  boxPathIdsByItemId: Record<string, string[]> = {};
-  viewMode: DetailViewMode = 'cards';
-  isMobileView = isNarrowViewport();
-
-  avatarPreviewItem: BoxItem | null = null;
-  avatarPreviewPinned = false;
-  avatarPreviewModal = false;
-  avatarPreviewStyle: Record<string, string> = {};
-  private avatarPreviewHovering = false;
-
-  readonly searchForm = this.fb.nonNullable.group({
-    q: ''
-  });
-
+export class BoxDetailComponent {
+  private readonly boxService = inject(BoxService);
+  private readonly itemService = inject(ItemService);
+  private readonly settingsService = inject(SettingsService);
+  private readonly labelPrint = inject(BoxLabelPrintService);
+  private readonly warehouseService = inject(WarehouseService);
+  private readonly notificationService = inject(NotificationService);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly itemActions = inject(ItemActionsService);
+  private readonly boxPicker = inject(BoxPickerService);
+  private readonly parentDialog = inject(BoxParentDialogService);
+  private readonly dialog = inject(MatDialog);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
 
-  constructor(
-    private readonly fb: FormBuilder,
-    private readonly route: ActivatedRoute,
-    private readonly router: Router,
-    private readonly boxService: BoxService,
-    private readonly itemService: ItemService,
-    private readonly settingsService: SettingsService,
-    private readonly boxLabelPrintService: BoxLabelPrintService,
-    private readonly warehouseService: WarehouseService,
-    private readonly notificationService: NotificationService
-  ) {}
+  readonly boxId = input.required<string>();
+  readonly forest = input<BoxForest>(EMPTY_FOREST);
+  /** The tree changed (rename, move, trash or item moves): the explorer reloads it. */
+  readonly treeChanged = output<void>();
 
-  ngOnInit(): void {
-    const boxId = this.route.snapshot.paramMap.get('id');
-    if (!this.selectedWarehouseId || !boxId) {
-      this.router.navigateByUrl('/app/boxes');
-      return;
-    }
+  readonly isAdministrator = this.warehouseService.isSelectedWarehouseAdministrator;
+  readonly box = signal<Box | null>(null);
+  readonly items = signal<BoxItem[]>([]);
+  readonly itemsLoaded = signal(false);
+  readonly q = signal('');
+  readonly viewMode = signal<DetailViewMode>(readViewMode());
+  readonly phone = signal(false);
+  readonly busy = signal(false);
+  readonly renaming = signal(false);
+  readonly renameValue = signal('');
+  readonly reprocessingIds = signal<ReadonlySet<string>>(new Set());
+  readonly revealedRowId = signal<string | null>(null);
+  readonly preview = new PhotoPreviewController();
+  private readonly renameInput = viewChild<ElementRef<HTMLInputElement>>('renameInput');
+  private readonly renameButton = viewChild<ElementRef<HTMLButtonElement>>('renameButton');
 
-    this.viewMode = this.readStoredViewMode();
-    this.syncViewportState();
-    this.itemLoadRequests$
+  private readonly itemLoads = new Subject<{ debounced: boolean }>();
+
+  readonly node = computed(() => this.forest().byId.get(this.boxId()) ?? null);
+  readonly children = computed(() => this.node()?.children ?? []);
+  /** Ancestors of the box, from the tree; empty until it loads. */
+  readonly crumbs = computed(() => {
+    const node = this.node();
+    if (!node) return [];
+    return node.path_ids.slice(0, -1).map((id, index) => ({ id, name: node.path_names[index] }));
+  });
+  readonly summary = computed(() => {
+    const node = this.node();
+    const subBoxes = node ? node.children.length : 0;
+    return `${plural(subBoxes, 'subcaja', 'subcajas')} · ${plural(node?.total_items_recursive ?? this.items().length, 'artículo', 'artículos')}`;
+  });
+  readonly whereByItemId = computed(() => {
+    const boxId = this.boxId();
+    return Object.fromEntries(this.items().map((item) => [item.id, whereInBox(item, boxId)]));
+  });
+  readonly pathIdsByItemId = computed(() => Object.fromEntries(this.items().map((item) => [item.id, item.box_path_ids])));
+
+  constructor() {
+    inject(BreakpointObserver)
+      .observe(PHONE_QUERY)
+      .pipe(takeUntilDestroyed())
+      .subscribe((result) => this.phone.set(result.matches));
+
+    this.itemLoads
       .pipe(
-        switchMap((debounced) => {
-          return (debounced ? timer(300) : of(0)).pipe(
+        switchMap(({ debounced }) =>
+          (debounced ? timer(SEARCH_DEBOUNCE_MS) : of(0)).pipe(
             switchMap(() => {
-              if (!this.selectedWarehouseId || !this.box) {
-                return EMPTY;
-              }
-              const q = this.searchForm.controls.q.value.trim();
-              return this.boxService.listRecursiveItems(this.selectedWarehouseId, this.box.id, q).pipe(
+              const warehouseId = this.warehouseService.getSelectedWarehouseId();
+              const box = this.box();
+              if (!warehouseId || !box) return EMPTY;
+              return this.boxService.listRecursiveItems(warehouseId, box.id, this.q().trim()).pipe(
                 tap((items) => {
-                  this.items = items;
-                  this.boxPathIdsByItemId = items.reduce((acc, item) => {
-                    acc[item.id] = item.box_path_ids;
-                    return acc;
-                  }, {} as Record<string, string[]>);
+                  this.items.set(items);
+                  this.itemsLoaded.set(true);
                 }),
                 catchError(() => {
                   this.notificationService.error('No se pudieron cargar los artículos de la caja.');
                   return EMPTY;
-                })
+                }),
               );
-            })
-          );
-        }),
-        takeUntil(this.destroy$)
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
       )
       .subscribe();
 
-    this.boxService.get(this.selectedWarehouseId, boxId).subscribe({
-      next: (box) => {
-        this.box = box;
-        this.loadItems();
-      },
-      error: () => {
-        this.notificationService.error('No se pudo cargar la caja.');
-        this.router.navigateByUrl('/app/boxes');
-      }
+    // A new box id (tree, breadcrumbs, sub-box tiles, path links) loads that box in place.
+    effect(() => {
+      const boxId = this.boxId();
+      untracked(() => this.loadBox(boxId));
     });
 
-    this.searchForm.controls.q.valueChanges
-      .pipe(distinctUntilChanged(), takeUntil(this.destroy$))
-      .subscribe(() => this.queueItemLoad(true));
+    this.itemActions.restored$.pipe(takeUntilDestroyed()).subscribe(() => this.reloadItems());
   }
 
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
+  itemsLabel(count: number): string {
+    return plural(count, 'artículo', 'artículos');
   }
 
-  @HostListener('window:keydown.escape')
-  onEscClosePreview(): void {
-    this.closeAvatarPreview(true);
+  whereOf(item: BoxItem): string {
+    return this.whereByItemId()[item.id] ?? whereInBox(item, this.boxId());
   }
 
-  @HostListener('window:resize')
-  onViewportResize(): void {
-    this.syncViewportState();
+  onEscape(): void {
+    if (this.dialog.openDialogs.length > 0) return;
+    if (this.preview.item()) this.preview.close(true);
   }
 
-  setViewMode(mode: string): void {
-    if (mode !== 'cards' && mode !== 'list') {
+  setViewMode(mode: DetailViewMode): void {
+    this.viewMode.set(mode);
+    localStorage.setItem(BOX_VIEW_MODE_KEY, mode);
+  }
+
+  setQuery(value: string, immediate = false): void {
+    this.q.set(value);
+    this.itemLoads.next({ debounced: !immediate });
+  }
+
+  reloadItems(): void {
+    this.itemLoads.next({ debounced: false });
+  }
+
+  printLabel(box: Box): void {
+    this.labelPrint.printLabel(box);
+  }
+
+  startRename(box: Box): void {
+    this.renameValue.set(box.name);
+    this.renaming.set(true);
+    setTimeout(() => {
+      const input = this.renameInput()?.nativeElement;
+      input?.focus();
+      input?.select();
+    });
+  }
+
+  cancelRename(): void {
+    this.endRename();
+  }
+
+  /** Leaves the inline form and gives focus back to «Renombrar». */
+  private endRename(): void {
+    this.renaming.set(false);
+    setTimeout(() => this.renameButton()?.nativeElement.focus());
+  }
+
+  saveRename(): void {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    const box = this.box();
+    const name = this.renameValue().trim();
+    if (!warehouseId || !box || !name || this.busy()) return;
+    if (name === box.name) {
+      this.endRename();
       return;
     }
-    if (this.isMobileView && mode === 'list') {
+    this.busy.set(true);
+    this.boxService.update(warehouseId, box.id, { name }).subscribe({
+      next: (updated) => {
+        this.busy.set(false);
+        this.box.set(updated);
+        this.endRename();
+        this.notificationService.success('Caja renombrada correctamente.');
+        this.treeChanged.emit();
+      },
+      error: () => {
+        this.busy.set(false);
+        this.notificationService.error('No se pudo actualizar la caja.');
+      },
+    });
+  }
+
+  async moveBox(box: Box): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId || box.is_inbound) return;
+    const result = await this.parentDialog.open({ forest: this.forest(), mode: 'move', boxId: box.id, parentId: box.parent_box_id, boxName: box.name });
+    if (!result) return;
+    this.busy.set(true);
+    this.boxService.move(warehouseId, box.id, result.parentId).subscribe({
+      next: (updated) => {
+        this.busy.set(false);
+        this.box.set(updated);
+        this.notificationService.success('Caja movida correctamente.');
+        this.treeChanged.emit();
+        this.reloadItems();
+      },
+      error: () => {
+        this.busy.set(false);
+        this.notificationService.error('No se pudo mover la caja. Verifica que no se cree un ciclo.');
+      },
+    });
+  }
+
+  /** Sends the box to the trash; with content it confirms first and trashes it all. */
+  async trashBox(box: Box): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId || box.is_inbound || this.busy()) return;
+    const node = this.node();
+    const knownContent = !!node && (node.children.length > 0 || node.total_items_recursive > 0);
+    if (knownContent) {
+      await this.confirmForcedTrash(warehouseId, box);
       return;
     }
-    this.viewMode = mode;
-    localStorage.setItem(this.viewModeStorageKey, mode);
-  }
-
-  get effectiveViewMode(): DetailViewMode {
-    return this.isMobileView ? 'cards' : this.viewMode;
-  }
-
-  loadItems(): void {
-    if (!this.selectedWarehouseId || !this.box) {
-      return;
-    }
-    this.queueItemLoad(false);
-  }
-
-  private queueItemLoad(debounced: boolean): void {
-    this.itemLoadRequests$.next(debounced);
-  }
-
-  clearSearch(): void {
-    this.searchForm.reset({ q: '' }, { emitEvent: false });
-    this.loadItems();
+    this.busy.set(true);
+    this.boxService.delete(warehouseId, box.id, false).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.notificationService.success('Caja enviada a papelera.');
+        this.leaveTrashedBox(box);
+      },
+      error: async (error: unknown) => {
+        this.busy.set(false);
+        // The API answers 400 (or 409) when the box still has content; anything else is a plain failure.
+        const status = (error as { status?: number } | null)?.status;
+        if (isConnectivityFailure(error) || (status !== 400 && status !== 409)) {
+          this.notificationService.error('No se pudo enviar la caja a papelera.');
+          return;
+        }
+        await this.confirmForcedTrash(warehouseId, box);
+      },
+    });
   }
 
   async toggleFavorite(item: BoxItem): Promise<void> {
-    if (!this.selectedWarehouseId) {
-      return;
-    }
-    const updated = await this.itemActions.toggleFavorite(this.selectedWarehouseId, item);
-    if (updated) {
-      this.upsertItem(updated);
-    }
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    const updated = await this.itemActions.toggleFavorite(warehouseId, item);
+    if (updated) this.upsertItem(updated);
   }
 
   async adjustStock(item: BoxItem, delta: 1 | -1): Promise<void> {
-    if (!this.selectedWarehouseId) {
-      return;
-    }
-    const updated = await this.itemActions.adjustStock(this.selectedWarehouseId, item, delta);
-    if (updated) {
-      this.upsertItem(updated);
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    const updated = await this.itemActions.adjustStock(warehouseId, item, delta);
+    if (updated) this.upsertItem(updated);
+  }
+
+  async moveItem(item: BoxItem): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    const boxes: BoxOption[] = this.forest().nodes.map((node) => ({ id: node.box.id, level: node.level, path_label: node.path_label, path_ids: node.path_ids }));
+    const target = await this.boxPicker.pick({ boxes, title: `Mover ${item.name}`, currentBoxId: item.box_id });
+    if (!target) return;
+    if (await this.itemActions.move(warehouseId, [item.id], target)) {
+      this.reloadItems();
+      this.treeChanged.emit();
     }
   }
 
-  async deleteItem(item: BoxItem): Promise<void> {
-    if (!this.selectedWarehouseId) {
-      return;
-    }
-    const warehouseId = this.selectedWarehouseId;
-    if (
-      !(await this.confirmDialog.confirm({
-        title: '¿Enviar el artículo a la papelera?',
-        message: 'Podrás restaurarlo desde la papelera.',
-        itemName: item.name,
-        confirmLabel: 'Enviar a la papelera'
-      }))
-    ) {
-      return;
-    }
-
+  async trashItem(item: BoxItem): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Enviar el artículo a la papelera?',
+      message: 'Podrás restaurarlo desde la papelera.',
+      itemName: item.name,
+      confirmLabel: 'Enviar a la papelera',
+    });
+    if (!confirmed) return;
     this.itemService.delete(warehouseId, item.id).subscribe({
       next: () => {
-        this.items = this.items.filter((current) => current.id !== item.id);
-        delete this.boxPathIdsByItemId[item.id];
+        this.items.update((items) => items.filter((current) => current.id !== item.id));
         this.notificationService.success('Artículo enviado a papelera.');
+        this.treeChanged.emit();
       },
-      error: () => {
-        this.notificationService.error('No se pudo borrar el artículo.');
-      }
+      error: () => this.notificationService.error('No se pudo borrar el artículo.'),
     });
   }
 
-  reprocessItemTags(item: BoxItem): void {
-    if (!this.selectedWarehouseId || this.reprocessingItemIds.has(item.id)) {
-      return;
-    }
-
-    this.reprocessingItemIds = new Set(this.reprocessingItemIds).add(item.id);
-    this.settingsService.reprocessItem(this.selectedWarehouseId, item.id, ['tags']).subscribe({
+  reprocessTags(item: BoxItem): void {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId || this.reprocessingIds().has(item.id)) return;
+    this.reprocessingIds.update((ids) => new Set(ids).add(item.id));
+    const done = () => this.reprocessingIds.update((ids) => new Set([...ids].filter((id) => id !== item.id)));
+    this.settingsService.reprocessItem(warehouseId, item.id, ['tags']).subscribe({
       next: (res) => {
-        this.reprocessingItemIds = new Set([...this.reprocessingItemIds].filter((id) => id !== item.id));
-        this.upsertItem({ ...item, tags: res.tags });
-        this.notificationService.success('Tags reprocesados.');
+        done();
+        this.upsertItem({ id: item.id, tags: res.tags });
+        this.notificationService.success('Etiquetas reprocesadas.');
       },
       error: () => {
-        this.reprocessingItemIds = new Set([...this.reprocessingItemIds].filter((id) => id !== item.id));
+        done();
         this.notificationService.error('No se pudieron reprocesar los tags del artículo.');
-      }
+      },
     });
   }
 
-  onAvatarMouseEnter(item: BoxItem, event: MouseEvent): void {
-    if (!item.photo_url || this.avatarPreviewPinned || isTabletOrMobileViewport() || isCoarsePointerDevice()) {
+  openItem(item: BoxItem): void {
+    void this.router.navigate(['/app/items', item.id, 'view']);
+  }
+
+  private loadBox(boxId: string): void {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) {
+      void this.router.navigateByUrl('/app/boxes');
       return;
     }
-    this.openAvatarPreview(item, event, false);
-  }
-
-  onAvatarMouseLeave(): void {
-    if (this.avatarPreviewPinned) {
-      return;
+    this.renaming.set(false);
+    this.revealedRowId.set(null);
+    this.preview.close(true);
+    if (this.box()?.id !== boxId) {
+      this.box.set(null);
+      this.items.set([]);
+      this.itemsLoaded.set(false);
+      this.q.set('');
     }
-    setTimeout(() => {
-      if (!this.avatarPreviewHovering && !this.avatarPreviewPinned) {
-        this.closeAvatarPreview(false);
-      }
-    }, 70);
+    this.boxService
+      .get(warehouseId, boxId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (box) => {
+          if (box.id !== this.boxId()) return;
+          this.box.set(box);
+          this.reloadItems();
+        },
+        error: () => {
+          if (boxId !== this.boxId()) return;
+          this.notificationService.error('No se pudo cargar la caja.');
+          void this.router.navigateByUrl('/app/boxes');
+        },
+      });
   }
 
-  onAvatarClick(item: BoxItem, event: MouseEvent): void {
-    if (!item.photo_url) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    if (this.avatarPreviewPinned && this.avatarPreviewItem?.id === item.id) {
-      this.closeAvatarPreview(true);
-      return;
-    }
-    this.openAvatarPreview(item, event, true);
+  private async confirmForcedTrash(warehouseId: string, box: Box): Promise<void> {
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Enviar la caja y su contenido a la papelera?',
+      message: 'La caja tiene contenido. Se enviarán a la papelera la caja, sus subcajas y sus artículos.',
+      itemName: box.name,
+      confirmLabel: 'Enviar a la papelera',
+    });
+    if (!confirmed) return;
+    this.busy.set(true);
+    this.boxService.delete(warehouseId, box.id, true).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.notificationService.success('Caja y contenido enviados a papelera.');
+        this.leaveTrashedBox(box);
+      },
+      error: () => {
+        this.busy.set(false);
+        this.notificationService.error('No se pudo enviar la caja a papelera.');
+      },
+    });
   }
 
-  onPreviewMouseEnter(): void {
-    this.avatarPreviewHovering = true;
+  /** After trashing the box, go up to its parent (or the overview) and refresh the tree. */
+  private leaveTrashedBox(box: Box): void {
+    this.treeChanged.emit();
+    void this.router.navigate(box.parent_box_id ? ['/app/boxes', box.parent_box_id] : ['/app/boxes']);
   }
-
-  onPreviewMouseLeave(): void {
-    this.avatarPreviewHovering = false;
-    if (!this.avatarPreviewPinned) {
-      this.closeAvatarPreview(false);
-    }
-  }
-
-  closeAvatarPreview(force: boolean): void {
-    if (!force && this.avatarPreviewPinned) {
-      return;
-    }
-    this.avatarPreviewItem = null;
-    this.avatarPreviewPinned = false;
-    this.avatarPreviewModal = false;
-    this.avatarPreviewStyle = {};
-    this.avatarPreviewHovering = false;
-  }
-
-  printLabel(): void {
-    if (!this.box) {
-      return;
-    }
-    this.boxLabelPrintService.printLabel(this.box);
-  }
-
-  readonly trackItemById = (_index: number, item: BoxItem): string => item.id;
 
   private upsertItem(updated: Partial<BoxItem> & { id: string }): void {
-    this.items = this.items.map((current) => {
-      if (current.id !== updated.id) {
-        return current;
-      }
-      return {
-        ...current,
-        ...updated,
-      };
-    });
+    this.items.update((items) => items.map((current) => (current.id === updated.id ? { ...current, ...updated } : current)));
   }
-
-  private readStoredViewMode(): DetailViewMode {
-    const saved = localStorage.getItem(this.viewModeStorageKey);
-    if (saved === 'cards' || saved === 'list') {
-      return saved;
-    }
-    return 'cards';
-  }
-
-  private syncViewportState(): void {
-    this.isMobileView = isNarrowViewport();
-  }
-
-  private openAvatarPreview(item: BoxItem, event: MouseEvent, pinned: boolean): void {
-    const target = event.currentTarget as HTMLElement | null;
-    if (!target || !item.photo_url) {
-      return;
-    }
-
-    const rect = target.getBoundingClientRect();
-    const margin = 10;
-
-    if (isTabletOrMobileViewport() || this.isMobileView || isCoarsePointerDevice()) {
-      this.avatarPreviewItem = item;
-      this.avatarPreviewPinned = true;
-      this.avatarPreviewModal = true;
-      this.avatarPreviewHovering = false;
-      this.avatarPreviewStyle = {};
-      return;
-    }
-
-    const previewSize = Math.max(360, Math.round((rect.width || 36) * 20));
-    const panelWidth = Math.min(previewSize, window.innerWidth - margin * 2);
-    const panelHeight = Math.min(previewSize, window.innerHeight - margin * 2);
-    const placeRight = rect.right + margin + panelWidth <= window.innerWidth - margin;
-    let left = placeRight ? rect.right + margin : rect.left - panelWidth - margin;
-    left = Math.max(margin, Math.min(left, window.innerWidth - panelWidth - margin));
-    let top = rect.top + rect.height / 2 - panelHeight / 2;
-    top = Math.max(margin, Math.min(top, window.innerHeight - panelHeight - margin));
-
-    this.avatarPreviewItem = item;
-    this.avatarPreviewPinned = pinned;
-    this.avatarPreviewModal = false;
-    this.avatarPreviewHovering = false;
-    this.avatarPreviewStyle = {
-      width: `${panelWidth}px`,
-      height: `${panelHeight}px`,
-      left: `${left}px`,
-      top: `${top}px`
-    };
-  }
-}
-
-function isCoarsePointerDevice(): boolean {
-  return mediaQueryMatches('(hover: none), (pointer: coarse)');
-}
-
-function isNarrowViewport(): boolean {
-  return mediaQueryMatches('(max-width: 700px)');
-}
-
-function isTabletOrMobileViewport(): boolean {
-  return mediaQueryMatches('(max-width: 1024px)');
-}
-
-function mediaQueryMatches(query: string): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia(query).matches;
 }

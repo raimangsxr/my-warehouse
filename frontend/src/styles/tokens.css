@@ -34,6 +34,11 @@
   --mw-color-danger-tint: #fef3f2;
   --mw-color-info: #1a3fa0;
   --mw-color-info-tint: #e8eefc;
+  /* Filled status surfaces (e.g. the batch save bar): ink on fill keeps at least 4.5:1 */
+  --mw-color-success-fill: #067647;
+  --mw-color-on-success-fill: #ffffff;
+  --mw-color-warning-fill: #fbbf24;
+  --mw-color-on-warning-fill: #451a03;
   --mw-color-focus: #2457d6;
   --mw-color-scrim: rgba(17, 24, 39, 0.45);
 

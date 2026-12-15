@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { AfterViewInit, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -119,7 +119,7 @@ import { WarehouseService } from '../services/warehouse.service';
         </mat-card-content>
       </mat-card>
 
-      <mat-card class="surface-card">
+      <mat-card class="surface-card" id="ia">
         <mat-progress-bar *ngIf="llmLoading" mode="indeterminate" />
         <mat-card-content>
           <div class="card-header-row">
@@ -350,7 +350,7 @@ import { WarehouseService } from '../services/warehouse.service';
     `
   ]
 })
-export class SettingsComponent implements OnInit, OnDestroy {
+export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
   readonly geminiModelCatalog: ReadonlyArray<{ id: GeminiModelId; label: string }> = [
     { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
@@ -412,6 +412,13 @@ export class SettingsComponent implements OnInit, OnDestroy {
     private readonly warehouseService: WarehouseService,
     private readonly notificationService: NotificationService
   ) {}
+
+  /** «Configurar IA» (from a batch) links here with #ia: bring the LLM card into view. */
+  ngAfterViewInit(): void {
+    if (typeof window !== 'undefined' && window.location.hash === '#ia') {
+      setTimeout(() => document.getElementById('ia')?.scrollIntoView?.({ block: 'start' }));
+    }
+  }
 
   ngOnInit(): void {
     this.syncOnline = this.syncService.isOnline();

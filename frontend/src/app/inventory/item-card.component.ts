@@ -64,6 +64,11 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
         }
         @if (item().description) {
           <p class="mw-card__description">{{ item().description }}</p>
+        } @else if (showEmptyDescription()) {
+          <p class="mw-card__description mw-card__description--empty">Sin descripción</p>
+        }
+        @if (where()) {
+          <p class="mw-card__where"><mat-icon aria-hidden="true">subdirectory_arrow_right</mat-icon><span>{{ where() }}</span></p>
         }
         <p class="mw-card__path" [class.mw-card__path--inbound]="item().box_is_inbound">
           <mat-icon aria-hidden="true">inventory_2</mat-icon>
@@ -145,6 +150,9 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
         margin: 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm);
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
+      .mw-card__description--empty { color: var(--mw-color-subtle); font-style: italic; }
+      .mw-card__where { display: flex; align-items: flex-start; gap: var(--mw-space-1); margin: 0; color: var(--mw-color-ink-2); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-medium); overflow-wrap: anywhere; }
+      .mw-card__where .mat-icon { flex: none; width: 14px; height: 14px; font-size: 14px; }
       .mw-card__path { display: flex; align-items: flex-start; gap: var(--mw-space-1); margin: 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); overflow-wrap: anywhere; }
       .mw-card__path .mat-icon { flex: none; width: 14px; height: 14px; font-size: 14px; }
       .mw-card__path--inbound { color: var(--mw-color-warning); }
@@ -172,6 +180,10 @@ export class ItemCardComponent {
   readonly enablePhotoPreview = input(false, { transform: booleanAttribute });
   readonly showPathLinks = input(false, { transform: booleanAttribute });
   readonly boxPathIds = input<string[]>([]);
+  /** Shows «Sin descripción» when the item has none (box contents). */
+  readonly showEmptyDescription = input(false, { transform: booleanAttribute });
+  /** Where the item is inside the box being viewed: «Directamente aquí» or the sub-box. */
+  readonly where = input<string | null>(null);
   /** Whether activating the card opens its detail. */
   readonly openable = input(false, { transform: booleanAttribute });
   /** Highlights the card whose detail is open. */

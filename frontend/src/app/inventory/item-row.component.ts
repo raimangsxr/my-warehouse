@@ -65,7 +65,14 @@ export const FAVORITE_THRESHOLD_PX = 80;
             }
             <span class="mw-row__name-text">{{ item().name }}</span>
           </span>
-          <span class="mw-row__path" [class.mw-row__path--inbound]="item().box_is_inbound">{{ item().box_path.join(' › ') }}</span>
+          @if (showDescription()) {
+            <span class="mw-row__description" [class.mw-row__description--empty]="!item().description">{{ item().description || 'Sin descripción' }}</span>
+          }
+          @if (where(); as where) {
+            <span class="mw-row__path">{{ where }}</span>
+          } @else {
+            <span class="mw-row__path" [class.mw-row__path--inbound]="item().box_is_inbound">{{ item().box_path.join(' › ') }}</span>
+          }
         </button>
         <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
       </div>
@@ -115,6 +122,8 @@ export const FAVORITE_THRESHOLD_PX = 80;
       .mw-row__name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .mw-row__fav { flex: none; width: 16px; height: 16px; font-size: 16px; color: var(--mw-color-warning); }
       .mw-row__path { min-width: 0; overflow: hidden; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
+      .mw-row__description { min-width: 0; overflow: hidden; color: var(--mw-color-ink-2); font-size: var(--mw-font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
+      .mw-row__description--empty { color: var(--mw-color-subtle); font-style: italic; }
       .mw-row__path--inbound { color: var(--mw-color-warning); }
       .mw-row mw-quantity-stepper { flex: none; }
       .mw-row button:focus-visible, .mw-row input:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: -2px; }
@@ -132,6 +141,10 @@ export class ItemRowComponent implements OnDestroy {
   readonly isSelected = input(false, { transform: booleanAttribute });
   /** Whether this row shows its Mover and Papelera actions (only one row at a time). */
   readonly revealed = input(false, { transform: booleanAttribute });
+  /** Shows the description line, «Sin descripción» when empty (box contents). */
+  readonly showDescription = input(false, { transform: booleanAttribute });
+  /** Replaces the box path with where the item is inside the box being viewed. */
+  readonly where = input<string | null>(null);
 
   readonly open = output<void>();
   readonly selectionToggle = output<void>();
