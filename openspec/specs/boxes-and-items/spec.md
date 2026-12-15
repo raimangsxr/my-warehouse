@@ -24,6 +24,18 @@ El sistema SHALL presentar el arbol de cajas con recuentos recursivos, breadcrum
 - **WHEN** un miembro abre una caja anidada
 - **THEN** ve breadcrumbs navegables, busqueda recursiva y acciones con contexto de esa caja.
 
+#### Scenario: Explorador en escritorio
+- **WHEN** un miembro abre Cajas en escritorio y selecciona una caja del árbol
+- **THEN** el árbol permanece visible junto al detalle de la caja seleccionada, con su ruta, subcajas y artículos.
+
+#### Scenario: Articulos de una caja con descripcion
+- **WHEN** un miembro consulta los artículos de una caja
+- **THEN** cada artículo muestra su nombre, su descripción o «Sin descripción» si no tiene, la subcaja en la que está y su stock.
+
+#### Scenario: Acciones de caja con texto
+- **WHEN** un miembro consulta el detalle de una caja
+- **THEN** dispone de las acciones etiquetadas Añadir artículo, Nuevo lote en esta caja, Imprimir etiqueta QR, Mover, Renombrar y Papelera, sin un acceso propio de alta por foto individual.
+
 ### Requirement: Articulos con metadatos y favoritos
 El sistema SHALL permitir a los miembros gestionar articulos de una caja con foto opcional, etiquetas, alias y favorito propio de cada usuario.
 
@@ -250,3 +262,10 @@ El formulario de artículo SHALL ofrecer «Restaurar» únicamente cuando el art
 #### Scenario: Articulo en papelera
 - **WHEN** una persona abre un artículo borrado
 - **THEN** el formulario ofrece «Restaurar».
+
+### Requirement: Etiqueta QR generada sin servicios externos
+El sistema SHALL generar el código QR de la etiqueta imprimible de una caja en el propio cliente, sin enviar su token a servicios de terceros.
+
+#### Scenario: Imprimir etiqueta
+- **WHEN** un miembro imprime la etiqueta de una caja
+- **THEN** la etiqueta muestra el nombre, el código corto y un QR que abre esa caja, y no se realiza ninguna petición a un dominio externo.
