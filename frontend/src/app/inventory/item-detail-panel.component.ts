@@ -6,16 +6,17 @@ import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { ItemRecentActivityComponent } from '../activity/item-recent-activity.component';
 
 /**
  * Item detail: photo, name, description, navigable box path, stock stepper, tags, aliases and
- * location, with Editar, Mover and Papelera (and «Reprocesar etiquetas» for administrators).
+ * location, the item's «Últimos movimientos», with Editar, Mover and Papelera (and «Reprocesar etiquetas» for administrators).
  * Used as the desktop side panel and as the body of the mobile detail screen.
  */
 @Component({
   selector: 'app-item-detail-panel',
   standalone: true,
-  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MwButtonDirective, MwQuantityStepperComponent],
+  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MwButtonDirective, MwQuantityStepperComponent, ItemRecentActivityComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="mw-detail" [attr.aria-labelledby]="headingId()">
@@ -106,6 +107,8 @@ import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
           </div>
         }
       </dl>
+
+      <app-item-recent-activity [item]="item()" />
 
       <div class="mw-detail__actions">
         <a mwButton="secondary" [routerLink]="['/app/items', item().id]"><mat-icon aria-hidden="true">edit</mat-icon>Editar</a>

@@ -1,50 +1,38 @@
-import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { forkJoin } from 'rxjs';
 
 import { WarehouseService } from '../services/warehouse.service';
 import { NotificationService } from '../services/notification.service';
 import { AuthService } from '../services/auth.service';
+import { MwAuthLayoutComponent } from '../auth/auth-layout.component';
+import { MwButtonDirective } from '../ui/button.directive';
 
 @Component({
   selector: 'app-accept-invite',
   standalone: true,
-  imports: [CommonModule, MatCardModule, MatButtonModule, MatIconModule, MatProgressBarModule],
+  imports: [
+    MatIconModule,
+    MwAuthLayoutComponent,
+    MwButtonDirective,
+  ],
   template: `
-    <div class="auth-layout">
-      <div class="auth-shell">
-        <section class="auth-panel">
-          <h1>Invitación de warehouse</h1>
-          <p>
-            Confirma la invitación para unirte al espacio compartido y empezar a trabajar con el inventario.
-          </p>
-        </section>
-
-        <mat-card class="auth-card">
-          <mat-card-header>
-            <mat-card-title>Aceptar invitación</mat-card-title>
-            <mat-card-subtitle>Alta de membresía</mat-card-subtitle>
-          </mat-card-header>
-          <mat-progress-bar *ngIf="loading" mode="indeterminate" />
-          <mat-card-content>
-            <div class="list-row" *ngIf="loading">
-              <mat-icon>hourglass_top</mat-icon>
-              <span>Procesando invitación...</span>
-            </div>
-            <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
-            <div class="status-message" *ngIf="successMessage">{{ successMessage }}</div>
-          </mat-card-content>
-          <mat-card-actions>
-            <button mat-flat-button color="primary" (click)="goWarehouses()">Ir a warehouses</button>
-          </mat-card-actions>
-        </mat-card>
-      </div>
-    </div>
+    <mw-auth-layout heading="Invitación a un almacén" subtitle="Te unimos al almacén compartido con tu cuenta.">
+      @if (loading) {
+        <p class="mw-auth-state" role="status"><mat-icon aria-hidden="true">hourglass_top</mat-icon>Aceptando la invitación…</p>
+      }
+      @if (successMessage) {
+        <p class="mw-auth-state mw-auth-state--ok" role="status"><mat-icon aria-hidden="true">check_circle</mat-icon>{{ successMessage }} Te llevamos al almacén…</p>
+      }
+      @if (errorMessage) {
+        <p class="mw-auth-state mw-auth-state--error" role="alert"><mat-icon aria-hidden="true">error</mat-icon>{{ errorMessage }}</p>
+        <p class="mw-auth-state__hint">Pide a un Administrador del almacén que te envíe una invitación nueva.</p>
+      }
+      @if (!loading) {
+        <button type="button" mwButton="secondary" (click)="goWarehouses()">Ir a mis almacenes</button>
+      }
+    </mw-auth-layout>
   `
 })
 export class AcceptInviteComponent implements OnInit {

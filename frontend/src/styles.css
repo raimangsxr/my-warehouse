@@ -257,6 +257,11 @@ html {
   scroll-padding-top: calc(var(--mw-topbar-height) + 16px);
 }
 
+/* On phones the bottom tab bar is fixed: keep scrolled-to and focused controls above it too. */
+html:has(.mw-shell--phone) {
+  scroll-padding-bottom: calc(var(--mw-tabbar-height) + env(safe-area-inset-bottom) + 16px);
+}
+
 .shell-content {
   min-height: calc(100dvh - 64px);
   padding-bottom: env(safe-area-inset-bottom);

@@ -90,7 +90,7 @@ describe('MembersComponent', () => {
     expect(request.request.method).toBe('DELETE');
     request.flush({ message: 'Member removed' });
     expect(component.members.map((member) => member.user_id)).toEqual(['u1']);
-    expect(notificationService.success).toHaveBeenCalledWith('Miembro retirado correctamente.');
+    expect(notificationService.success).toHaveBeenCalledWith('guest@example.com ya no tiene acceso al almacén.');
   });
 
   it('cancels removal and hides the action for the current member', async () => {
@@ -133,7 +133,51 @@ describe('MembersComponent', () => {
     );
 
     expect(component.members).toHaveLength(2);
-    expect(component.errorMessage).toBe('El miembro ya no pertenece al warehouse.');
+    expect(component.errorMessage).toBe('El miembro ya no pertenece al almacén.');
     expect(notificationService.error).toHaveBeenCalledWith(component.errorMessage);
+  });
+
+  it('invites to the active warehouse as Contribuidor by default and shows the link and delivery state', async () => {
+    const fixture = await createMembers();
+    const component = fixture.componentInstance;
+    const notificationService = TestBed.inject(NotificationService);
+    vi.spyOn(notificationService, 'success');
+    expect(component.inviteForm.getRawValue().role).toBe('contributor');
+
+    component.inviteForm.setValue({ email: 'guest@example.com', role: 'contributor' });
+    component.createInvite();
+    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/invites`);
+    expect(req.request.body).toEqual({ email: 'guest@example.com', role: 'contributor' });
+    req.flush({
+      warehouse_id: 'wh-1', invite_token: 'token-abc', invite_url: 'https://app.test/invites/token-abc', expires_at: '2026-01-08', role: 'contributor',
+      email_delivery_status: 'sent', email_delivery_message: 'Invitación enviada por correo.',
+    });
+    fixture.detectChanges();
+
+    expect(component.inviteLink).toBe('https://app.test/invites/token-abc');
+    expect(notificationService.success).toHaveBeenCalledWith('Invitación enviada por correo.');
+    const el = fixture.nativeElement as HTMLElement;
+    expect((el.querySelector('.mb__link-input') as HTMLInputElement).value).toBe('https://app.test/invites/token-abc');
+    expect(el.textContent).toContain('Invitación enviada por correo.');
+    expect(el.textContent).toContain('token-abc');
+  });
+
+  it('keeps the manual link when the email could not be sent', async () => {
+    const fixture = await createMembers();
+    const component = fixture.componentInstance;
+    const notificationService = TestBed.inject(NotificationService);
+    vi.spyOn(notificationService, 'info');
+
+    component.inviteForm.setValue({ email: '', role: 'administrator' });
+    component.createInvite();
+    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/invites`);
+    expect(req.request.body).toEqual({ email: null, role: 'administrator' });
+    req.flush({
+      warehouse_id: 'wh-1', invite_token: 'token-fallback', invite_url: 'https://app.test/invites/token-fallback', expires_at: '2026-01-08', role: 'administrator',
+      email_delivery_status: 'failed', email_delivery_message: 'Invitación creada, pero no se pudo enviar el correo.',
+    });
+
+    expect(component.inviteLink).toBe('https://app.test/invites/token-fallback');
+    expect(notificationService.info).toHaveBeenCalledWith('Invitación creada, pero no se pudo enviar el correo.');
   });
 });
