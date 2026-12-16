@@ -40,6 +40,7 @@ export interface SyncConflict {
 interface SyncPushResponse {
   applied_command_ids: string[];
   skipped_command_ids: string[];
+  rejected_command_ids?: string[];
   conflicts: SyncConflict[];
   last_seq: number;
 }
@@ -56,6 +57,7 @@ export interface SyncSummary {
   queueCountAfter: number;
   applied: number;
   skipped: number;
+  rejected: number;
   conflicts: number;
   lastSeq: number;
   hasMore?: boolean;
@@ -153,6 +155,7 @@ export class SyncService {
         })
       );
       changes.push(...response.changes);
+      await this.removePurgedItemState(warehouseId, response.changes);
       await this.replaceConflicts(warehouseId, response.conflicts);
       await this.setSinceSeq(warehouseId, response.last_seq);
       sinceSeq = response.last_seq;
@@ -191,6 +194,7 @@ export class SyncService {
         queueCountAfter: queueBefore,
         applied: 0,
         skipped: 0,
+        rejected: 0,
         conflicts: 0,
         lastSeq: await this.getSinceSeq(warehouseId),
       };
@@ -200,6 +204,7 @@ export class SyncService {
 
     let applied = 0;
     let skipped = 0;
+    let rejected = 0;
     let conflicts = 0;
 
     if (commands.length > 0) {
@@ -219,11 +224,14 @@ export class SyncService {
 
       applied = pushResponse.applied_command_ids.length;
       skipped = pushResponse.skipped_command_ids.length;
+      const rejectedCommandIds = pushResponse.rejected_command_ids ?? [];
+      rejected = rejectedCommandIds.length;
       conflicts = pushResponse.conflicts.length;
 
       const removeIds = new Set<string>([
         ...pushResponse.applied_command_ids,
         ...pushResponse.skipped_command_ids,
+        ...rejectedCommandIds,
         ...pushResponse.conflicts.map((c) => c.command_id),
       ]);
       await this.removeQueuedCommands([...removeIds]);
@@ -238,6 +246,7 @@ export class SyncService {
       queueCountAfter: queueAfter,
       applied,
       skipped,
+      rejected,
       conflicts,
       lastSeq: await this.getSinceSeq(warehouseId),
     };
@@ -299,6 +308,35 @@ export class SyncService {
     for (const conflict of conflicts) {
       await this.idbPut<SyncConflict>(db, CONFLICTS_STORE, conflict);
     }
+  }
+
+  private async removePurgedItemState(warehouseId: string, changes: Array<Record<string, unknown>>): Promise<void> {
+    const purgedItemIds = new Set(
+      changes
+        .filter((change) => change['entity_type'] === 'item' && change['action'] === 'purge' && typeof change['entity_id'] === 'string')
+        .map((change) => change['entity_id'] as string)
+    );
+    if (purgedItemIds.size === 0) return;
+
+    const db = await this.dbPromise;
+    const queued = await this.idbGetAllByIndex<QueuedCommandRecord>(db, COMMANDS_STORE, 'warehouse_id', warehouseId);
+    const commandsToRemove = queued
+      .filter((command) => {
+        const type = command.type.trim().toLowerCase();
+        if (!type.startsWith('item.') && type !== 'stock.adjust') return false;
+        const payloadId = command.payload['id'];
+        const itemId = command.entity_id ?? (typeof payloadId === 'string' ? payloadId : null);
+        return itemId !== null && purgedItemIds.has(itemId);
+      })
+      .map((command) => command.command_id);
+    await this.idbDeleteMany(db, COMMANDS_STORE, commandsToRemove);
+
+    const conflicts = await this.idbGetAllByIndex<SyncConflict>(db, CONFLICTS_STORE, 'warehouse_id', warehouseId);
+    const conflictsToRemove = conflicts
+      .filter((conflict) => conflict.entity_type === 'item' && purgedItemIds.has(conflict.entity_id))
+      .map((conflict) => conflict.id);
+    await this.idbDeleteMany(db, CONFLICTS_STORE, conflictsToRemove);
+    await this.refreshPendingCount(warehouseId);
   }
 
   private ensureDeviceId(): string {

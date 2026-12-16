@@ -648,9 +648,10 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
       this.syncQueueCount = summary.queueCountAfter;
       this.syncConflictsCount = summary.conflicts;
       this.syncLastSeq = summary.lastSeq;
+      const rejected = summary.rejected > 0 ? ` Descartados por purga: ${summary.rejected}.` : '';
       this.syncMessage = summary.hasMore
-        ? `Sync parcial. Aplicados: ${summary.applied}, cola restante: ${summary.queueCountAfter}. Quedan cambios pendientes; pulsa «Forzar sync» para continuar.`
-        : `Sync completado. Aplicados: ${summary.applied}, cola restante: ${summary.queueCountAfter}.`;
+        ? `Sync parcial. Aplicados: ${summary.applied}, cola restante: ${summary.queueCountAfter}.${rejected} Quedan cambios pendientes; pulsa «Forzar sync» para continuar.`
+        : `Sync completado. Aplicados: ${summary.applied}, cola restante: ${summary.queueCountAfter}.${rejected}`;
       this.notificationService.success(this.syncMessage);
     } catch {
       this.syncError = 'No se pudo ejecutar la sincronización.';

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
 
 BACKEND_DIR = Path(__file__).parents[1]
 
@@ -216,7 +217,53 @@ def test_activity_index_migration_upgrades_and_downgrades(migration_checkout, mi
             engine.dispose()
 
     assert expected <= activity_indexes()
-    assert_succeeded(run_alembic(migration_checkout, migration_database, "downgrade", "-1"))
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "downgrade", "20261212_0015"))
     assert not expected & activity_indexes()
     assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
     assert expected <= activity_indexes()
+
+
+def test_item_tombstone_migration_enforces_warehouse_item_pair_and_downgrades(
+    migration_checkout,
+    migration_database,
+):
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
+    engine = create_engine(migration_database)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash) VALUES "
+                "('user-1', 'user-1@example.test', 'hash'), ('user-2', 'user-2@example.test', 'hash')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO warehouses (id, name, created_by) VALUES "
+                "('warehouse-1', 'One', 'user-1'), ('warehouse-2', 'Two', 'user-2')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO item_tombstones (warehouse_id, item_id) VALUES "
+                "('warehouse-1', 'same-item'), ('warehouse-2', 'same-item')"
+            )
+        )
+
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO item_tombstones (warehouse_id, item_id) VALUES ('warehouse-1', 'same-item')")
+        )
+
+    with engine.connect() as connection:
+        columns = {column["name"] for column in inspect(connection).get_columns("item_tombstones")}
+        assert columns == {"warehouse_id", "item_id", "purged_at"}
+
+    engine.dispose()
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "downgrade", "-1"))
+    engine = create_engine(migration_database)
+    try:
+        with engine.connect() as connection:
+            assert "item_tombstones" not in inspect(connection).get_table_names()
+    finally:
+        engine.dispose()
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))

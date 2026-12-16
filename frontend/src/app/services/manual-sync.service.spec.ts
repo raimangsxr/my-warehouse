@@ -7,7 +7,7 @@ import { NotificationService } from './notification.service';
 import { SyncService } from './sync.service';
 import { WarehouseService } from './warehouse.service';
 
-const SUMMARY = { queueCountBefore: 2, queueCountAfter: 0, applied: 2, skipped: 0, conflicts: 0, lastSeq: 0 };
+const SUMMARY = { queueCountBefore: 2, queueCountAfter: 0, applied: 2, skipped: 0, rejected: 0, conflicts: 0, lastSeq: 0 };
 
 describe('ManualSyncService', () => {
   let service: ManualSyncService;
@@ -59,6 +59,17 @@ describe('ManualSyncService', () => {
     expect(await service.run()).toBe(false);
     expect(refresh).toHaveBeenCalledWith('wh-test');
     expect(error).toHaveBeenCalledWith('No se pudo sincronizar. Los cambios pendientes se conservan.');
+  });
+
+  it('reports stale commands discarded after permanent item deletion', async () => {
+    vi.spyOn(sync, 'isOnline').mockReturnValue(true);
+    vi.spyOn(sync, 'syncNow').mockResolvedValue({ ...SUMMARY, rejected: 2 });
+    const success = vi.spyOn(notifications, 'success');
+
+    expect(await service.run()).toBe(true);
+    expect(success).toHaveBeenCalledWith(
+      'Sincronización completada. Se descartaron 2 cambios porque sus artículos ya se habían eliminado definitivamente.',
+    );
   });
 
   it('does not present an offline attempt as sent', async () => {

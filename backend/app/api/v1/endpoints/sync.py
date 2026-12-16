@@ -17,6 +17,7 @@ from app.models.box import Box
 from app.models.change_log import ChangeLog
 from app.models.item import Item
 from app.models.item_favorite import ItemFavorite
+from app.models.item_tombstone import ItemTombstone
 from app.models.membership import WAREHOUSE_ROLE_ADMINISTRATOR
 from app.models.processed_command import ProcessedCommand
 from app.models.stock_movement import StockMovement
@@ -33,11 +34,20 @@ from app.schemas.sync import (
     SyncResolveResponse,
 )
 from app.services.box_codes import coerce_unique_short_code
+from app.services.item_tombstones import lock_item_tombstone_key
 from app.services.stock import ensure_initial_stock_movement
 from app.services.sync_log import append_change_log, wait_for_committed_change_log
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 logger = logging.getLogger(__name__)
+
+
+def _sync_item_id(command_type: str, entity_id: str | None, payload: dict) -> str | None:
+    normalized_type = command_type.strip().lower()
+    if normalized_type == "stock.adjust" or normalized_type.startswith("item."):
+        payload_id = payload.get("id")
+        return entity_id or (payload_id if isinstance(payload_id, str) else None)
+    return None
 
 
 def utcnow() -> datetime:
@@ -497,6 +507,7 @@ def push_commands(
     )
     applied_command_ids: list[str] = []
     skipped_command_ids: list[str] = []
+    rejected_command_ids: list[str] = []
     conflicts: list[SyncConflictResponse] = []
 
     # Authorize the whole batch before applying any command, including duplicates.
@@ -520,6 +531,16 @@ def push_commands(
         ):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Command ID belongs to another warehouse")
 
+    item_ids = sorted(
+        {
+            item_id
+            for command in payload.commands
+            if (item_id := _sync_item_id(command.type, command.entity_id, command.payload)) is not None
+        }
+    )
+    for item_id in item_ids:
+        lock_item_tombstone_key(db, payload.warehouse_id, item_id)
+
     seen_in_request: set[str] = set()
     for command in payload.commands:
         if command.command_id in seen_in_request:
@@ -532,6 +553,32 @@ def push_commands(
         if processed is not None:
             skipped_command_ids.append(command.command_id)
             logger.debug("Sync push skipped already processed command_id=%s", command.command_id)
+            continue
+
+        item_id = _sync_item_id(command.type, command.entity_id, command.payload)
+        if item_id and db.get(ItemTombstone, (payload.warehouse_id, item_id)) is not None:
+            existing_conflict = db.scalar(select(SyncConflict).where(SyncConflict.command_id == command.command_id))
+            if existing_conflict is not None and existing_conflict.status == "open":
+                existing_conflict.status = "resolved"
+                existing_conflict.resolved_at = utcnow()
+                existing_conflict.resolved_by = current_user.id
+            db.add(
+                ProcessedCommand(
+                    command_id=command.command_id,
+                    warehouse_id=payload.warehouse_id,
+                    user_id=current_user.id,
+                    device_id=payload.device_id,
+                )
+            )
+            rejected_command_ids.append(command.command_id)
+            # Older clients only remove IDs from applied/skipped/conflicts; keep their queues drainable.
+            skipped_command_ids.append(command.command_id)
+            logger.info(
+                "Sync command rejected for purged item warehouse_id=%s item_id=%s command_id=%s",
+                payload.warehouse_id,
+                item_id,
+                command.command_id,
+            )
             continue
 
         existing_conflict = db.scalar(select(SyncConflict).where(SyncConflict.command_id == command.command_id))
@@ -572,16 +619,18 @@ def push_commands(
         or 0
     )
     logger.info(
-        "Sync push completed warehouse_id=%s applied=%s skipped=%s conflicts=%s last_seq=%s",
+        "Sync push completed warehouse_id=%s applied=%s skipped=%s rejected=%s conflicts=%s last_seq=%s",
         payload.warehouse_id,
         len(applied_command_ids),
         len(skipped_command_ids),
+        len(rejected_command_ids),
         len(conflicts),
         int(last_seq),
     )
     return SyncPushResponse(
         applied_command_ids=applied_command_ids,
         skipped_command_ids=skipped_command_ids,
+        rejected_command_ids=rejected_command_ids,
         conflicts=conflicts,
         last_seq=int(last_seq),
     )

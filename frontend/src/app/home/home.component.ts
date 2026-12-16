@@ -138,7 +138,7 @@ function plural(count: number, one: string, many: string): string {
       @if (!phone() && tags().length) {
         <section class="home__tags" aria-label="Etiquetas">
           <span class="home__tags-label">Etiquetas</span>
-          <app-tag-cloud [tags]="tags()" [active]="tag()" (selected)="setTag($event)" />
+          <app-tag-cloud [tags]="tags()" [active]="tag()" [compact]="true" (selected)="setTag($event)" />
         </section>
       }
 

@@ -59,6 +59,7 @@ ACTIVITY_EVENT_GROUPS: dict[ActivityEventGroup, tuple[str, ...]] = {
     ActivityEventGroup.trash: (
         "item.deleted",
         "item.restored",
+        "item.purged",
         "box.deleted",
         "box.restored",
         "items.batch.delete",

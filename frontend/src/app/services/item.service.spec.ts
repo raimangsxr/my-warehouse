@@ -131,6 +131,16 @@ describe('ItemService', () => {
     req.flush({ message: 'deleted' });
   });
 
+  it('permanently deletes a trashed item through the explicit purge endpoint', () => {
+    service.purge('wh-1', 'item-1').subscribe((response) => {
+      expect(response.message).toBe('permanently deleted');
+    });
+
+    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/items/item-1/purge`);
+    expect(req.request.method).toBe('DELETE');
+    req.flush({ message: 'permanently deleted' });
+  });
+
   it('sets favorite flag', () => {
     service.setFavorite('wh-1', 'item-1', true).subscribe((item) => {
       expect(item.is_favorite).toBe(true);

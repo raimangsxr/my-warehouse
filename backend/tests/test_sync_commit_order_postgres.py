@@ -4,20 +4,27 @@ import os
 import threading
 import time
 import uuid
+from datetime import UTC, datetime
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.api.v1.endpoints import items as item_endpoints
 from app.api.v1.endpoints import transfer
-from app.api.v1.endpoints.sync import pull_changes
+from app.api.v1.endpoints.sync import pull_changes, push_commands
 from app.db import base as _db_base  # noqa: F401
 from app.models.base import Base
 from app.models.box import Box
+from app.models.item import Item
+from app.models.item_tombstone import ItemTombstone
 from app.models.membership import Membership
+from app.models.processed_command import ProcessedCommand
 from app.models.user import User
 from app.models.warehouse import Warehouse
+from app.schemas.sync import SyncCommandRequest, SyncPushRequest
 from app.schemas.transfer import ExportBox, ExportWarehouse, WarehouseImportRequest
 from app.services.sync_log import append_change_log, wait_for_committed_change_log
 
@@ -499,3 +506,218 @@ def test_real_transfer_import_with_concurrent_box_write(postgres_app_db, monkeyp
             pull_thread.join(timeout=5)
 
     assert not import_thread.is_alive()
+
+
+@pytest.mark.parametrize("first_action", ["purge", "restore"])
+def test_item_purge_serializes_with_restore(postgres_app_db, monkeypatch, first_action):
+    engine = postgres_app_db
+    user_id = str(uuid.uuid4())
+    warehouse_id = str(uuid.uuid4())
+    box_id = str(uuid.uuid4())
+    item_id = str(uuid.uuid4())
+    with Session(engine) as db:
+        db.add(User(id=user_id, email=f"purge-race-{user_id}@example.test", password_hash="test"))
+        db.flush()
+        db.add(Warehouse(id=warehouse_id, name="Purge race", created_by=user_id))
+        db.flush()
+        db.add(Membership(user_id=user_id, warehouse_id=warehouse_id, role="administrator"))
+        db.add(
+            Box(
+                id=box_id,
+                warehouse_id=warehouse_id,
+                name="Race box",
+                qr_token=f"qr-{box_id}",
+                short_code=box_id[:8],
+            )
+        )
+        db.flush()
+        db.add(
+            Item(
+                id=item_id,
+                warehouse_id=warehouse_id,
+                box_id=box_id,
+                name="Race item",
+                deleted_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+        )
+        db.commit()
+
+    pause_event = "item.purged" if first_action == "purge" else "item.restored"
+    entered = threading.Event()
+    release = threading.Event()
+    second_started = threading.Event()
+    outcomes = {}
+    original_record_activity = item_endpoints.record_activity
+
+    def gate_activity(db, **kwargs):
+        original_record_activity(db, **kwargs)
+        if kwargs.get("event_type") == pause_event:
+            entered.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(item_endpoints, "record_activity", gate_activity)
+
+    def execute_action(action, key):
+        try:
+            with Session(engine) as db:
+                user = db.get(User, user_id)
+                outcomes[f"{key}_pid"] = db.scalar(text("SELECT pg_backend_pid()"))
+                if key == "second":
+                    second_started.set()
+                if action == "purge":
+                    outcomes[key] = item_endpoints.purge_item(warehouse_id, item_id, None, None, user, db)
+                else:
+                    outcomes[key] = item_endpoints.restore_item(warehouse_id, item_id, None, user, db)
+        except HTTPException as exc:
+            outcomes[key] = exc.status_code
+        except Exception as exc:  # noqa: BLE001
+            outcomes[key] = exc
+            if key == "first":
+                entered.set()
+            else:
+                second_started.set()
+
+    second_action = "restore" if first_action == "purge" else "purge"
+    first_thread = threading.Thread(target=execute_action, args=(first_action, "first"))
+    second_thread = threading.Thread(target=execute_action, args=(second_action, "second"))
+    first_thread.start()
+    try:
+        assert entered.wait(5)
+        assert not isinstance(outcomes.get("first"), Exception)
+        second_thread.start()
+        assert second_started.wait(5)
+        wait_for_lock(engine, outcomes["second_pid"], "transactionid")
+        release.set()
+        first_thread.join(timeout=5)
+        second_thread.join(timeout=5)
+        assert not first_thread.is_alive()
+        assert not second_thread.is_alive()
+        assert not isinstance(outcomes.get("first"), Exception)
+        assert not isinstance(outcomes.get("second"), Exception)
+
+        with Session(engine) as db:
+            item = db.get(Item, item_id)
+            tombstone = db.get(ItemTombstone, (warehouse_id, item_id))
+            if first_action == "purge":
+                assert outcomes["second"] == 404
+                assert item is None and tombstone is not None
+            else:
+                assert outcomes["second"] == 409
+                assert item is not None and item.deleted_at is None and tombstone is None
+    finally:
+        release.set()
+        first_thread.join(timeout=5)
+        second_thread.join(timeout=5)
+
+
+def test_purge_serializes_with_stale_sync_replay(postgres_app_db, monkeypatch):
+    engine = postgres_app_db
+    user_id, warehouse_id, box_id, item_id = (str(uuid.uuid4()) for _ in range(4))
+    with Session(engine) as db:
+        db.add(User(id=user_id, email=f"purge-sync-{user_id}@example.test", password_hash="test"))
+        db.flush()
+        db.add(Warehouse(id=warehouse_id, name="Sync purge", created_by=user_id))
+        db.flush()
+        db.add(Membership(user_id=user_id, warehouse_id=warehouse_id, role="administrator"))
+        db.add(Box(id=box_id, warehouse_id=warehouse_id, name="Sync box", qr_token=f"qr-{box_id}", short_code=box_id[:8]))
+        db.flush()
+        db.add(
+            Item(
+                id=item_id,
+                warehouse_id=warehouse_id,
+                box_id=box_id,
+                name="Old offline item",
+                deleted_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+        )
+        db.commit()
+
+    entered = threading.Event()
+    release = threading.Event()
+    sync_started = threading.Event()
+    outcomes = {}
+    original_record_activity = item_endpoints.record_activity
+
+    def gate_activity(db, **kwargs):
+        original_record_activity(db, **kwargs)
+        if kwargs.get("event_type") == "item.purged":
+            entered.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(item_endpoints, "record_activity", gate_activity)
+
+    def run_purge():
+        try:
+            with Session(engine) as db:
+                user = db.get(User, user_id)
+                outcomes["purge"] = item_endpoints.purge_item(warehouse_id, item_id, None, None, user, db)
+        except Exception as exc:  # noqa: BLE001
+            outcomes["purge_error"] = exc
+            entered.set()
+
+    request = SyncPushRequest(
+        warehouse_id=warehouse_id,
+        device_id="offline-device",
+        commands=[
+            SyncCommandRequest(
+                command_id="pg-stale-create",
+                type="item.create",
+                entity_id=item_id,
+                payload={"id": item_id, "box_id": box_id, "name": "Resurrected"},
+            ),
+            SyncCommandRequest(
+                command_id="pg-stale-restore",
+                type="item.restore",
+                entity_id=item_id,
+                payload={},
+            ),
+        ],
+    )
+
+    def run_sync():
+        try:
+            with Session(engine) as db:
+                user = db.get(User, user_id)
+                outcomes["sync_pid"] = db.scalar(text("SELECT pg_backend_pid()"))
+                sync_started.set()
+                outcomes["sync"] = push_commands(request, user, db)
+        except Exception as exc:  # noqa: BLE001
+            outcomes["sync_error"] = exc
+            sync_started.set()
+
+    purge_thread = threading.Thread(target=run_purge)
+    sync_thread = None
+    purge_thread.start()
+    try:
+        assert entered.wait(5)
+        assert "purge_error" not in outcomes
+        sync_thread = threading.Thread(target=run_sync)
+        sync_thread.start()
+        assert sync_started.wait(5)
+        wait_for_lock(engine, outcomes["sync_pid"], "advisory")
+        release.set()
+        purge_thread.join(timeout=5)
+        sync_thread.join(timeout=5)
+        assert not purge_thread.is_alive()
+        assert not sync_thread.is_alive()
+        assert "purge_error" not in outcomes
+        assert "sync_error" not in outcomes
+        assert set(outcomes["sync"].rejected_command_ids) == {"pg-stale-create", "pg-stale-restore"}
+        assert outcomes["sync"].applied_command_ids == []
+
+        with Session(engine) as db:
+            assert db.get(Item, item_id) is None
+            assert db.get(ItemTombstone, (warehouse_id, item_id)) is not None
+            assert all(db.get(ProcessedCommand, command_id) is not None for command_id in ("pg-stale-create", "pg-stale-restore"))
+            purge_changes = db.scalars(
+                text("SELECT action FROM change_log WHERE warehouse_id = :warehouse_id AND entity_id = :item_id"),
+                {"warehouse_id": warehouse_id, "item_id": item_id},
+            ).all()
+            assert purge_changes == ["purge"]
+    finally:
+        release.set()
+        purge_thread.join(timeout=5)
+        if sync_thread is not None:
+            sync_thread.join(timeout=5)
+        assert not purge_thread.is_alive()
+        assert sync_thread is None or not sync_thread.is_alive()

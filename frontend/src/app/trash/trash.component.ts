@@ -5,6 +5,7 @@ import { Observable, concatMap, from, firstValueFrom, map, of, catchError, toArr
 
 import { BoxService, BoxTreeNode } from '../services/box.service';
 import { Item, ItemService } from '../services/item.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
@@ -26,9 +27,14 @@ interface RestoreOutcome {
   parentDeleted: boolean;
 }
 
+interface PurgeOutcome {
+  id: string;
+  ok: boolean;
+}
+
 /**
  * Papelera: deleted items and boxes in two tabs, each with its origin path and when it was deleted, a
- * search, and single or multiple restore with progress, a summary and «Deshacer».
+ * search, restore with «Deshacer», and administrator-only permanent item purge with partial results.
  */
 @Component({
   selector: 'app-trash',
@@ -39,7 +45,7 @@ interface RestoreOutcome {
     <div class="trash">
       <header class="trash__header">
         <h1 class="trash__title">Papelera</h1>
-        <p class="trash__subtitle">Lo que se borra queda aquí hasta que lo restaures.</p>
+        <p class="trash__subtitle">Restaura lo que quieras conservar. Los administradores pueden eliminar artículos definitivamente.</p>
       </header>
 
       <div class="trash__tabs" role="tablist" aria-label="Tipo de elemento">
@@ -64,19 +70,24 @@ interface RestoreOutcome {
               <input type="search" autocomplete="off" [placeholder]="tab() === 'items' ? 'Buscar artículos borrados' : 'Buscar cajas borradas'" [value]="query()" (input)="query.set($any($event.target).value)" />
             </label>
             <label class="trash__all">
-              <input type="checkbox" [checked]="allVisibleSelected()" [disabled]="!visibleRows().length || restoring()" (change)="toggleAll($any($event.target).checked)" />
+              <input type="checkbox" [checked]="allVisibleSelected()" [disabled]="!visibleRows().length || busy()" (change)="toggleAll($any($event.target).checked)" />
               Seleccionar todo
             </label>
             @if (selected().size) {
-              <button type="button" mwButton="primary" size="sm" [loading]="restoring()" [disabled]="restoring()" (click)="restoreSelected()">
+              <button type="button" mwButton="primary" size="sm" [loading]="progress()?.action === 'restore'" [disabled]="busy()" (click)="restoreSelected()">
                 Restaurar seleccionados ({{ selected().size }})
               </button>
+              @if (tab() === 'items' && isAdministrator()) {
+                <button type="button" mwButton="danger" size="sm" [loading]="progress()?.action === 'purge'" [disabled]="busy()" (click)="purgeSelected()">
+                  Eliminar definitivamente ({{ selected().size }})
+                </button>
+              }
             }
           </div>
         }
 
         @if (progress(); as current) {
-          <p class="trash__progress" role="status">Restaurando {{ current.done }} de {{ current.total }}…</p>
+          <p class="trash__progress" role="status">{{ current.action === 'purge' ? 'Eliminando definitivamente' : 'Restaurando' }} {{ current.done }} de {{ current.total }}…</p>
           <progress class="trash__bar" [value]="current.done" [max]="current.total"></progress>
         }
 
@@ -84,7 +95,7 @@ interface RestoreOutcome {
           <ul class="trash__list">
             @for (row of visibleRows(); track row.id) {
               <li class="trash__row" [class.trash__row--selected]="selected().has(row.id)">
-                <input type="checkbox" class="trash__check" [checked]="selected().has(row.id)" [disabled]="restoring()" [attr.aria-label]="'Seleccionar ' + row.name" (change)="toggle(row.id)" />
+                <input type="checkbox" class="trash__check" [checked]="selected().has(row.id)" [disabled]="busy()" [attr.aria-label]="'Seleccionar ' + row.name" (change)="toggle(row.id)" />
                 <mat-icon class="trash__icon" aria-hidden="true">{{ tab() === 'items' ? 'inventory' : 'inventory_2' }}</mat-icon>
                 <div class="trash__body">
                   <p class="trash__name">{{ row.name }}</p>
@@ -98,7 +109,10 @@ interface RestoreOutcome {
                     <p class="trash__hint" role="alert">{{ hint }}</p>
                   }
                 </div>
-                <button type="button" mwButton="secondary" size="sm" [disabled]="restoring()" [attr.aria-label]="'Restaurar ' + row.name" (click)="restoreOne(row.id)">Restaurar</button>
+                <button type="button" mwButton="secondary" size="sm" [disabled]="busy()" [attr.aria-label]="'Restaurar ' + row.name" (click)="restoreOne(row.id)">Restaurar</button>
+                @if (tab() === 'items' && isAdministrator()) {
+                  <button type="button" mwButton="danger" size="sm" [disabled]="busy()" [attr.aria-label]="'Eliminar definitivamente ' + row.name" (click)="purgeOne(row.id)">Eliminar definitivamente</button>
+                }
               </li>
             }
           </ul>
@@ -109,7 +123,7 @@ interface RestoreOutcome {
             <mw-empty-state
               icon="delete_outline"
               [title]="tab() === 'items' ? 'No hay artículos en la papelera' : 'No hay cajas en la papelera'"
-              description="Lo que borres aparecerá aquí durante un tiempo para que puedas recuperarlo."
+              description="Los artículos enviados a la papelera se pueden restaurar; los administradores también pueden eliminarlos definitivamente."
             />
           }
         }
@@ -163,6 +177,7 @@ interface RestoreOutcome {
         .trash__row { flex-wrap: wrap; padding: var(--mw-space-3); }
         .trash__body { flex-basis: calc(100% - 80px); }
         .trash__row > button { margin-left: auto; }
+        .trash__row > button + button { margin-left: 0; }
       }
     `,
   ],
@@ -170,10 +185,12 @@ interface RestoreOutcome {
 export class TrashComponent implements OnInit {
   private readonly boxService = inject(BoxService);
   private readonly itemService = inject(ItemService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly warehouseService = inject(WarehouseService);
   private readonly notificationService = inject(NotificationService);
 
   readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
+  readonly isAdministrator = this.warehouseService.isSelectedWarehouseAdministrator;
 
   readonly tab = signal<TrashTab>('items');
   readonly query = signal('');
@@ -181,11 +198,11 @@ export class TrashComponent implements OnInit {
   readonly items = signal<Item[]>([]);
   readonly selected = signal<ReadonlySet<string>>(new Set());
   readonly hints = signal<Record<string, string>>({});
-  readonly progress = signal<{ done: number; total: number } | null>(null);
+  readonly progress = signal<{ done: number; total: number; action: 'restore' | 'purge' } | null>(null);
   readonly loaded = signal(false);
   readonly errorMessage = signal('');
 
-  readonly restoring = computed(() => this.progress() !== null);
+  readonly busy = computed(() => this.progress() !== null);
   private readonly boxById = computed(() => new Map(this.boxes().map((node) => [node.box.id, node])));
 
   readonly deletedBoxes = computed(() => this.boxes().filter((node) => !!node.box.deleted_at));
@@ -251,15 +268,44 @@ export class TrashComponent implements OnInit {
     void this.restore(this.tab(), [...this.selected()]);
   }
 
+  async purgeOne(id: string): Promise<void> {
+    if (this.tab() !== 'items' || !this.isAdministrator() || this.busy()) return;
+    const item = this.deletedItems().find((candidate) => candidate.id === id);
+    if (!item) return;
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Eliminar definitivamente el artículo?',
+      message: 'Esta acción es irreversible. El artículo y su foto local sin referencias compartidas se eliminarán definitivamente.',
+      itemName: item.name,
+      confirmLabel: 'Eliminar definitivamente',
+    });
+    if (!confirmed) return;
+    await this.purgeItems([id]);
+  }
+
+  async purgeSelected(): Promise<void> {
+    if (this.tab() !== 'items' || !this.isAdministrator()) return;
+    const ids = [...this.selected()].filter((id) => this.deletedItems().some((item) => item.id === id));
+    if (!ids.length || this.busy()) return;
+    const itemName = ids.length === 1 ? this.deletedItems().find((item) => item.id === ids[0])?.name : `${ids.length} artículos seleccionados`;
+    const confirmed = await this.confirmDialog.confirm({
+      title: ids.length === 1 ? '¿Eliminar definitivamente el artículo?' : '¿Eliminar definitivamente los artículos?',
+      message: 'Esta acción es irreversible y no se puede deshacer.',
+      itemName,
+      confirmLabel: 'Eliminar definitivamente',
+    });
+    if (!confirmed) return;
+    await this.purgeItems(ids);
+  }
+
   /**
    * Restores the ids one after the other (parents before children for boxes), then announces the
    * result with «Deshacer», which sends the restored ones back to the trash.
    */
   async restore(kind: TrashTab, ids: string[]): Promise<void> {
     const warehouseId = this.selectedWarehouseId;
-    if (!warehouseId || !ids.length || this.restoring()) return;
+    if (!warehouseId || !ids.length || this.busy()) return;
     const ordered = kind === 'boxes' ? [...ids].sort((a, b) => (this.boxById().get(a)?.level ?? 0) - (this.boxById().get(b)?.level ?? 0)) : ids;
-    this.progress.set({ done: 0, total: ordered.length });
+    this.progress.set({ done: 0, total: ordered.length, action: 'restore' });
     this.hints.set({});
 
     const outcomes = await firstValueFrom(
@@ -285,6 +331,47 @@ export class TrashComponent implements OnInit {
     this.selected.set(new Set(failed.map((outcome) => outcome.id)));
     this.announce(kind, warehouseId, restored, failed.length);
     this.reload();
+  }
+
+  private async purgeItems(ids: string[]): Promise<void> {
+    const warehouseId = this.selectedWarehouseId;
+    if (!warehouseId || !ids.length || this.busy()) return;
+    this.progress.set({ done: 0, total: ids.length, action: 'purge' });
+    this.hints.set({});
+
+    const outcomes = await firstValueFrom(
+      from(ids).pipe(
+        concatMap((id) =>
+          this.itemService.purge(warehouseId, id).pipe(
+            map((): PurgeOutcome => ({ id, ok: true })),
+            catchError(() => of<PurgeOutcome>({ id, ok: false })),
+            map((outcome) => {
+              this.progress.update((current) => current && { ...current, done: current.done + 1 });
+              return outcome;
+            }),
+          ),
+        ),
+        toArray(),
+      ),
+    );
+
+    this.progress.set(null);
+    const purged = outcomes.filter((outcome) => outcome.ok).map((outcome) => outcome.id);
+    const failed = outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.id);
+    this.items.update((items) => items.filter((item) => !purged.includes(item.id)));
+    this.selected.set(new Set(failed));
+    this.hints.set(Object.fromEntries(failed.map((id) => [id, 'No se pudo eliminar definitivamente este artículo. Sigue seleccionado para reintentar.'])));
+    this.reload();
+
+    if (!failed.length) {
+      this.notificationService.success(purged.length === 1 ? 'Artículo eliminado definitivamente.' : `${purged.length} artículos eliminados definitivamente.`);
+    } else if (!purged.length) {
+      this.notificationService.error(failed.length === 1 ? 'No se pudo eliminar definitivamente el artículo. Sigue seleccionado para reintentar.' : `No se pudieron eliminar definitivamente ${failed.length} artículos. Siguen seleccionados para reintentar.`);
+    } else {
+      const purgedText = `${purged.length} ${purged.length === 1 ? 'artículo eliminado' : 'artículos eliminados'} definitivamente.`;
+      const failedText = `${failed.length} ${failed.length === 1 ? 'falló' : 'fallaron'} y ${failed.length === 1 ? 'sigue seleccionado' : 'siguen seleccionados'} para reintentar.`;
+      this.notificationService.error(`${purgedText} ${failedText}`);
+    }
   }
 
   private announce(kind: TrashTab, warehouseId: string, restored: string[], failures: number): void {
