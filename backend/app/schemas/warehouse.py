@@ -88,3 +88,6 @@ class ActivityEventResponse(BaseModel):
     entity_id: str | None
     metadata: dict
     created_at: datetime
+    # Names resolved by the server for display; None when the person or element is unknown.
+    actor_display_name: str | None = None
+    entity_label: str | None = None

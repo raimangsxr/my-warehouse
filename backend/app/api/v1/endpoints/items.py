@@ -487,6 +487,58 @@ def get_item(
     return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite)
 
 
+# Field names recorded in `item.updated`; values are never copied into the activity.
+_TRACKED_ITEM_FIELDS = ("name", "description", "photo_url", "physical_location", "tags", "aliases")
+
+
+def _record_item_update_activity(
+    db: Session,
+    *,
+    warehouse_id: str,
+    actor_user_id: str,
+    item: Item,
+    previous: dict,
+    target_box: Box | None,
+) -> None:
+    """Adds `item.moved` and/or `item.updated` for what really changed, in the caller's transaction."""
+    if item.box_id != previous["box_id"]:
+        origin = db.get(Box, previous["box_id"]) if previous["box_id"] else None
+        record_activity(
+            db,
+            warehouse_id=warehouse_id,
+            actor_user_id=actor_user_id,
+            event_type="item.moved",
+            entity_type="item",
+            entity_id=item.id,
+            metadata={
+                "name": item.name,
+                "from_box_id": previous["box_id"],
+                "from_box_name": origin.name if origin else None,
+                "to_box_id": item.box_id,
+                "to_box_name": target_box.name if target_box else None,
+            },
+        )
+    current = {
+        "name": item.name,
+        "description": item.description,
+        "photo_url": item.photo_url,
+        "physical_location": item.physical_location,
+        "tags": list(item.tags or []),
+        "aliases": list(item.aliases or []),
+    }
+    fields = [field for field in _TRACKED_ITEM_FIELDS if current[field] != previous[field]]
+    if fields:
+        record_activity(
+            db,
+            warehouse_id=warehouse_id,
+            actor_user_id=actor_user_id,
+            event_type="item.updated",
+            entity_type="item",
+            entity_id=item.id,
+            metadata={"name": item.name, "fields": fields},
+        )
+
+
 @router.patch("/{item_id}", response_model=ItemResponse)
 def update_item(
     warehouse_id: str,
@@ -504,11 +556,21 @@ def update_item(
         sorted(payload.model_fields_set),
     )
     item = _get_item(db, warehouse_id, item_id)
+    previous = {
+        "box_id": item.box_id,
+        "name": item.name,
+        "description": item.description,
+        "photo_url": item.photo_url,
+        "physical_location": item.physical_location,
+        "tags": list(item.tags or []),
+        "aliases": list(item.aliases or []),
+    }
 
     changed = False
     changed_text = False
+    target_box: Box | None = None
     if payload.box_id is not None:
-        _get_active_box(db, warehouse_id, payload.box_id)
+        target_box = _get_active_box(db, warehouse_id, payload.box_id)
         item.box_id = payload.box_id
         changed = True
     if payload.name is not None:
@@ -534,6 +596,14 @@ def update_item(
 
     if changed:
         _apply_llm_autogen_if_enabled(db, warehouse_id, item, changed_text=changed_text)
+        _record_item_update_activity(
+            db,
+            warehouse_id=warehouse_id,
+            actor_user_id=current_user.id,
+            item=item,
+            previous=previous,
+            target_box=target_box,
+        )
         item.version += 1
         append_change_log(
             db,
@@ -727,6 +797,8 @@ def adjust_stock(
                 action="adjust",
                 payload={"delta": payload.delta, "command_id": payload.command_id},
             )
+            db.flush()
+            stock_after = _stock_map(db, [item.id]).get(item.id, 0)
             record_activity(
                 db,
                 warehouse_id=warehouse_id,
@@ -734,7 +806,7 @@ def adjust_stock(
                 event_type="stock.adjusted",
                 entity_type="item",
                 entity_id=item.id,
-                metadata={"delta": payload.delta},
+                metadata={"delta": payload.delta, "stock_after": stock_after, "name": item.name},
             )
             db.commit()
         except IntegrityError as exc:
@@ -804,10 +876,12 @@ def batch_action(
     if len(items) != len(unique_ids):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Some items are not available")
 
+    batch_metadata: dict = {}
     if payload.action == ItemBatchAction.move:
         if not payload.target_box_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="target_box_id is required")
-        _get_active_box(db, warehouse_id, payload.target_box_id)
+        target_box = _get_active_box(db, warehouse_id, payload.target_box_id)
+        batch_metadata.update({"target_box_id": target_box.id, "target_box_name": target_box.name})
         for item in items:
             item.box_id = payload.target_box_id
             item.version += 1
@@ -880,7 +954,7 @@ def batch_action(
         actor_user_id=current_user.id,
         event_type=f"items.batch.{payload.action.value}",
         entity_type="item",
-        metadata={"count": len(unique_ids)},
+        metadata={"count": len(unique_ids), **batch_metadata},
     )
     db.commit()
     logger.info(
