@@ -40,6 +40,7 @@ class SyncConflictResponse(BaseModel):
 class SyncPushResponse(BaseModel):
     applied_command_ids: list[str]
     skipped_command_ids: list[str]
+    rejected_command_ids: list[str] = Field(default_factory=list)
     conflicts: list[SyncConflictResponse]
     last_seq: int
 

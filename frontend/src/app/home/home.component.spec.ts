@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { HttpTestingController, TestRequest } from '@angular/common/http/testing';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
@@ -12,6 +13,7 @@ import { ManualSyncService } from '../services/manual-sync.service';
 import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
 import { HomeComponent } from './home.component';
+import { TagCloudComponent } from './tag-cloud.component';
 
 const ITEMS_URL = `${environment.apiBaseUrl}/warehouses/wh-test/items`;
 
@@ -109,6 +111,27 @@ describe('HomeComponent', () => {
     buttons.find((button) => button.textContent?.trim() === 'Quitar etiqueta')!.click();
     expectItemsRequest((request) => !request.params.has('tag')).flush([]);
     expect(component.tag()).toBeNull();
+  });
+
+  it('uses the compact cloud on desktop and keeps the full tag sheet on mobile', async () => {
+    const fixture = await createHome();
+    const root = fixture.nativeElement as HTMLElement;
+    let cloud = fixture.debugElement.query(By.directive(TagCloudComponent)).componentInstance as TagCloudComponent;
+    expect(cloud.compact()).toBe(true);
+    expect(root.querySelector('.home__tags')).not.toBeNull();
+
+    fixture.componentInstance.phone.set(true);
+    fixture.detectChanges();
+    expect(root.querySelector('.home__tags')).toBeNull();
+
+    const tagsChip = Array.from(root.querySelectorAll('mw-chip button')).find((button) => button.textContent?.trim() === 'Etiquetas') as HTMLButtonElement;
+    tagsChip.click();
+    fixture.detectChanges();
+    expect(root.querySelector('mw-bottom-sheet .mw-sheet[aria-label="Etiquetas"]')).not.toBeNull();
+    cloud = fixture.debugElement.query(By.directive(TagCloudComponent)).componentInstance as TagCloudComponent;
+    expect(cloud.compact()).toBe(false);
+    expect(cloud.displayedTags().map((entry) => entry.tag)).toEqual(['cocina', 'taller']);
+    expect(cloud.displayedTags()).toHaveLength(2);
   });
 
   it('persists the selected view mode in localStorage', async () => {

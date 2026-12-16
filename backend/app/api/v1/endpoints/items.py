@@ -1,19 +1,26 @@
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import and_, delete, false, func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import and_, delete, false, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_warehouse_membership
+from app.api.deps import (
+    get_current_user,
+    require_warehouse_administrator,
+    require_warehouse_membership,
+)
 from app.core.llm import normalize_model_priority
 from app.db.session import get_db
 from app.models.box import Box
+from app.models.intake_draft import IntakeDraft
 from app.models.item import Item
 from app.models.item_favorite import ItemFavorite
+from app.models.item_tombstone import ItemTombstone
 from app.models.llm_setting import LLMSetting
 from app.models.stock_movement import StockMovement
+from app.models.sync_conflict import SyncConflict
 from app.models.user import User
 from app.schemas.common import MessageResponse
 from app.schemas.item import (
@@ -28,6 +35,12 @@ from app.schemas.item import (
     StockAdjustRequest,
 )
 from app.services.activity import record_activity
+from app.services.item_media import (
+    discard_quarantined_photo,
+    quarantine_item_photo,
+    restore_quarantined_photo,
+)
+from app.services.item_tombstones import lock_item_tombstone_key
 from app.services.llm_enrichment import generate_item_draft_from_photo, generate_tags_and_aliases
 from app.services.search import normalize_search_text as _normalize_search_text
 from app.services.secret_store import decrypt_secret
@@ -55,10 +68,18 @@ def _get_active_box(db: Session, warehouse_id: str, box_id: str) -> Box:
     return box
 
 
-def _get_item(db: Session, warehouse_id: str, item_id: str, include_deleted: bool = False) -> Item:
+def _get_item(
+    db: Session,
+    warehouse_id: str,
+    item_id: str,
+    include_deleted: bool = False,
+    for_update: bool = False,
+) -> Item:
     query = select(Item).where(Item.id == item_id, Item.warehouse_id == warehouse_id)
     if not include_deleted:
         query = query.where(Item.deleted_at.is_(None))
+    if for_update:
+        query = query.with_for_update()
     item = db.scalar(query)
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
@@ -642,7 +663,7 @@ def delete_item(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
-    item = _get_item(db, warehouse_id, item_id)
+    item = _get_item(db, warehouse_id, item_id, for_update=True)
     item.deleted_at = utcnow()
     item.version += 1
     append_change_log(
@@ -667,6 +688,86 @@ def delete_item(
     return MessageResponse(message="Item moved to trash")
 
 
+@router.delete("/{item_id}/purge", response_model=MessageResponse)
+def purge_item(
+    warehouse_id: str,
+    item_id: str,
+    request: Request,
+    _membership=Depends(require_warehouse_administrator),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    lock_item_tombstone_key(db, warehouse_id, item_id)
+    item = _get_item(db, warehouse_id, item_id, include_deleted=True, for_update=True)
+    if item.deleted_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only trashed items can be permanently deleted",
+        )
+
+    quarantined_photo = quarantine_item_photo(
+        db,
+        warehouse_id=warehouse_id,
+        item_id=item_id,
+        photo_url=item.photo_url,
+        request_base_url=str(request.base_url) if item.photo_url else "",
+    )
+    try:
+        if db.get(ItemTombstone, (warehouse_id, item_id)) is None:
+            db.add(ItemTombstone(warehouse_id=warehouse_id, item_id=item_id))
+        db.execute(delete(ItemFavorite).where(ItemFavorite.item_id == item_id))
+        db.execute(
+            delete(StockMovement).where(
+                StockMovement.warehouse_id == warehouse_id,
+                StockMovement.item_id == item_id,
+            )
+        )
+        db.execute(
+            update(IntakeDraft)
+            .where(IntakeDraft.warehouse_id == warehouse_id, IntakeDraft.created_item_id == item_id)
+            .values(created_item_id=None)
+        )
+        db.execute(
+            update(SyncConflict)
+            .where(
+                SyncConflict.warehouse_id == warehouse_id,
+                SyncConflict.entity_type == "item",
+                SyncConflict.entity_id == item_id,
+                SyncConflict.status == "open",
+            )
+            .values(status="resolved", resolved_at=utcnow(), resolved_by=current_user.id)
+        )
+        append_change_log(
+            db,
+            warehouse_id=warehouse_id,
+            entity_type="item",
+            entity_id=item_id,
+            action="purge",
+            entity_version=item.version + 1,
+            payload={"name": item.name},
+        )
+        record_activity(
+            db,
+            warehouse_id=warehouse_id,
+            actor_user_id=current_user.id,
+            event_type="item.purged",
+            entity_type="item",
+            entity_id=item_id,
+            metadata={"name": item.name},
+        )
+        db.delete(item)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        if quarantined_photo is not None:
+            restore_quarantined_photo(quarantined_photo)
+        raise
+    if quarantined_photo is not None:
+        discard_quarantined_photo(quarantined_photo)
+    logger.info("Item purged warehouse_id=%s item_id=%s by_user=%s", warehouse_id, item_id, current_user.id)
+    return MessageResponse(message="Item permanently deleted")
+
+
 @router.post("/{item_id}/restore", response_model=ItemResponse)
 def restore_item(
     warehouse_id: str,
@@ -675,7 +776,7 @@ def restore_item(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemResponse:
-    item = _get_item(db, warehouse_id, item_id, include_deleted=True)
+    item = _get_item(db, warehouse_id, item_id, include_deleted=True, for_update=True)
     _get_active_box(db, warehouse_id, item.box_id)
 
     if item.deleted_at is not None:

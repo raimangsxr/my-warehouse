@@ -57,6 +57,7 @@ describe('SyncService', () => {
     }));
     const summary = await push;
     expect(summary.queueCountAfter).toBe(1);
+    expect(summary.rejected).toBe(0);
     expect(service.pendingCounts()['wh-1']).toBe(1);
     expect(service.lastSyncAt()['wh-1']).toBeTruthy();
 
@@ -75,7 +76,7 @@ describe('SyncService', () => {
 
   it('syncNow also pulls for an administrator', async () => {
     const force = vi.spyOn(service, 'forceSync').mockResolvedValue({
-      queueCountBefore: 0, queueCountAfter: 0, applied: 0, skipped: 0, conflicts: 0, lastSeq: 3
+      queueCountBefore: 0, queueCountAfter: 0, applied: 0, skipped: 0, rejected: 0, conflicts: 0, lastSeq: 3
     });
     await service.syncNow('wh-1', true);
     expect(force).toHaveBeenCalledWith('wh-1');
@@ -285,6 +286,56 @@ describe('SyncService', () => {
     expect(result.applied).toBe(2);
     expect(result.queueCountAfter).toBe(0);
     httpMock.expectNone((request) => request.url.includes('/sync/pull'));
+  });
+
+  it('removes permanently rejected commands and reports the count', async () => {
+    await service.enqueueCommand('wh-1', { command_id: 'old-item-1', type: 'item.update', entity_id: 'item-purged', payload: {} });
+    const pending = service.pushQueue('wh-1');
+    await vi.waitFor(() => {
+      httpMock.expectOne(`${environment.apiBaseUrl}/sync/push`).flush({
+        applied_command_ids: [], skipped_command_ids: [], rejected_command_ids: ['old-item-1'], conflicts: [], last_seq: 10
+      });
+    });
+    const summary = await pending;
+    expect(summary.rejected).toBe(1);
+    expect(summary.queueCountAfter).toBe(0);
+  });
+
+  it('purge changes remove matching queued item commands and cached conflicts without resetting the cursor', async () => {
+    const warehouseId = 'wh-purge-pull';
+    const pullingInitial = service.pull(warehouseId);
+    const conflict = {
+      id: 'conflict-purged', warehouse_id: warehouseId, command_id: 'conflict-command', entity_type: 'item', entity_id: 'item-purged',
+      base_version: 1, server_version: 2, client_payload: {}, status: 'open', created_at: '2026-12-16T10:00:00Z', resolved_at: null
+    };
+    await vi.waitFor(() => {
+      httpMock.expectOne((request) => request.url === `${environment.apiBaseUrl}/sync/pull`).flush({
+        changes: [], conflicts: [conflict], last_seq: 20, has_more: false
+      });
+    });
+    await pullingInitial;
+    await service.enqueueCommand(warehouseId, { command_id: 'stale-item', type: 'item.update', entity_id: 'item-purged', payload: {} });
+    await service.enqueueCommand(warehouseId, { command_id: 'other-item', type: 'item.update', entity_id: 'item-live', payload: {} });
+    expect(await service.listConflicts(warehouseId)).toEqual([conflict]);
+
+    const pulling = service.pull(warehouseId);
+    await vi.waitFor(() => {
+      httpMock.expectOne((request) => request.url === `${environment.apiBaseUrl}/sync/pull`).flush({
+        changes: [{ entity_type: 'item', entity_id: 'item-purged', action: 'purge' }], conflicts: [], last_seq: 21, has_more: false
+      });
+    });
+    const result = await pulling;
+    expect(result.last_seq).toBe(21);
+    expect(await service.getQueueCount(warehouseId)).toBe(1);
+    expect((await service.listConflicts(warehouseId))).toEqual([]);
+
+    const nextPull = service.pull(warehouseId);
+    await vi.waitFor(() => {
+      const request = httpMock.expectOne((candidate) => candidate.url === `${environment.apiBaseUrl}/sync/pull`);
+      expect(request.request.params.get('since_seq')).toBe('21');
+      request.flush({ changes: [], conflicts: [], last_seq: 21, has_more: false });
+    });
+    expect((await nextPull).last_seq).toBe(21);
   });
 
   it('pushQueue retains commands when the server rejects the batch', async () => {

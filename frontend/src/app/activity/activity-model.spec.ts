@@ -45,6 +45,9 @@ describe('describeActivity', () => {
     expect(sentence(ev('item.deleted'))).toBe('Ana envió Taladro percutor a la papelera');
     expect(describeActivity(ev('item.deleted')).link).toEqual(['/app/trash']);
     expect(sentence(ev('item.restored'), 'item')).toBe('Ana lo restauró de la papelera');
+    expect(sentence(ev('item.purged'))).toBe('Ana eliminó Taladro percutor definitivamente');
+    expect(describeActivity(ev('item.purged')).group).toBe('trash');
+    expect(describeActivity(ev('item.purged')).link).toBeNull();
     const box = { entity_type: 'box', entity_id: 'box-1', entity_label: 'Garaje' };
     expect(sentence(ev('box.created', box))).toBe('Ana creó la caja Garaje');
     expect(describeActivity(ev('box.created', box)).link).toEqual(['/app/boxes', 'box-1']);

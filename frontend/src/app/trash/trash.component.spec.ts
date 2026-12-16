@@ -6,7 +6,9 @@ import { environment } from '../core/environment';
 import { testItem } from '../../testing/fixtures';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { Box, BoxTreeNode } from '../services/box.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { NotificationService } from '../services/notification.service';
+import { WarehouseService } from '../services/warehouse.service';
 import { TrashComponent } from './trash.component';
 
 const base = `${environment.apiBaseUrl}/warehouses/wh-test`;
@@ -28,6 +30,7 @@ const tree = [
 describe('TrashComponent', () => {
   let httpMock: HttpTestingController;
   let notifications: NotificationService;
+  let confirmDialog: ConfirmDialogService;
   let undo: (() => void) | undefined;
 
   beforeEach(async () => {
@@ -35,12 +38,15 @@ describe('TrashComponent', () => {
     await TestBed.configureTestingModule({ imports: [TrashComponent], providers: provideCommonTestProviders() }).compileComponents();
     httpMock = TestBed.inject(HttpTestingController);
     notifications = TestBed.inject(NotificationService);
+    confirmDialog = TestBed.inject(ConfirmDialogService);
     vi.spyOn(notifications, 'error');
     vi.spyOn(notifications, 'info');
+    vi.spyOn(notifications, 'success');
     vi.spyOn(notifications, 'undo').mockImplementation((_message, onUndo) => {
       undo = onUndo;
       return undefined as never;
     });
+    vi.spyOn(confirmDialog, 'confirm').mockResolvedValue(false);
   });
 
   afterEach(() => {
@@ -82,13 +88,91 @@ describe('TrashComponent', () => {
     expect(component.visibleRows().map((row) => row.id)).toEqual(['it-1']);
   });
 
+  it('shows permanent deletion only to administrators in the Articles tab', () => {
+    const warehouse = TestBed.inject(WarehouseService);
+    warehouse.selectedWarehouseRole.set('contributor');
+    const contributor = create();
+    expect(contributor.el.querySelector('button[aria-label="Eliminar definitivamente Taladro"]')).toBeNull();
+    contributor.component.toggle('it-1');
+    contributor.fixture.detectChanges();
+    expect(contributor.el.textContent).not.toContain('Eliminar definitivamente (1)');
+
+    contributor.component.setTab('boxes');
+    contributor.fixture.detectChanges();
+    expect(contributor.el.querySelector('button[aria-label="Eliminar definitivamente Estantería"]')).toBeNull();
+
+    warehouse.selectedWarehouseRole.set('administrator');
+    const admin = create();
+    expect(admin.el.querySelector('button[aria-label="Eliminar definitivamente Taladro"]')).not.toBeNull();
+    admin.component.setTab('boxes');
+    admin.component.toggle('estante');
+    admin.fixture.detectChanges();
+    expect(admin.el.querySelector('button[aria-label="Eliminar definitivamente Estantería"]')).toBeNull();
+    expect(admin.el.textContent).not.toContain('Eliminar definitivamente (1)');
+  });
+
+  it('cancels permanent deletion without sending a request', async () => {
+    TestBed.inject(WarehouseService).selectedWarehouseRole.set('administrator');
+    const { component } = create();
+
+    await component.purgeOne('it-1');
+
+    expect(confirmDialog.confirm).toHaveBeenCalledWith({
+      title: '¿Eliminar definitivamente el artículo?',
+      message: 'Esta acción es irreversible. El artículo y su foto local sin referencias compartidas se eliminarán definitivamente.',
+      itemName: 'Taladro',
+      confirmLabel: 'Eliminar definitivamente',
+    });
+    httpMock.expectNone((request) => request.method === 'DELETE');
+  });
+
+  it('purges one item after confirmation without offering undo', async () => {
+    TestBed.inject(WarehouseService).selectedWarehouseRole.set('administrator');
+    vi.mocked(confirmDialog.confirm).mockResolvedValue(true);
+    const { component } = create();
+    const pending = component.purgeOne('it-1');
+
+    await vi.waitFor(() => expect(component.progress()).toEqual({ done: 0, total: 1, action: 'purge' }));
+    httpMock.expectOne(`${base}/items/it-1/purge`).flush({ message: 'permanently deleted' });
+    await pending;
+    flushLoad([testItem({ id: 'it-2', name: 'Martillo', deleted_at: '2026-01-04T00:00:00Z' })]);
+
+    expect(notifications.success).toHaveBeenCalledWith('Artículo eliminado definitivamente.');
+    expect(notifications.undo).not.toHaveBeenCalled();
+    expect(component.selected().size).toBe(0);
+  });
+
+  it('confirms bulk purge and keeps only failed items selected with per-item results', async () => {
+    TestBed.inject(WarehouseService).selectedWarehouseRole.set('administrator');
+    vi.mocked(confirmDialog.confirm).mockResolvedValue(true);
+    const { component, fixture, el } = create();
+    component.toggle('it-1');
+    component.toggle('it-2');
+    fixture.detectChanges();
+    const pending = component.purgeSelected();
+
+    await vi.waitFor(() => expect(component.progress()).toEqual({ done: 0, total: 2, action: 'purge' }));
+    expect(confirmDialog.confirm).toHaveBeenCalledWith(expect.objectContaining({ itemName: '2 artículos seleccionados', confirmLabel: 'Eliminar definitivamente' }));
+    httpMock.expectOne(`${base}/items/it-1/purge`).flush({ message: 'permanently deleted' });
+    expect(component.progress()).toEqual({ done: 1, total: 2, action: 'purge' });
+    httpMock.expectOne(`${base}/items/it-2/purge`).flush({ detail: 'failure' }, { status: 503, statusText: 'Unavailable' });
+    await pending;
+    flushLoad([testItem({ id: 'it-2', name: 'Martillo', deleted_at: '2026-01-04T00:00:00Z' })]);
+    fixture.detectChanges();
+
+    expect([...component.selected()]).toEqual(['it-2']);
+    expect(el.textContent).toContain('No se pudo eliminar definitivamente este artículo. Sigue seleccionado para reintentar.');
+    expect(notifications.error).toHaveBeenCalledWith('1 artículo eliminado definitivamente. 1 falló y sigue seleccionado para reintentar.');
+    expect(notifications.undo).not.toHaveBeenCalled();
+  });
+
   it('restores several items in sequence and undoes by sending them back to the trash', async () => {
     const { component } = create();
     component.toggleAll(true);
     const done = component.restore('items', [...component.selected()]);
 
     httpMock.expectOne(`${base}/items/it-2/restore`).flush(testItem({ id: 'it-2' }));
-    expect(component.progress()).toEqual({ done: 1, total: 2 });
+    expect(component.progress()).toEqual({ done: 1, total: 2, action: 'restore' });
     httpMock.expectOne(`${base}/items/it-1/restore`).flush(testItem({ id: 'it-1' }));
     await done;
     flushLoad([]);

@@ -27,11 +27,16 @@ export class ManualSyncService {
     this.syncing.set(true);
     try {
       const summary = await this.syncService.syncNow(warehouseId, this.warehouseService.isSelectedWarehouseAdministrator());
-      this.notificationService.success(
-        summary.queueCountAfter === 0
-          ? 'Sincronización completada.'
-          : `Sincronización completada. Siguen pendientes: ${summary.queueCountAfter}.`,
-      );
+      const messages = ['Sincronización completada.'];
+      if (summary.rejected > 0) {
+        messages.push(
+          summary.rejected === 1
+            ? 'Se descartó 1 cambio porque el artículo ya se había eliminado definitivamente.'
+            : `Se descartaron ${summary.rejected} cambios porque sus artículos ya se habían eliminado definitivamente.`,
+        );
+      }
+      if (summary.queueCountAfter > 0) messages.push(`Siguen pendientes: ${summary.queueCountAfter}.`);
+      this.notificationService.success(messages.join(' '));
       return true;
     } catch {
       await this.syncService.refreshPendingCount(warehouseId);

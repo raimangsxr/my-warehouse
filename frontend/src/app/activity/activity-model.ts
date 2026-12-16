@@ -38,6 +38,7 @@ const GROUP_OF: Record<string, ActivityEventGroup> = {
   'llm.reprocess.item': 'edit',
   'item.deleted': 'trash',
   'item.restored': 'trash',
+  'item.purged': 'trash',
   'box.deleted': 'trash',
   'box.restored': 'trash',
   'items.batch.delete': 'trash',
@@ -129,6 +130,8 @@ export function describeActivity(event: ActivityEvent, context: ActivityContext 
       return describe(inItem ? `${who} lo envió a la papelera` : `${who} envió ${name} a la papelera`, 'delete', ['/app/trash']);
     case 'item.restored':
       return describe(inItem ? `${who} lo restauró de la papelera` : `${who} restauró ${name} de la papelera`, 'restore_from_trash', itemLink);
+    case 'item.purged':
+      return describe(inItem ? `${who} lo eliminó definitivamente` : `${who} eliminó ${name} definitivamente`, 'delete_forever', null);
     case 'llm.reprocess.item':
       return describe(inItem ? `${who} reprocesó sus etiquetas con IA` : `${who} reprocesó con IA las etiquetas de ${name}`, 'auto_awesome', itemLink);
     case 'items.batch.move': {

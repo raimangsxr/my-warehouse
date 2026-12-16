@@ -141,6 +141,10 @@ export class ItemService {
     return this.http.delete<{ message: string }>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/items/${itemId}`);
   }
 
+  purge(warehouseId: string, itemId: string): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/items/${itemId}/purge`);
+  }
+
   restore(warehouseId: string, itemId: string): Observable<Item> {
     return this.http.post<Item>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/items/${itemId}/restore`, {});
   }
