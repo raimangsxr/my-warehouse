@@ -1,12 +1,37 @@
 import { Injectable } from '@angular/core';
+import qrcode from 'qrcode-generator';
 
 import { Box } from './box.service';
 
 type PrintableBox = Pick<Box, 'name' | 'short_code' | 'qr_token'>;
 
+/** Quiet zone around the code, in modules, as the QR standard asks. */
+const QR_MARGIN_MODULES = 4;
+
+/**
+ * Encodes `content` as a QR code and returns it as a standalone, scalable SVG (dark modules as one
+ * path). Generated in the browser: the content never leaves the device.
+ */
+export function qrSvg(content: string, label: string): string {
+  const code = qrcode(0, 'M');
+  code.addData(content);
+  code.make();
+  const count = code.getModuleCount();
+  const size = count + QR_MARGIN_MODULES * 2;
+  let path = '';
+  for (let row = 0; row < count; row += 1) {
+    for (let col = 0; col < count; col += 1) {
+      if (code.isDark(row, col)) path += `M${col + QR_MARGIN_MODULES} ${row + QR_MARGIN_MODULES}h1v1h-1z`;
+    }
+  }
+  return (
+    `<svg class="qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="${label}" shape-rendering="crispEdges">` +
+    `<rect width="${size}" height="${size}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`
+  );
+}
+
 @Injectable({ providedIn: 'root' })
 export class BoxLabelPrintService {
-  private readonly qrServiceUrl = 'https://api.qrserver.com/v1/create-qr-code/';
   private readonly alignedContentWidthPx = 260;
   private readonly baseNameFontSizePx = 22;
   private readonly minNameFontSizePx = 18;
@@ -21,7 +46,8 @@ export class BoxLabelPrintService {
     const title = this.escapeHtml(box.name);
     const shortCode = this.escapeHtml(box.short_code);
     const qrToken = this.escapeHtml(box.qr_token);
-    const qrImageUrl = this.escapeHtml(this.buildQrImageUrl(box.qr_token));
+    // Same content as the labels printed before (the QR token), so old and new labels resolve alike.
+    const qr = qrSvg(box.qr_token, `QR caja ${title}`);
     const alignedContentWidth = `${this.alignedContentWidthPx}px`;
 
     printWindow.document.open();
@@ -77,7 +103,6 @@ export class BoxLabelPrintService {
               width: 100%;
               aspect-ratio: 1;
               height: auto;
-              object-fit: contain;
               margin: 0;
               display: block;
             }
@@ -108,7 +133,7 @@ export class BoxLabelPrintService {
             <div class="label-main">
               <h1 class="name"><span class="name-text">${title}</span></h1>
               <p class="code">Código: ${shortCode}</p>
-              <img class="qr" src="${qrImageUrl}" alt="QR caja ${title}" referrerpolicy="no-referrer" />
+              ${qr}
             </div>
             <p class="token">Token QR: ${qrToken}</p>
           </article>
@@ -128,32 +153,8 @@ export class BoxLabelPrintService {
       };
     };
 
-    const qrImage = printWindow.document.querySelector('img.qr') as HTMLImageElement | null;
-    if (qrImage && !qrImage.complete) {
-      let printTriggered = false;
-      const safeTrigger = () => {
-        if (printTriggered) {
-          return;
-        }
-        printTriggered = true;
-        triggerPrint();
-      };
-
-      qrImage.addEventListener('load', safeTrigger, { once: true });
-      qrImage.addEventListener('error', safeTrigger, { once: true });
-      setTimeout(safeTrigger, 1200);
-      return;
-    }
-
+    // The QR is inline SVG, so there is no image to wait for.
     setTimeout(triggerPrint, 150);
-  }
-
-  private buildQrImageUrl(token: string): string {
-    const params = new URLSearchParams({
-      size: '280x280',
-      data: token
-    });
-    return `${this.qrServiceUrl}?${params.toString()}`;
   }
 
   private fitNameToQrWidth(doc: Document): void {

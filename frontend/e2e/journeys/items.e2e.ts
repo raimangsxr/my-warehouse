@@ -1,4 +1,4 @@
-import { chooseOption, confirmDestructive, expect, expectNoHorizontalOverflow, expectToast, test, visit } from '../support/fixtures';
+import { accountAction, chooseOption, confirmDestructive, expect, expectNoHorizontalOverflow, expectToast, test, visit } from '../support/fixtures';
 import { PHOTO } from '../support/files';
 
 test.describe('Formulario de artículo', () => {
@@ -166,35 +166,73 @@ test.describe('Escanear', () => {
     await loginAs('ana');
   });
 
-  test('abrir una caja por su código', async ({ page, api }, testInfo) => {
+  const manual = async (page: import('@playwright/test').Page, code: string) => {
+    await page.getByRole('textbox', { name: 'Código de caja o token QR' }).fill(code);
+    await page.getByRole('button', { name: 'Buscar caja' }).click();
+  };
+
+  test('un código leído muestra la caja encontrada con su ruta y acciones directas', async ({ page, api }, testInfo) => {
     void api;
-    await visit(page, testInfo, '/app/scan', 'Escáner QR');
-    await page.getByRole('textbox', { name: 'Código de caja o token QR' }).fill('coc3');
-    await page.getByRole('button', { name: 'Abrir caja' }).click();
-    await expectToast(page, 'Caja COC3 resuelta');
-    await expect(page).toHaveURL(/\/app\/boxes\/box-cocina$/);
+    await visit(page, testInfo, '/app/scan', 'Escanear');
+    await expect(page.getByRole('heading', { name: 'Escanear', level: 1 })).toBeVisible();
+    await manual(page, 'her2');
+    const card = page.getByRole('region', { name: 'Caja encontrada' });
+    await expect(card).toContainText('Caja encontrada · HER2');
+    await expect(card.getByRole('heading', { name: 'Herramientas' })).toBeVisible();
+    await expect(card).toContainText('Garaje');
+    await expect(card).toContainText('2 artículos');
+    await expect(card.getByRole('link', { name: 'Nuevo lote aquí' })).toHaveAttribute('href', '/app/batches?boxId=box-herramientas&lockBox=1');
+    await expect(page).toHaveURL(/\/app\/scan$/);
+    await expectNoHorizontalOverflow(page, testInfo);
+    await card.getByRole('link', { name: 'Abrir caja' }).click();
+    await expect(page).toHaveURL(/\/app\/boxes\/box-herramientas$/);
   });
 
-  test('una caja de otro almacén cambia de almacén', async ({ page, api }, testInfo) => {
+  test('una caja de otro almacén cambia de almacén y lo indica', async ({ page, api }, testInfo) => {
     void api;
-    await visit(page, testInfo, '/app/scan', 'Escáner QR');
-    await page.getByRole('textbox', { name: 'Código de caja o token QR' }).fill('EST1');
-    await page.getByRole('button', { name: 'Abrir caja' }).click();
-    await expect(page).toHaveURL(/\/app\/boxes\/box-estanteria$/);
+    await visit(page, testInfo, '/app/scan', 'Escanear');
+    await manual(page, 'EST1');
+    const card = page.getByRole('region', { name: 'Caja encontrada' });
+    await expect(card).toContainText('Estantería');
+    await expect(card).toContainText('Has cambiado al almacén «Trastero».');
     expect(await page.evaluate(() => localStorage.getItem('mw_selected_warehouse_id'))).toBe('c0000000-0000-4000-8000-000000000002');
+    await card.getByRole('link', { name: 'Abrir caja' }).click();
+    await expect(page).toHaveURL(/\/app\/boxes\/box-estanteria$/);
   });
 
-  test('un código inexistente o ambiguo explica el error', async ({ page, api }, testInfo) => {
-    await visit(page, testInfo, '/app/scan', 'Escáner QR');
-    await page.getByRole('textbox', { name: 'Código de caja o token QR' }).fill('NOPE');
-    await page.getByRole('button', { name: 'Abrir caja' }).click();
-    await expect(page.getByText('Código o QR no válido, o caja no encontrada.').first()).toBeVisible();
+  test('un código inexistente, ambiguo o ajeno explica el error sin salir de Escanear', async ({ page, api }, testInfo) => {
+    await visit(page, testInfo, '/app/scan', 'Escanear');
+    await manual(page, 'NOPE');
+    await expect(page.getByRole('alert').filter({ hasText: 'Código o QR no válido, o caja no encontrada.' })).toBeVisible();
     api.fail('GET', /^\/boxes\/resolve\//, 409, 'Ambiguous');
-    await page.getByRole('button', { name: 'Abrir caja' }).click();
-    await expect(page.getByText('Ese código coincide con varias cajas accesibles').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Buscar caja' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Ese código coincide con varias cajas accesibles' })).toBeVisible();
     api.fail('GET', /^\/boxes\/resolve\//, 403, 'Forbidden');
-    await page.getByRole('button', { name: 'Abrir caja' }).click();
-    await expect(page.getByText('No tienes acceso al warehouse de esta caja.').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Buscar caja' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'No tienes acceso al warehouse de esta caja.' })).toBeVisible();
+    await expect(page).toHaveURL(/\/app\/scan$/);
+    await expect(page.getByRole('region', { name: 'Caja encontrada' })).toHaveCount(0);
+  });
+
+  test('las cajas escaneadas aparecen como recientes y se olvidan al cerrar sesión', async ({ page, api }, testInfo) => {
+    void api;
+    await visit(page, testInfo, '/app/scan', 'Escanear');
+    await expect(page.getByText('Las cajas que identifiques aparecerán aquí para volver a ellas.')).toBeVisible();
+    for (const code of ['GAR1', 'COC3', 'HER2']) {
+      await manual(page, code);
+      await expect(page.getByRole('region', { name: 'Caja encontrada' })).toContainText(`Caja encontrada · ${code}`);
+    }
+    const recent = page.getByRole('region', { name: 'Escaneadas recientemente' }).getByRole('link');
+    await expect(recent).toHaveCount(3);
+    await expect(recent.first()).toContainText('Herramientas');
+    await expect(recent.first()).toContainText(/HER2 · ahora mismo/);
+    await page.reload();
+    await expect(recent).toHaveCount(3);
+    await recent.filter({ hasText: 'Cocina' }).click();
+    await expect(page).toHaveURL(/\/app\/boxes\/box-cocina$/);
+    await accountAction(page, testInfo, 'Cerrar sesión');
+    await expect(page).toHaveURL(/\/login/);
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mw_recent_scans:')))).toEqual([]);
   });
 
   test('un enlace de QR se resuelve automáticamente', async ({ page, api }) => {
@@ -210,7 +248,7 @@ test.describe('Escanear', () => {
     await page.addInitScript(() => {
       delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
     });
-    await visit(page, testInfo, '/app/scan', 'Escáner QR');
+    await visit(page, testInfo, '/app/scan', 'Escanear');
     await page.getByRole('button', { name: 'Iniciar cámara' }).click();
     await expect(page.getByText(/no soporta BarcodeDetector/).first()).toBeVisible();
   });

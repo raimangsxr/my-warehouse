@@ -3,6 +3,7 @@ import { Injectable, signal } from '@angular/core';
 import { Observable, finalize, of, shareReplay, tap, throwError } from 'rxjs';
 
 import { environment } from '../core/environment';
+import { clearRecentScans } from './recent-scans';
 
 export interface SignupPayload {
   email: string;
@@ -169,6 +170,7 @@ export class AuthService {
     localStorage.removeItem(this.accessTokenKey);
     localStorage.removeItem(this.refreshTokenKey);
     localStorage.removeItem(this.persistentSessionKey);
+    clearRecentScans();
     this.refreshRequest$ = undefined;
     this.currentUser.set(null);
   }

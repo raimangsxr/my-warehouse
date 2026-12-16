@@ -116,6 +116,16 @@ describe('AuthService', () => {
     expect(service.getRefreshToken()).toBeNull();
   });
 
+  it('logout forgets the boxes scanned on this device', () => {
+    localStorage.setItem('mw_refresh_token', 'refresh');
+    localStorage.setItem('mw_recent_scans:wh-1', JSON.stringify([{ box_id: 'b', name: 'B', short_code: 'B', scanned_at: 'x' }]));
+
+    service.logout().subscribe();
+    httpMock.expectOne(`${environment.apiBaseUrl}/auth/logout`).flush({ message: 'ok' });
+
+    expect(localStorage.getItem('mw_recent_scans:wh-1')).toBeNull();
+  });
+
   it('refreshes session when persistent login is enabled', () => {
     localStorage.setItem('mw_refresh_token', 'refresh');
     localStorage.setItem('mw_persistent_session', '1');

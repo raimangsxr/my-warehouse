@@ -1,210 +1,256 @@
-import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, provideRouter } from '@angular/router';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
 import { HttpTestingController } from '@angular/common/http/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { environment } from '../core/environment';
 import { testBox, testItem } from '../../testing/fixtures';
-import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
+import { BoxItem, BoxTreeNode } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
-import { SyncService } from '../services/sync.service';
 import { NotificationService } from '../services/notification.service';
-import { BoxDetailComponent } from './box-detail.component';
+import { SyncService } from '../services/sync.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
+import { BOX_VIEW_MODE_KEY, BoxDetailComponent, whereInBox } from './box-detail.component';
+import { BoxParentDialogService } from './box-parent-dialog';
+import { buildForest } from './box-tree';
+
+const API = `${environment.apiBaseUrl}/warehouses/wh-test`;
+
+function treeNode(id: string, name: string, parent: string | null, level: number, items: number): BoxTreeNode {
+  return { box: testBox({ id, name, parent_box_id: parent, short_code: id.toUpperCase() }), level, total_items_recursive: items, total_boxes_recursive: 0 };
+}
+
+const FOREST = buildForest([
+  treeNode('garaje', 'Garaje', null, 0, 3),
+  treeNode('herr', 'Herramientas', 'garaje', 1, 2),
+  treeNode('vacia', 'Vacía', null, 0, 0),
+]);
+
+function boxItem(id: string, name: string, boxId: string, path: [string, string][], extra: Partial<BoxItem> = {}): BoxItem {
+  return {
+    ...testItem({ id, name, box_id: boxId, box_path: path.map(([, n]) => n), ...extra }),
+    box_path_ids: path.map(([i]) => i),
+  } as BoxItem;
+}
+
+const ITEMS = [
+  boxItem('taladro', 'Taladro', 'herr', [['garaje', 'Garaje'], ['herr', 'Herramientas']], { description: 'Con maletín' }),
+  boxItem('alargador', 'Alargador', 'garaje', [['garaje', 'Garaje']], { description: null }),
+];
 
 describe('BoxDetailComponent', () => {
   let httpMock: HttpTestingController;
+  let fixture: ComponentFixture<BoxDetailComponent>;
 
   beforeEach(() => {
     localStorage.setItem('mw_selected_warehouse_id', 'wh-test');
-    localStorage.removeItem('box_detail_view_mode');
+    localStorage.removeItem(BOX_VIEW_MODE_KEY);
   });
 
   afterEach(() => {
     httpMock?.verify();
   });
 
-  async function createComponent() {
+  async function configure() {
     await TestBed.configureTestingModule({
       imports: [BoxDetailComponent],
-      providers: [
-        provideRouter([]),
-        ...provideCommonTestProviders(),
-        { provide: ActivatedRoute, useValue: createActivatedRouteMock({ id: 'box-1' }) }
-      ]
+      providers: [provideRouter([]), ...provideCommonTestProviders()],
     }).compileComponents();
-
-    const fixture = TestBed.createComponent(BoxDetailComponent);
     httpMock = TestBed.inject(HttpTestingController);
+  }
+
+  async function setup(boxId = 'garaje', items: BoxItem[] = ITEMS) {
+    await configure();
+    fixture = TestBed.createComponent(BoxDetailComponent);
+    fixture.componentRef.setInput('boxId', boxId);
+    fixture.componentRef.setInput('forest', FOREST);
     fixture.detectChanges();
-
-    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/boxes/box-1`).flush(testBox({ id: 'box-1', name: 'Shelf A' }));
-    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/boxes/box-1/items`).flush([]);
-
+    const node = FOREST.byId.get(boxId)!;
+    httpMock
+      .expectOne(`${API}/boxes/${boxId}`)
+      .flush(testBox({ id: boxId, name: node.box.name, parent_box_id: node.box.parent_box_id, short_code: node.box.short_code, qr_token: `qr-${boxId}` }));
+    httpMock.expectOne(`${API}/boxes/${boxId}/items`).flush(items);
+    fixture.detectChanges();
     return fixture;
   }
 
-  it('should create', async () => {
-    const fixture = await createComponent();
-    expect(fixture.componentInstance).toBeTruthy();
-    expect(fixture.componentInstance.box?.name).toBe('Shelf A');
+  const host = () => fixture.nativeElement as HTMLElement;
+  const text = () => host().textContent ?? '';
+  /** Action labels without the icon ligature text. */
+  const actionLabels = (selector = '.bd__actions > *') =>
+    Array.from(host().querySelectorAll(selector)).map((el) => {
+      const copy = el.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('mat-icon').forEach((icon) => icon.remove());
+      return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+    });
+
+  it('shows breadcrumbs, code, QR token and the labelled box actions, without single-photo entry', async () => {
+    await setup('herr', [ITEMS[0]]);
+    const crumbs = Array.from(host().querySelectorAll('nav[aria-label="Ruta"] a')) as HTMLAnchorElement[];
+    expect(crumbs.map((a) => [a.textContent?.trim(), a.getAttribute('href')])).toEqual([
+      ['Todas las cajas', '/app/boxes'],
+      ['Garaje', '/app/boxes/garaje'],
+    ]);
+    expect(text()).toContain('Código: HERR');
+    expect(text()).toContain('Token QR: qr-herr');
+    expect(actionLabels()).toEqual(['Añadir artículo', 'Nuevo lote en esta caja', 'Imprimir etiqueta QR', 'Mover', 'Renombrar', 'Papelera']);
+    expect(text()).not.toContain('Añadir por foto');
+    const links = Array.from(host().querySelectorAll('.bd__actions a')) as HTMLAnchorElement[];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/app/items/new?boxId=herr', '/app/batches?boxId=herr&lockBox=1']);
   });
 
-  it('persists selected view mode', async () => {
-    const fixture = await createComponent();
-    const component = fixture.componentInstance;
-
-    component.setViewMode('list');
-    expect(component.viewMode).toBe('list');
-    expect(localStorage.getItem('box_detail_view_mode')).toBe('list');
+  it('lists sub-boxes as tiles that open them', async () => {
+    await setup('garaje');
+    const tile = host().querySelector('.bd__tile') as HTMLAnchorElement;
+    expect(tile.getAttribute('href')).toBe('/app/boxes/herr');
+    expect(tile.textContent).toContain('Herramientas');
+    expect(tile.textContent).toContain('2 artículos');
   });
 
-  it.each(['cards', 'list'] as const)('shows and pins item details from the %s view', async (viewMode) => {
-    const fixture = await createComponent();
-    const component = fixture.componentInstance;
-    const item = {
-      ...testItem({
-        id: `preview-${viewMode}`,
-        name: `Artículo ${viewMode}`,
-        photo_url: 'https://example.com/item.jpg',
-        stock: 0,
-        tags: ['muestra']
-      }),
-      box_path_ids: ['box-1']
-    };
-    component.items = [item];
-    component.viewMode = viewMode;
-    component.isMobileView = false;
-    fixture.detectChanges();
-
-    const avatar = fixture.nativeElement.querySelector(`button[aria-label="Foto de ${item.name}"]`) as HTMLElement;
-    expect(avatar).toBeTruthy();
-    avatar.dispatchEvent(new MouseEvent('mouseenter'));
-    fixture.detectChanges();
-
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
-    expect(component.avatarPreviewPinned).toBe(false);
-    expect(fixture.nativeElement.querySelector('.item-detail-name')?.textContent).toContain(item.name);
-    expect(fixture.nativeElement.querySelector('.item-detail-stock')?.textContent).toContain('Stock: 0');
-
-    (fixture.nativeElement.querySelector('.avatar-preview-panel') as HTMLElement).dispatchEvent(new MouseEvent('mouseenter'));
-    avatar.dispatchEvent(new MouseEvent('mouseleave'));
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    fixture.detectChanges();
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
-
-    avatar.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    fixture.detectChanges();
-    expect(component.avatarPreviewPinned).toBe(true);
-    expect(fixture.nativeElement.querySelector('.avatar-preview-backdrop')).toBeTruthy();
-
-    (fixture.nativeElement.querySelector('.avatar-preview-backdrop') as HTMLElement).click();
-    fixture.detectChanges();
-    expect(component.avatarPreviewItem).toBeNull();
-
-    // The photo is a native button: Enter and Space activate it with a click.
-    avatar.click();
-    fixture.detectChanges();
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
-    expect(component.avatarPreviewPinned).toBe(true);
-
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    fixture.detectChanges();
-    expect(component.avatarPreviewItem).toBeNull();
+  it('shows each item with its description or «Sin descripción» and where it is inside the box', async () => {
+    await setup('garaje');
+    const cards = Array.from(host().querySelectorAll('app-item-card')) as HTMLElement[];
+    expect(cards[0].textContent).toContain('Con maletín');
+    expect(cards[0].querySelector('.mw-card__where')?.textContent).toContain('Herramientas');
+    expect(cards[1].textContent).toContain('Sin descripción');
+    expect(cards[1].querySelector('.mw-card__where')?.textContent).toContain('Directamente aquí');
+    expect(text()).toContain('2 resultados');
   });
 
-  it('opens the item detail modal on a mobile tap and closes it from the panel', async () => {
-    const fixture = await createComponent();
-    const component = fixture.componentInstance;
-    const item = { ...testItem({ id: 'preview-touch', photo_url: 'https://example.com/item.jpg' }), box_path_ids: ['box-1'] };
-    component.items = [item];
-    component.viewMode = 'cards';
-    component.isMobileView = true;
+  it('keeps the Tarjetas/Lista preference', async () => {
+    await setup();
+    fixture.componentInstance.setViewMode('list');
     fixture.detectChanges();
-
-    const avatar = fixture.nativeElement.querySelector(`button[aria-label="Foto de ${item.name}"]`) as HTMLElement;
-    avatar.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    fixture.detectChanges();
-
-    expect(component.avatarPreviewItem?.id).toBe(item.id);
-    expect(fixture.nativeElement.querySelector('.avatar-preview-panel')?.classList.contains('avatar-preview-modal')).toBe(true);
-    expect(fixture.nativeElement.querySelector('.item-detail-close')).toBeTruthy();
-
-    (fixture.nativeElement.querySelector('.item-detail-close') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    expect(component.avatarPreviewItem).toBeNull();
+    expect(localStorage.getItem(BOX_VIEW_MODE_KEY)).toBe('list');
+    const list = host().querySelector('app-item-list') as HTMLElement;
+    expect(list.textContent).toContain('Sin descripción');
+    expect(list.textContent).toContain('Directamente aquí');
   });
 
-  it('clears search and reloads items', async () => {
-    const fixture = await createComponent();
+  it('searches the subtree, cancelling a slower older query', async () => {
+    await setup();
     const component = fixture.componentInstance;
-
-    component.searchForm.controls.q.setValue('hammer');
-    component.clearSearch();
-
-    expect(component.searchForm.controls.q.value).toBe('');
-
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/boxes/box-1/items`);
-    req.flush([]);
-    expect(component.items).toEqual([]);
-  });
-
-  it('cancels the previous recursive search when a newer query is entered', async () => {
-    const fixture = await createComponent();
-    const component = fixture.componentInstance;
-
-    component.searchForm.controls.q.setValue('slow query');
+    component.setQuery('slow');
     await new Promise((resolve) => setTimeout(resolve, 320));
-    const slowRequest = httpMock.expectOne(
-      (request) => request.url.endsWith('/boxes/box-1/items') && request.params.get('q') === 'slow query'
-    );
-
-    component.searchForm.controls.q.setValue('latest query');
-    expect(slowRequest.cancelled).toBe(true);
+    const slow = httpMock.expectOne((req) => req.url.endsWith('/boxes/garaje/items') && req.params.get('q') === 'slow');
+    component.setQuery('latest');
+    expect(slow.cancelled).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 320));
-
-    const latestRequest = httpMock.expectOne(
-      (request) => request.url.endsWith('/boxes/box-1/items') && request.params.get('q') === 'latest query'
-    );
-    const latestItem = { ...testItem({ id: 'latest-box-search-result', name: 'Latest result' }), box_path_ids: ['box-1'] };
-    latestRequest.flush([latestItem]);
-
-    expect(component.items.map((item) => item.id)).toEqual([latestItem.id]);
+    httpMock.expectOne((req) => req.params.get('q') === 'latest').flush([ITEMS[0]]);
+    expect(component.items().map((item) => item.id)).toEqual(['taladro']);
+    component.setQuery('', true);
+    httpMock.expectOne((req) => req.url.endsWith('/boxes/garaje/items') && !req.params.has('q')).flush(ITEMS);
+    expect(component.items()).toHaveLength(2);
   });
 
-  it('prints box label via print service', async () => {
-    const fixture = await createComponent();
-    const component = fixture.componentInstance;
-    const printService = TestBed.inject(BoxLabelPrintService);
-    vi.spyOn(printService, 'printLabel');
-
-    component.printLabel();
-
-    expect(printService.printLabel).toHaveBeenCalledWith(component.box);
+  it('loads another box in place when the box id changes', async () => {
+    await setup('garaje');
+    fixture.componentRef.setInput('boxId', 'herr');
+    fixture.detectChanges();
+    httpMock.expectOne(`${API}/boxes/herr`).flush(testBox({ id: 'herr', name: 'Herramientas', parent_box_id: 'garaje' }));
+    httpMock.expectOne(`${API}/boxes/herr/items`).flush([ITEMS[0]]);
+    fixture.detectChanges();
+    expect(host().querySelector('h1')?.textContent).toContain('Herramientas');
   });
 
-  it.each([0, 400, 403, 404, 409, 500])('classifies favorite and stock failures with status %i', async (status) => {
-    const fixture = await createComponent();
+  it('renames inline', async () => {
+    await setup('herr', []);
+    const changed = vi.fn();
+    fixture.componentInstance.treeChanged.subscribe(changed);
+    fixture.componentInstance.startRename(fixture.componentInstance.box()!);
+    fixture.componentInstance.renameValue.set('Herramientas grandes');
+    fixture.componentInstance.saveRename();
+    const req = httpMock.expectOne(`${API}/boxes/herr`);
+    expect(req.request.method).toBe('PATCH');
+    expect(req.request.body).toEqual({ name: 'Herramientas grandes' });
+    req.flush(testBox({ id: 'herr', name: 'Herramientas grandes' }));
+    fixture.detectChanges();
+    expect(host().querySelector('h1')?.textContent).toContain('Herramientas grandes');
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it('moves the box to the parent chosen in the dialog', async () => {
+    await setup('herr', []);
+    const open = vi.spyOn(TestBed.inject(BoxParentDialogService), 'open').mockResolvedValue({ name: null, parentId: null });
+    await fixture.componentInstance.moveBox(fixture.componentInstance.box()!);
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'move', boxId: 'herr', parentId: 'garaje' }));
+    const req = httpMock.expectOne(`${API}/boxes/herr/move`);
+    expect(req.request.body).toEqual({ new_parent_box_id: null });
+    req.flush(testBox({ id: 'herr', parent_box_id: null }));
+    httpMock.expectOne(`${API}/boxes/herr/items`).flush([]);
+  });
+
+  it('trashes an empty box without asking and goes up', async () => {
+    await setup('vacia', []);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const confirm = vi.spyOn(TestBed.inject(ConfirmDialogService), 'confirm');
+    await fixture.componentInstance.trashBox(fixture.componentInstance.box()!);
+    const req = httpMock.expectOne(`${API}/boxes/vacia`);
+    expect(req.request.body).toEqual({ force: false });
+    req.flush({ message: 'ok' });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(['/app/boxes']);
+  });
+
+  it('asks before trashing a box with content, then trashes it all', async () => {
+    await setup('herr', []);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    vi.spyOn(TestBed.inject(ConfirmDialogService), 'confirm').mockResolvedValue(true);
+    await fixture.componentInstance.trashBox(fixture.componentInstance.box()!);
+    const req = httpMock.expectOne(`${API}/boxes/herr`);
+    expect(req.request.body).toEqual({ force: true });
+    req.flush({ message: 'ok' });
+    expect(navigate).toHaveBeenCalledWith(['/app/boxes', 'garaje']);
+  });
+
+  it('does not offer moving or trashing the inbound box', async () => {
+    await configure();
+    fixture = TestBed.createComponent(BoxDetailComponent);
+    fixture.componentRef.setInput('boxId', 'ent');
+    fixture.detectChanges();
+    httpMock.expectOne(`${API}/boxes/ent`).flush(testBox({ id: 'ent', name: 'Entrada', is_inbound: true }));
+    httpMock.expectOne(`${API}/boxes/ent/items`).flush([]);
+    fixture.detectChanges();
+    expect(actionLabels('.bd__actions button[disabled]')).toEqual(['Mover', 'Papelera']);
+  });
+
+  it('prints the box label', async () => {
+    await setup();
+    const print = vi.spyOn(TestBed.inject(BoxLabelPrintService), 'printLabel').mockImplementation(() => undefined);
+    (Array.from(host().querySelectorAll('.bd__actions button')) as HTMLButtonElement[]).find((b) => b.textContent?.includes('Imprimir'))!.click();
+    expect(print).toHaveBeenCalledWith(expect.objectContaining({ id: 'garaje', qr_token: 'qr-garaje' }));
+  });
+
+  it('goes back to the boxes when the box cannot be loaded', async () => {
+    await configure();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    const error = vi.spyOn(TestBed.inject(NotificationService), 'error');
+    fixture = TestBed.createComponent(BoxDetailComponent);
+    fixture.componentRef.setInput('boxId', 'missing');
+    fixture.detectChanges();
+    httpMock.expectOne(`${API}/boxes/missing`).flush('', { status: 404, statusText: 'Not Found' });
+    expect(error).toHaveBeenCalledWith('No se pudo cargar la caja.');
+    expect(navigate).toHaveBeenCalledWith('/app/boxes');
+  });
+
+  it.each([0, 400, 500])('classifies favorite failures with status %i', async (status) => {
+    await setup();
     const component = fixture.componentInstance;
     const enqueue = vi.spyOn(TestBed.inject(SyncService), 'enqueueCommand').mockResolvedValue();
-    const error = vi.spyOn(TestBed.inject(NotificationService), 'error');
-    const item = { ...testItem({ id: 'item-failure', stock: 3, is_favorite: false }), box_path_ids: ['box-1'] };
-    component.items = [item];
-
-    component.toggleFavorite(item);
-    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/favorite`)
-      .flush({}, { status, statusText: 'failure' });
+    const item = component.items()[1];
+    void component.toggleFavorite(item);
+    httpMock.expectOne(`${API}/items/${item.id}/favorite`).flush({}, { status, statusText: 'failure' });
     await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 1 : 0));
-    if (status === 0) await vi.waitFor(() => expect(component.items[0].is_favorite).toBe(true));
-    else expect(component.items[0].is_favorite).toBe(false);
-
-    component.adjustStock(component.items[0], 1);
-    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-failure/stock/adjust`)
-      .flush({}, { status, statusText: 'failure' });
-    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(status === 0 ? 2 : 0));
-    if (status === 0) await vi.waitFor(() => expect(component.items[0].stock).toBe(4));
-    else expect(component.items[0].stock).toBe(3);
-    expect(error).toHaveBeenCalledTimes(status === 0 ? 0 : 2);
+    if (status === 0) await vi.waitFor(() => expect(component.items()[1].is_favorite).toBe(!item.is_favorite));
+    else expect(component.items()[1].is_favorite).toBe(item.is_favorite);
   });
+});
 
+describe('whereInBox', () => {
+  it('says «Directamente aquí» for the box itself and the sub-box path otherwise', () => {
+    expect(whereInBox(ITEMS[1], 'garaje')).toBe('Directamente aquí');
+    expect(whereInBox(ITEMS[0], 'garaje')).toBe('Herramientas');
+    expect(whereInBox({ box_id: 'c', box_path: ['A', 'B', 'C'], box_path_ids: ['a', 'b', 'c'] }, 'a')).toBe('B › C');
+  });
 });

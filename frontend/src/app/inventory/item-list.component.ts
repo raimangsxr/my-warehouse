@@ -72,6 +72,11 @@ import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
                     }
                     @if (item.description) {
                       <span class="mw-table__description" [attr.title]="item.description">{{ item.description }}</span>
+                    } @else if (showEmptyDescription()) {
+                      <span class="mw-table__description mw-table__description--empty">Sin descripción</span>
+                    }
+                    @if (whereByItemId()[item.id]; as where) {
+                      <span class="mw-table__where">{{ where }}</span>
                     }
                   </div>
                 </div>
@@ -162,6 +167,8 @@ import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
       .mw-table__open { cursor: pointer; }
       .mw-table__open:hover { color: var(--mw-color-accent-strong); text-decoration: underline; }
       .mw-table__description { max-width: 280px; overflow: hidden; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
+      .mw-table__description--empty { color: var(--mw-color-subtle); font-style: italic; }
+      .mw-table__where { color: var(--mw-color-ink-2); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-medium); }
       .mw-table__path { color: var(--mw-color-muted); min-width: 140px; }
       .mw-table__path a { color: inherit; }
       .mw-table__path--inbound { color: var(--mw-color-warning); }
@@ -189,6 +196,10 @@ export class ItemListComponent {
   readonly enablePhotoPreview = input(false, { transform: booleanAttribute });
   readonly showPathLinks = input(false, { transform: booleanAttribute });
   readonly boxPathIdsByItemId = input<Record<string, string[]>>({});
+  /** Shows «Sin descripción» when an item has none (box contents). */
+  readonly showEmptyDescription = input(false, { transform: booleanAttribute });
+  /** Where each item is inside the box being viewed, by item id. */
+  readonly whereByItemId = input<Record<string, string>>({});
   readonly openable = input(false, { transform: booleanAttribute });
   readonly activeItemId = input<string | null>(null);
 

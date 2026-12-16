@@ -147,6 +147,13 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Boxes
 
+> **Ticked by `redesign-boxes-intake-and-scan`** (e2e `journeys/boxes.e2e.ts`, `journeys/shell.e2e.ts`; unit specs in `boxes/`). Every bullet stays reachable, with these moves from its design:
+> - The tree and the per-node actions become the explorer: the overview tiles, plus the tree pane beside the detail from 1024 px. Levels 0–1 open the first time; each node shows the name, inbound badge, code and recursive item count. The path, sub-box count and the rest move to the box detail. A «Filtrar cajas» filter was added.
+> - Ver → selecting the box. Imprimir etiqueta, Renombrar, Mover and Papelera move to the labelled actions of the box detail. Mover and Nueva caja use a dialog with a native parent select, which excludes the box and its descendants.
+> - The QR is generated locally as an inline SVG (`qrcode-generator`) with the same content (the `qr_token`). Nothing is sent to `api.qrserver.com`.
+> - Papelera: an empty box goes straight to trash. A box with content asks for confirmation through the in-app dialog before the recursive force delete.
+
+
 - Nueva caja: optional name, parent (Raíz or a path).
 - Tree:
   - expand and collapse; levels 0–1 open the first time;
@@ -160,6 +167,13 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Box detail
 
+> **Ticked by `redesign-boxes-intake-and-scan`** (e2e `journeys/boxes.e2e.ts`). Every bullet stays reachable, with these moves from its design:
+> - Labelled actions: Imprimir etiqueta QR; «Nuevo elemento» → «Añadir artículo» (`items/new?boxId`); «Captura masiva» → «Nuevo lote en esta caja» (`batches?boxId&lockBox=1`).
+> - «Añadir por foto» is removed from the box. The item form's «Rellenar con una foto» keeps the single-photo flow.
+> - Code and QR token are shown as text in the header, with breadcrumbs that reload the box.
+> - Items show the description or «Sin descripción», and where they are («Directamente aquí» or the sub-path). Phones (<600 px) show inventory rows with swipe actions.
+
+
 - Imprimir etiqueta.
 - Nuevo elemento (`items/new?boxId`).
 - Añadir por foto (`items/from-photo?boxId&lockBox=1`).
@@ -172,6 +186,9 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Batches list
 
+> **Ticked by `redesign-boxes-intake-and-scan`** (e2e `journeys/batches.e2e.ts`). Every bullet is kept. The counts use the review statuses (Procesando, Listos, Revisar, Sin identificar, Guardados) and show only non-zero values. The box select is a native select.
+
+
 - Query parameters:
   - `?batchId` redirects to the batch;
   - `?boxId&lockBox=1` locks the box and changes the back label;
@@ -182,6 +199,16 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
   - Abrir; Eliminar (disabled while processing; confirm); refresh.
 
 ## Batch detail
+
+> **Ticked by `redesign-boxes-intake-and-scan`** (e2e `journeys/batches.e2e.ts`; unit specs in `batches/`). Every bullet stays reachable, with these moves from its design:
+> - The board columns become a grid with status filter chips (Todos, Procesando, Listos, Revisar, Sin identificar, Guardados) and counts. The quantity stepper is kept on the cards.
+> - «Guardar procesados» → the contextual save bar: complete, partial or nothing ready. It still calls `commitBatch({})`, which commits `ready` drafts only.
+> - «Marcar como procesado» → «Marcar como listo», now for `review` drafts too (name required). The editor's Eliminar reads «Eliminar del lote».
+> - AI failures are gathered into one notice with «Reprocesar N fotos» (and «Configurar IA» for admins). The per-draft error remains in the editor.
+> - The editor is an aside on desktop and a bottom sheet below 1024 px. On phones the sheet opens on a tap; the priority only preselects.
+> - Polling every 5 s, paused while the tab is hidden. Photos left `uploaded` (no AI key) are started once, so they reach their error instead of staying in processing.
+> - The upload queue continues after a failed photo.
+
 
 - Polling every 5 s.
 - Header:
@@ -227,6 +254,12 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 - The selection is kept in memory for 15 minutes. Errors are shown inline.
 
 ## Scan
+
+> **Ticked by `redesign-boxes-intake-and-scan`** (e2e `journeys/items.e2e.ts` «Escanear», `journeys/shell.e2e.ts`; unit specs in `scan/`, `services/recent-scans.spec.ts`). Every bullet stays reachable, with these moves from its design:
+> - The manual submit reads «Buscar caja». A resolution shows the «Caja encontrada» card (path, items, «Abrir caja», «Nuevo lote aquí») instead of navigating at once. When it switches warehouse, the card says so.
+> - `/app/scan/:qrToken` and `?token=` still navigate straight to the box.
+> - Torch and camera switch are added where the device supports them. The 5 most recent scans per warehouse are kept on the device and cleared on logout.
+
 
 - Camera:
   - Iniciar / Detener;

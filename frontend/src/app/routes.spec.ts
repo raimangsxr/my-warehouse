@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { routes } from './routes';
+import { UrlSegment } from '@angular/router';
+
+import { boxesMatcher, routes } from './routes';
 
 describe('routes', () => {
   it('defines guest auth routes', () => {
@@ -19,6 +21,16 @@ describe('routes', () => {
     for (const path of administrativePaths) {
       expect(appRoute?.children?.find((child) => child.path === path)?.canActivate?.length).toBe(2);
     }
+  });
+
+  it('serves the boxes overview and a box from one explorer route', () => {
+    const seg = (...paths: string[]) => paths.map((path) => new UrlSegment(path, {}));
+    expect(boxesMatcher(seg('boxes'))?.posParams).toBeUndefined();
+    expect(boxesMatcher(seg('boxes', 'box-1'))?.posParams?.['id'].path).toBe('box-1');
+    expect(boxesMatcher(seg('boxes', 'a', 'b'))).toBeNull();
+    expect(boxesMatcher(seg('batches'))).toBeNull();
+    const appRoute = routes.find((route) => route.path === 'app');
+    expect(appRoute?.children?.find((child) => child.matcher === boxesMatcher)?.canActivate?.length).toBe(1);
   });
 
   it('redirects root path to login', () => {
