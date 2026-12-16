@@ -13,7 +13,7 @@ test.describe('Perfil', () => {
 
   test('cambiar la contraseña valida la actual', async ({ page, api, loginAs }, testInfo) => {
     await loginAs('ana');
-    await visit(page, testInfo, '/app/profile', 'Seguridad');
+    await visit(page, testInfo, '/app/profile', 'Escribe la actual y la nueva');
     await page.getByRole('textbox', { name: 'Contraseña actual' }).fill('equivocada1');
     await page.getByRole('textbox', { name: 'Nueva contraseña' }).fill('otra-clave-22');
     await page.getByRole('button', { name: 'Actualizar contraseña' }).click();

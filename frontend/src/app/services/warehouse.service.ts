@@ -59,6 +59,22 @@ export interface ActivityEvent {
   entity_id: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
+  /** Name of the person, resolved by the server (display name or email). */
+  actor_display_name?: string | null;
+  /** Name of the affected item, box, batch, member or warehouse, including deleted ones. */
+  entity_label?: string | null;
+}
+
+/** Server-side filter groups of the activity feed. */
+export type ActivityEventGroup = 'stock' | 'create' | 'move' | 'edit' | 'trash' | 'batch' | 'admin';
+
+export interface ActivityQuery {
+  limit?: number;
+  event_group?: ActivityEventGroup | null;
+  actor_user_id?: string | null;
+  entity_id?: string | null;
+  /** Id of the last event shown: returns the events before it. */
+  before?: string | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -119,10 +135,14 @@ export class WarehouseService {
     );
   }
 
-  activity(warehouseId: string, limit = 50): Observable<ActivityEvent[]> {
-    return this.http.get<ActivityEvent[]>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/activity`, {
-      params: { limit }
-    });
+  activity(warehouseId: string, query: number | ActivityQuery = 50): Observable<ActivityEvent[]> {
+    const options = typeof query === 'number' ? { limit: query } : query;
+    const params: Record<string, string | number> = { limit: options.limit ?? 50 };
+    for (const key of ['event_group', 'actor_user_id', 'entity_id', 'before'] as const) {
+      const value = options[key];
+      if (value) params[key] = value;
+    }
+    return this.http.get<ActivityEvent[]>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/activity`, { params });
   }
 
   members(warehouseId: string): Observable<WarehouseMember[]> {

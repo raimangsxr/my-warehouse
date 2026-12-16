@@ -166,9 +166,14 @@ export class MockApi {
     }),
   ];
 
+  /** Newest first, like the server. Labels are resolved on read, as the server does. */
   readonly activity: ActivityEvent[] = [
-    event('ev-1', CASA, 'u-ana', 'item.created', 'item', 'item-taladro', daysAgo(3)),
-    event('ev-2', CASA, 'u-luis', 'stock.adjusted', 'item', 'item-destornilladores', daysAgo(1)),
+    event('ev-2', CASA, 'u-luis', 'stock.adjusted', 'item', 'item-destornilladores', daysAgo(1), { delta: 1, stock_after: 4, name: 'Juego de destornilladores' }),
+    event('ev-3', CASA, 'u-luis', 'item.moved', 'item', 'item-taladro', daysAgo(2), {
+      name: 'Taladro percutor', from_box_id: 'box-garaje', from_box_name: 'Garaje', to_box_id: 'box-herramientas', to_box_name: 'Herramientas',
+    }),
+    event('ev-1', CASA, 'u-ana', 'item.created', 'item', 'item-taladro', daysAgo(3), { name: 'Taladro percutor' }),
+    event('ev-4', CASA, 'u-ana', 'settings.smtp.updated', 'smtp_setting', CASA, daysAgo(4)),
   ];
 
   conflicts: SyncConflict[] = [
@@ -372,9 +377,7 @@ export class MockApi {
       }
       return { body: { message: 'Warehouse deleted' } };
     }
-    if (rest === '/activity' && method === 'GET') {
-      return { body: this.activity.filter((entry) => entry.warehouse_id === warehouseId).slice(0, Number(query.get('limit') ?? 50)) };
-    }
+    if (rest === '/activity' && method === 'GET') return { body: this.activityPage(warehouseId, query, userId) };
     if (rest === '/invites' && method === 'POST') {
       this.requireAdmin(userId, warehouseId);
       const token = `invite-${this.nextId()}`;
@@ -777,6 +780,33 @@ export class MockApi {
     });
   }
 
+  /** `GET /warehouses/{id}/activity`: group, person and element filters, `before` cursor and labels. */
+  private activityPage(warehouseId: string, query: URLSearchParams, userId: string): ActivityEvent[] {
+    // As the backend: members' emails only label events for administrators.
+    const isAdmin = this.memberships.some((entry) => entry.warehouse_id === warehouseId && entry.user_id === userId && entry.role === 'administrator');
+    const limit = Math.min(Math.max(Number(query.get('limit') ?? 50), 1), 200);
+    const group = query.get('event_group');
+    if (group && !ACTIVITY_GROUP_TYPES[group]) throw new HttpError(422, 'Invalid event_group');
+    let events = this.activity.filter((entry) => entry.warehouse_id === warehouseId);
+    const before = query.get('before');
+    if (before) {
+      const index = events.findIndex((entry) => entry.id === before);
+      if (index < 0) throw new HttpError(400, 'Invalid activity cursor');
+      events = events.slice(index + 1);
+    }
+    if (group) events = events.filter((entry) => ACTIVITY_GROUP_TYPES[group].includes(entry.event_type));
+    const actor = query.get('actor_user_id');
+    if (actor) events = events.filter((entry) => entry.actor_user_id === actor);
+    const entity = query.get('entity_id');
+    if (entity) events = events.filter((entry) => entry.entity_id === entity);
+    return events.slice(0, limit).map((entry) => {
+      const user = this.users.find((candidate) => candidate.id === entry.actor_user_id);
+      const named = this.items.find((candidate) => candidate.id === entry.entity_id) ?? this.boxes.find((candidate) => candidate.id === entry.entity_id);
+      const metaName = typeof entry.metadata['name'] === 'string' ? (entry.metadata['name'] as string) : null;
+      return { ...entry, actor_display_name: user ? user.display_name || (isAdmin ? user.email : null) : null, entity_label: named?.name ?? metaName };
+    });
+  }
+
   private membersOf(warehouseId: string): WarehouseMember[] {
     return this.memberships
       .filter((entry) => entry.warehouse_id === warehouseId)
@@ -1066,6 +1096,7 @@ function event(
   entityType: string,
   entityId: string,
   createdAt: string,
+  metadata: Record<string, unknown> = {},
 ): ActivityEvent {
   return {
     id,
@@ -1074,7 +1105,18 @@ function event(
     event_type: type,
     entity_type: entityType,
     entity_id: entityId,
-    metadata: {},
+    metadata,
     created_at: createdAt,
   };
 }
+
+/** Mirrors `ACTIVITY_EVENT_GROUPS` in `backend/app/services/activity.py`. */
+const ACTIVITY_GROUP_TYPES: Record<string, string[]> = {
+  stock: ['stock.adjusted'],
+  create: ['item.created', 'box.created'],
+  move: ['item.moved', 'items.batch.move'],
+  edit: ['item.updated', 'items.batch.favorite', 'items.batch.unfavorite', 'llm.reprocess.item'],
+  trash: ['item.deleted', 'item.restored', 'box.deleted', 'box.restored', 'items.batch.delete'],
+  batch: ['intake.batch.committed'],
+  admin: ['warehouse.created', 'settings.smtp.updated', 'settings.llm.updated', 'member.role_changed', 'member.removed', 'invite.created', 'invite.accepted'],
+};

@@ -33,15 +33,15 @@ describe('ProfileComponent', () => {
     expect(text).toContain('Versión instalada');
     expect(text).toContain('Nueva versión detectada');
     expect(text).toContain('Última comprobación');
-    expect(text).not.toContain('Service Worker:');
+    expect(text).not.toContain('Service Worker');
   });
 
   it('shows full PWA diagnostics for an administrator of the active warehouse', async () => {
     const fixture = await createProfile();
     TestBed.inject(WarehouseService).selectedWarehouseRole.set('administrator');
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Service Worker:');
-    expect(fixture.nativeElement.textContent).toContain('Prompt de instalación:');
+    expect(fixture.nativeElement.textContent).toContain('Service Worker');
+    expect(fixture.nativeElement.textContent).toContain('Prompt de instalación');
   });
 
   it('updates display name through the profile API', async () => {

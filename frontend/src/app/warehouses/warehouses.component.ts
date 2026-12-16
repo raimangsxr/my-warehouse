@@ -1,183 +1,204 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { MatSelectModule } from '@angular/material/select';
 
 import { APP_VERSION } from '../core/app-version';
 import { AuthService } from '../services/auth.service';
 import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
 import { WarehouseOverview, WarehouseService } from '../services/warehouse.service';
+import { ROLE_LABELS } from '../shell/navigation';
+import { MwButtonDirective } from '../ui/button.directive';
+import { MwStatusBadgeComponent } from '../ui/status-badge.component';
 import { WarehouseDeleteDialogComponent, WarehouseDeleteDialogData } from './warehouse-delete-dialog.component';
 
 @Component({
   selector: 'app-warehouses',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
-    MatButtonModule,
-    MatCardModule,
     MatDialogModule,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
     MatProgressBarModule,
-    MatSelectModule,
+    MwButtonDirective,
+    MwStatusBadgeComponent,
   ],
   template: `
-    <div class="app-page warehouses-page">
-      <header class="page-header">
-        <div>
-          <h1 class="page-title">Tus warehouses</h1>
-          <p class="page-subtitle">Cambia de espacio o elige dónde quieres entrar por defecto</p>
-        </div>
+    <div class="wh">
+      <header class="wh__header">
+        <h1 class="wh__title">Almacenes</h1>
+        <p class="wh__subtitle">Cambia de almacén o elige en cuál entras por defecto.</p>
       </header>
 
-      <mat-card class="surface-card">
-        <mat-progress-bar *ngIf="loadingOverview" mode="indeterminate" />
-        <mat-card-content>
-          <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
-          <div class="warehouse-grid" *ngIf="warehouses.length; else emptyWarehouses">
-            <article class="warehouse-card" *ngFor="let warehouse of warehouses">
-              <div class="warehouse-heading">
-                <mat-icon>warehouse</mat-icon>
-                <div class="grow">
-                  <h2>{{ warehouse.name }}</h2>
-                  <div class="warehouse-badges">
-                    <span class="inline-chip">{{ roleLabel(warehouse.role) }}</span>
-                    <span class="inline-chip active-chip" *ngIf="isActive(warehouse)">Activo</span>
-                    <span class="inline-chip default-chip" *ngIf="isDefault(warehouse)">Predeterminado</span>
+      @if (loadingOverview) {
+        <mat-progress-bar mode="indeterminate" />
+      }
+      @if (errorMessage) {
+        <p class="wh__error" role="alert">{{ errorMessage }}</p>
+      }
+
+      @if (warehouses.length) {
+        <div class="wh__grid">
+          @for (warehouse of warehouses; track warehouse.id) {
+            <article class="wh__card" [class.wh__card--active]="isActive(warehouse)" [attr.aria-labelledby]="'wh-name-' + warehouse.id">
+              <div class="wh__heading">
+                <span class="wh__icon" aria-hidden="true"><mat-icon>warehouse</mat-icon></span>
+                <div class="wh__heading-text">
+                  <h2 class="wh__name" [id]="'wh-name-' + warehouse.id">{{ warehouse.name }}</h2>
+                  <div class="wh__badges">
+                    <mw-status-badge>{{ roleLabel(warehouse.role) }}</mw-status-badge>
+                    @if (isActive(warehouse)) {
+                      <mw-status-badge tone="info">Activo</mw-status-badge>
+                    }
+                    @if (isDefault(warehouse)) {
+                      <mw-status-badge tone="warning">Predeterminado</mw-status-badge>
+                    }
                   </div>
                 </div>
               </div>
 
-              <div class="metric-grid" aria-label="Resumen del warehouse">
-                <div><strong>{{ warehouse.active_item_count ?? 0 }}</strong><span>Artículos</span></div>
-                <div><strong>{{ warehouse.stock_unit_count ?? 0 }}</strong><span>Unidades</span></div>
-                <div><strong>{{ warehouse.active_box_count ?? 0 }}</strong><span>Cajas</span></div>
-                <div><strong>{{ warehouse.open_batch_count ?? 0 }}</strong><span>Lotes abiertos</span></div>
-              </div>
+              <dl class="wh__metrics" aria-label="Resumen del almacén">
+                <div><dt>Artículos</dt><dd>{{ warehouse.active_item_count ?? 0 }}</dd></div>
+                <div><dt>Unidades</dt><dd>{{ warehouse.stock_unit_count ?? 0 }}</dd></div>
+                <div><dt>Cajas</dt><dd>{{ warehouse.active_box_count ?? 0 }}</dd></div>
+                <div><dt>Lotes abiertos</dt><dd>{{ warehouse.open_batch_count ?? 0 }}</dd></div>
+              </dl>
 
-              <section class="members-summary">
-                <div class="members-title"><strong>Acceso</strong><span>{{ warehouse.member_count ?? 0 }} miembros</span></div>
-                <div class="member-row" *ngFor="let member of warehouse.members || []">
-                  <mat-icon>person</mat-icon>
-                  <span class="grow">
-                    {{ member.display_name || member.email || 'Usuario' }}
-                    <small *ngIf="member.email && member.display_name">{{ member.email }}</small>
-                  </span>
-                  <span class="inline-chip">{{ roleLabel(member.role) }}</span>
-                </div>
+              <section class="wh__members" [attr.aria-label]="'Acceso a ' + warehouse.name">
+                <p class="wh__members-title"><span>Acceso</span><span>{{ warehouse.member_count ?? 0 }} miembros</span></p>
+                <ul class="wh__member-list">
+                  @for (member of warehouse.members || []; track member.user_id) {
+                    <li class="wh__member">
+                      <span class="wh__member-name">
+                        {{ member.display_name || member.email || 'Usuario' }}
+                        @if (member.email && member.display_name) {
+                          <small>{{ member.email }}</small>
+                        }
+                      </span>
+                      <span class="wh__member-role">{{ roleLabel(member.role) }}</span>
+                    </li>
+                  }
+                </ul>
               </section>
 
-              <div class="warehouse-actions">
-                <button mat-flat-button color="primary" type="button" (click)="openWarehouse(warehouse.id)" [disabled]="isActive(warehouse)">
+              <div class="wh__actions">
+                <button type="button" mwButton="primary" size="sm" (click)="openWarehouse(warehouse.id)" [disabled]="isActive(warehouse)">
                   {{ isActive(warehouse) ? 'Abierto' : 'Abrir' }}
                 </button>
-                <button mat-stroked-button type="button" (click)="markDefault(warehouse)" [disabled]="isDefault(warehouse) || settingDefaultId === warehouse.id">
-                  <mat-icon>star</mat-icon>{{ isDefault(warehouse) ? 'Predeterminado' : 'Marcar por defecto' }}
+                <button type="button" mwButton="secondary" size="sm" (click)="markDefault(warehouse)" [loading]="settingDefaultId === warehouse.id" [disabled]="isDefault(warehouse) || settingDefaultId === warehouse.id">
+                  <mat-icon aria-hidden="true">star</mat-icon>{{ isDefault(warehouse) ? 'Predeterminado' : 'Marcar por defecto' }}
                 </button>
-                <button mat-stroked-button color="warn" type="button" *ngIf="warehouse.role === 'administrator'" [disabled]="!isOnline || deletingWarehouseId === warehouse.id" (click)="confirmDeleteWarehouse(warehouse)">
-                  Eliminar
-                </button>
+                @if (warehouse.role === 'administrator') {
+                  <button type="button" mwButton="ghost" size="sm" (click)="inviteTo(warehouse)" [attr.aria-label]="'Invitar a ' + warehouse.name">
+                    <mat-icon aria-hidden="true">person_add</mat-icon>Invitar
+                  </button>
+                  <button type="button" mwButton="danger" size="sm" [disabled]="!isOnline || deletingWarehouseId === warehouse.id" [loading]="deletingWarehouseId === warehouse.id" (click)="confirmDeleteWarehouse(warehouse)">
+                    Eliminar
+                  </button>
+                }
               </div>
             </article>
+          }
+        </div>
+      } @else if (!loadingOverview) {
+        <p class="wh__empty">No tienes almacenes todavía. Crea el primero para empezar.</p>
+      }
+
+      @if (administratorWarehouses.length) {
+        <p class="wh__hint">
+          <mat-icon aria-hidden="true">info</mat-icon>
+          <span>Invita desde <strong>Miembros</strong>: abre el almacén y genera allí la invitación con su enlace.</span>
+        </p>
+      }
+
+      @if (canCreateWarehouse()) {
+        <section class="wh__create" aria-labelledby="wh-create-title">
+          <div>
+            <h2 class="wh__create-title" id="wh-create-title">Crear almacén</h2>
+            <p class="wh__create-text">Serás Administrador del nuevo almacén.</p>
           </div>
-          <ng-template #emptyWarehouses>
-            <div class="empty-state">No tienes warehouses todavía. Crea el primero para empezar.</div>
-          </ng-template>
-        </mat-card-content>
-      </mat-card>
+          <form [formGroup]="form" (ngSubmit)="createWarehouse()" class="wh__create-form">
+            <mat-form-field class="wh__create-field">
+              <mat-label>Nombre</mat-label>
+              <mat-icon matPrefix>inventory_2</mat-icon>
+              <input matInput formControlName="name" maxlength="120" />
+            </mat-form-field>
+            <button type="submit" mwButton="primary" class="wh__create-submit" [loading]="loading" [disabled]="loading || form.invalid">Crear almacén</button>
+          </form>
+        </section>
+      }
 
-      <div class="management-grid" *ngIf="canCreateWarehouse() || administratorWarehouses.length">
-        <mat-card class="surface-card" *ngIf="canCreateWarehouse()">
-          <mat-card-content>
-            <h2 class="card-title">Crear warehouse</h2>
-            <p class="card-subtitle">Serás Administrador del nuevo espacio</p>
-            <form [formGroup]="form" (ngSubmit)="createWarehouse()" class="form-stack mt-10">
-              <mat-form-field class="full-width"><mat-label>Nombre</mat-label><mat-icon matPrefix>inventory_2</mat-icon><input matInput formControlName="name" /></mat-form-field>
-              <button mat-flat-button color="primary" [disabled]="loading || form.invalid">{{ loading ? 'Creando...' : 'Crear warehouse' }}</button>
-            </form>
-          </mat-card-content>
-        </mat-card>
-
-        <mat-card class="surface-card" *ngIf="administratorWarehouses.length">
-          <mat-card-content>
-            <h2 class="card-title">Invitar miembro</h2>
-            <p class="card-subtitle">Solo puedes invitar a warehouses que administras</p>
-            <form [formGroup]="inviteForm" (ngSubmit)="createInvite()" class="form-stack mt-10">
-              <mat-form-field class="full-width"><mat-label>Warehouse</mat-label><mat-select formControlName="warehouseId"><mat-option *ngFor="let warehouse of administratorWarehouses" [value]="warehouse.id">{{ warehouse.name }}</mat-option></mat-select></mat-form-field>
-              <mat-form-field class="full-width"><mat-label>Email (opcional)</mat-label><mat-icon matPrefix>mail</mat-icon><input matInput formControlName="email" /></mat-form-field>
-              <mat-form-field class="full-width"><mat-label>Rol</mat-label><mat-select formControlName="role"><mat-option value="contributor">Contribuidor</mat-option><mat-option value="administrator">Administrador</mat-option></mat-select></mat-form-field>
-              <button mat-stroked-button color="primary" type="submit" [disabled]="inviteForm.invalid || inviteLoading">{{ inviteLoading ? 'Generando...' : 'Generar invitación' }}</button>
-            </form>
-            <div class="error mt-8" *ngIf="inviteError">{{ inviteError }}</div>
-            <div class="status-message mt-8" *ngIf="inviteMessage">{{ inviteMessage }}</div>
-            <div class="item-card invite-link-card mt-10" *ngIf="inviteLink"><div class="status-line"><strong>Link:</strong> {{ inviteLink }}</div><div class="status-line"><strong>Token:</strong> {{ inviteToken }}</div></div>
-          </mat-card-content>
-        </mat-card>
-      </div>
-
-      <footer class="app-version-footer">Versión {{ appVersion }}</footer>
+      <footer class="wh__version">Versión {{ appVersion }}</footer>
     </div>
   `,
   styles: [`
-    .warehouses-page { display: grid; gap: 14px; }
-    .warehouses-page .page-header { margin-bottom: 2px; }
-    .app-version-footer { color: var(--text-3); font-size: .75rem; text-align: center; }
-    .warehouse-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px; }
-    .warehouse-card { display: grid; align-content: start; gap: 14px; padding: 16px; border: 1px solid var(--border-soft); border-radius: 14px; background: #fff; box-shadow: 0 4px 14px rgba(31, 41, 55, .06); }
-    .warehouse-heading { display: flex; align-items: flex-start; gap: 10px; }
-    .warehouse-heading h2 { margin: 0 0 6px; font-size: 1.05rem; }
-    .warehouse-badges, .warehouse-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-    .active-chip { color: #0d47a1; background: #e8f1ff; }
-    .default-chip { color: #7a5200; background: #fff5d8; }
-    .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
-    .metric-grid div { display: grid; gap: 2px; text-align: center; padding: 9px 4px; border-radius: 10px; background: var(--surface-2); }
-    .metric-grid strong { font-size: 1.05rem; }
-    .metric-grid span { font-size: .72rem; color: var(--text-2); }
-    .members-summary { display: grid; gap: 7px; }
-    .members-title, .member-row { display: flex; align-items: center; gap: 8px; }
-    .members-title { justify-content: space-between; color: var(--text-2); font-size: .84rem; }
-    .member-row { min-width: 0; font-size: .86rem; }
-    .member-row mat-icon { color: var(--text-3); font-size: 18px; width: 18px; height: 18px; }
-    .member-row small { display: block; color: var(--text-3); overflow-wrap: anywhere; }
-    .management-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; }
-    .invite-link-card { overflow-wrap: anywhere; }
-    @media (max-width: 440px) { .metric-grid { grid-template-columns: repeat(2, 1fr); } .warehouse-actions > button { flex: 1 1 100%; } }
+    :host { display: block; }
+    .wh {
+      box-sizing: border-box; display: grid; gap: var(--mw-space-5); max-width: 1120px; min-width: 0; margin: 0 auto;
+      padding: var(--mw-space-6) var(--mw-space-6) var(--mw-space-10); font-family: var(--mw-font-family); color: var(--mw-color-ink-2);
+    }
+    .wh__title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-2xl); line-height: var(--mw-line-height-tight); }
+    .wh__subtitle { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); }
+    .wh__error { margin: 0; color: var(--mw-color-danger); }
+    .wh__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--mw-space-4); }
+    .wh__card { display: grid; align-content: start; gap: var(--mw-space-4); min-width: 0; padding: var(--mw-space-4); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface); }
+    .wh__card--active { border-color: var(--mw-color-accent); box-shadow: inset 0 0 0 1px var(--mw-color-accent); }
+    .wh__heading { display: flex; align-items: flex-start; gap: var(--mw-space-3); }
+    .wh__icon { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--mw-radius-md); background: var(--mw-color-accent-tint); color: var(--mw-color-accent-strong); }
+    .wh__heading-text { min-width: 0; }
+    .wh__name { margin: 0 0 var(--mw-space-1); color: var(--mw-color-ink); font-size: var(--mw-font-size-lg); overflow-wrap: anywhere; }
+    .wh__badges { display: flex; flex-wrap: wrap; gap: var(--mw-space-1); }
+    .wh__metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--mw-space-2); margin: 0; }
+    .wh__metrics div { display: grid; gap: 2px; padding: var(--mw-space-2) var(--mw-space-1); border-radius: var(--mw-radius-md); background: var(--mw-color-surface-muted); text-align: center; }
+    .wh__metrics dt { order: 2; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); }
+    .wh__metrics dd { order: 1; margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-lg); font-weight: var(--mw-font-weight-semibold); font-variant-numeric: tabular-nums; }
+    .wh__members { display: grid; gap: var(--mw-space-2); }
+    .wh__members-title { display: flex; justify-content: space-between; margin: 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+    .wh__members-title span:first-child { color: var(--mw-color-ink); font-weight: var(--mw-font-weight-semibold); }
+    .wh__member-list { display: grid; gap: var(--mw-space-2); margin: 0; padding: 0; list-style: none; }
+    .wh__member { display: flex; align-items: baseline; justify-content: space-between; gap: var(--mw-space-2); min-width: 0; font-size: var(--mw-font-size-sm); }
+    .wh__member-name { min-width: 0; overflow-wrap: anywhere; }
+    .wh__member-name small { display: block; color: var(--mw-color-muted); }
+    .wh__member-role { flex: none; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); }
+    .wh__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
+    .wh__actions .mat-icon { width: 18px; height: 18px; font-size: 18px; }
+    .wh__empty { margin: 0; color: var(--mw-color-muted); }
+    .wh__hint { display: flex; align-items: flex-start; gap: var(--mw-space-2); margin: 0; padding: var(--mw-space-3) var(--mw-space-4); border-radius: var(--mw-radius-md); background: var(--mw-color-accent-tint); color: var(--mw-color-ink-2); font-size: var(--mw-font-size-sm); }
+    .wh__hint .mat-icon { flex: none; width: 18px; height: 18px; font-size: 18px; color: var(--mw-color-accent-strong); }
+    .wh__create { display: grid; gap: var(--mw-space-3); padding: var(--mw-space-5); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface); }
+    .wh__create-title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-lg); }
+    .wh__create-text { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+    .wh__create-form { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 var(--mw-space-3); }
+    .wh__create-field { flex: 1 1 260px; min-width: 0; }
+    .wh__create-submit { margin-top: 8px; }
+    .wh__version { color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); text-align: center; }
+    @media (max-width: 599.98px) {
+      .wh { gap: var(--mw-space-4); padding: var(--mw-space-4) var(--mw-space-4) var(--mw-space-8); }
+      .wh__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .wh__actions > button, .wh__create-submit { flex: 1 1 100%; }
+      .wh__create { padding: var(--mw-space-4); }
+    }
   `]
 })
 export class WarehousesComponent implements OnInit {
   loading = false;
   loadingOverview = false;
-  inviteLoading = false;
   deletingWarehouseId: string | null = null;
   settingDefaultId: string | null = null;
   errorMessage = '';
-  inviteError = '';
-  inviteMessage = '';
-  inviteLink = '';
-  inviteToken = '';
   warehouses: WarehouseOverview[] = [];
   readonly appVersion = APP_VERSION;
   readonly canCreateWarehouse = this.warehouseService.canCreateWarehouse;
 
   readonly form = this.fb.nonNullable.group({ name: ['', [Validators.required, Validators.maxLength(120)]] });
-  readonly inviteForm = this.fb.group({
-    warehouseId: ['', [Validators.required]],
-    email: ['', [Validators.email]],
-    role: this.fb.nonNullable.control<'administrator' | 'contributor'>('contributor'),
-  });
 
   constructor(
     private readonly fb: FormBuilder,
@@ -196,7 +217,7 @@ export class WarehousesComponent implements OnInit {
 
   get administratorWarehouses(): WarehouseOverview[] { return this.warehouses.filter((warehouse) => warehouse.role === 'administrator'); }
   get isOnline(): boolean { return this.syncService.isOnline(); }
-  roleLabel(role: WarehouseOverview['role']): string { return role === 'administrator' ? 'Administrador' : 'Contribuidor'; }
+  roleLabel(role: WarehouseOverview['role']): string { return ROLE_LABELS[role]; }
   canDeleteWarehouse(warehouse: WarehouseOverview): boolean { return warehouse.role === 'administrator'; }
   isActive(warehouse: WarehouseOverview): boolean { return warehouse.id === this.warehouseService.selectedWarehouseId(); }
   isDefault(warehouse: WarehouseOverview): boolean { return warehouse.id === this.authService.currentUser()?.default_warehouse_id; }
@@ -211,12 +232,12 @@ export class WarehousesComponent implements OnInit {
         this.form.reset();
         this.warehouseService.setSelectedWarehouseId(warehouse.id);
         this.authService.me().subscribe({ error: () => undefined });
-        this.notificationService.success('Warehouse creado correctamente.');
+        this.notificationService.success('Almacén creado.');
         this.router.navigateByUrl('/app/home');
       },
       error: (error: HttpErrorResponse) => {
         this.loading = false;
-        this.errorMessage = error.status === 403 ? 'Solo un Administrador puede crear más warehouses.' : 'No se pudo crear el warehouse.';
+        this.errorMessage = error.status === 403 ? 'Solo un Administrador puede crear más almacenes.' : 'No se pudo crear el almacén.';
         this.notificationService.error(this.errorMessage);
       },
     });
@@ -231,8 +252,8 @@ export class WarehousesComponent implements OnInit {
     if (this.isDefault(warehouse)) return;
     this.settingDefaultId = warehouse.id;
     this.authService.setDefaultWarehouse(warehouse.id).subscribe({
-      next: () => { this.settingDefaultId = null; this.notificationService.success(`${warehouse.name} es ahora tu warehouse predeterminado.`); },
-      error: () => { this.settingDefaultId = null; this.notificationService.error('No se pudo cambiar el warehouse predeterminado.'); },
+      next: () => { this.settingDefaultId = null; this.notificationService.success(`${warehouse.name} es ahora tu almacén predeterminado.`); },
+      error: () => { this.settingDefaultId = null; this.notificationService.error('No se pudo cambiar el almacén predeterminado.'); },
     });
   }
 
@@ -243,26 +264,10 @@ export class WarehousesComponent implements OnInit {
     });
   }
 
-  createInvite(): void {
-    if (this.inviteForm.invalid || this.inviteLoading) return;
-    const warehouseId = this.inviteForm.controls.warehouseId.value;
-    if (!warehouseId) return;
-    this.inviteLoading = true;
-    this.inviteError = '';
-    this.inviteMessage = '';
-    this.warehouseService.createInvite(warehouseId, {
-      email: this.inviteForm.controls.email.value?.trim() || null,
-      role: this.inviteForm.controls.role.value,
-    }).subscribe({
-      next: (invite) => {
-        this.inviteLoading = false;
-        this.inviteLink = invite.invite_url;
-        this.inviteToken = invite.invite_token;
-        this.inviteMessage = invite.email_delivery_message;
-        invite.email_delivery_status === 'sent' ? this.notificationService.success(this.inviteMessage) : this.notificationService.info(this.inviteMessage);
-      },
-      error: () => { this.inviteLoading = false; this.inviteError = 'No se pudo crear la invitación.'; this.notificationService.error(this.inviteError); },
-    });
+  /** Invitations live in Miembros: open this warehouse there. */
+  inviteTo(warehouse: WarehouseOverview): void {
+    this.warehouseService.setSelectedWarehouseId(warehouse.id);
+    this.router.navigateByUrl('/app/members');
   }
 
   private deleteWarehouse(warehouse: WarehouseOverview): void {
@@ -286,12 +291,8 @@ export class WarehousesComponent implements OnInit {
       next: (warehouses) => {
         this.loadingOverview = false;
         this.warehouses = warehouses;
-        const selectedInvite = this.inviteForm.controls.warehouseId.value;
-        if (!this.administratorWarehouses.some((warehouse) => warehouse.id === selectedInvite)) {
-          this.inviteForm.patchValue({ warehouseId: this.administratorWarehouses[0]?.id ?? '' });
-        }
       },
-      error: () => { this.loadingOverview = false; this.errorMessage = 'No se pudieron cargar los warehouses.'; this.notificationService.error(this.errorMessage); },
+      error: () => { this.loadingOverview = false; this.errorMessage = 'No se pudieron cargar los almacenes.'; this.notificationService.error(this.errorMessage); },
     });
   }
 

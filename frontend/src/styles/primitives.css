@@ -101,3 +101,95 @@
 .mat-mdc-menu-panel.mw-sync-menu {
   max-width: min(360px, calc(100vw - 24px));
 }
+
+/* Access screens (login, signup, recovery, invitations), inside mw-auth-layout. */
+.mw-auth-form {
+  display: grid;
+  gap: var(--mw-space-2);
+  min-width: 0;
+}
+
+.mw-auth-form > .mw-btn {
+  width: 100%;
+  margin-top: var(--mw-space-2);
+}
+
+.mw-auth-form__error,
+.mw-auth-form__message {
+  margin: 0;
+  font-size: var(--mw-font-size-sm);
+}
+
+.mw-auth-form__error {
+  color: var(--mw-color-danger);
+}
+
+.mw-auth-form__message {
+  color: var(--mw-color-success);
+}
+
+.mw-auth-strength {
+  display: grid;
+  gap: var(--mw-space-1);
+  margin: 0 0 var(--mw-space-2);
+  color: var(--mw-color-muted);
+  font-size: var(--mw-font-size-xs);
+}
+
+.mw-auth-strength__bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.mw-auth-strength__bar > span {
+  height: 4px;
+  border-radius: var(--mw-radius-pill);
+  background: var(--mw-color-border);
+}
+
+.mw-auth-strength[data-strength='short'] .mw-auth-strength__bar > span:nth-child(1) {
+  background: var(--mw-color-danger);
+}
+
+.mw-auth-strength[data-strength='short'] {
+  color: var(--mw-color-danger);
+}
+
+.mw-auth-strength[data-strength='acceptable'] .mw-auth-strength__bar > span:nth-child(-n + 2) {
+  background: var(--mw-color-warning-fill);
+}
+
+.mw-auth-strength[data-strength='secure'] .mw-auth-strength__bar > span {
+  background: var(--mw-color-success);
+}
+
+.mw-auth-strength[data-strength='secure'] {
+  color: var(--mw-color-success);
+}
+
+.mw-auth-state {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mw-space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mw-auth-state .mat-icon {
+  flex: none;
+}
+
+.mw-auth-state--ok {
+  color: var(--mw-color-success);
+}
+
+.mw-auth-state--error {
+  color: var(--mw-color-danger);
+}
+
+.mw-auth-state__hint {
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: var(--mw-font-size-sm);
+}

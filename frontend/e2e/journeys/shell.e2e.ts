@@ -77,9 +77,9 @@ test.describe('Shell y navegación', () => {
       ['Escanear', /\/app\/scan$/, 'Escanear'],
       ['Papelera', /\/app\/trash$/, 'Papelera'],
       ['Actividad', /\/app\/activity$/, 'Actividad'],
-      ['Miembros', /\/app\/members$/, 'Miembros y roles'],
+      ['Miembros', /\/app\/members$/, 'Miembros'],
       ['Configuración', /\/app\/settings$/, 'Configuración'],
-      ['Conflictos', /\/app\/conflicts$/, 'Conflictos de sync'],
+      ['Conflictos', /\/app\/conflicts$/, 'Conflictos'],
       ['Inicio', /\/app\/home$/, 'Inicio'],
     ] as const) {
       await openNav(page, testInfo, label);
@@ -110,7 +110,7 @@ test.describe('Shell y navegación', () => {
     await expectToast(page, /localmente/);
   });
 
-  for (const [url, ready] of [['/app/profile', 'Aplicación'], ['/app/warehouses', 'Crear warehouse']] as const) {
+  for (const [url, ready] of [['/app/profile', 'Aplicación'], ['/app/warehouses', 'Crear almacén']] as const) {
     test(`un Administrador conserva nombre, rol y Administración al abrir ${url} directamente`, async ({ page, api, loginAs }, testInfo) => {
       void api;
       await loginAs('ana');
@@ -130,7 +130,7 @@ test.describe('Shell y navegación', () => {
   test('sin almacén activo solo se ofrece elegirlo o crearlo, el perfil y cerrar sesión', async ({ page, api, loginAs }, testInfo) => {
     void api;
     await loginAs('nuevo', { warehouse: null });
-    await visit(page, testInfo, '/app/warehouses', 'Crear warehouse');
+    await visit(page, testInfo, '/app/warehouses', 'Crear almacén');
     await expect(page.getByRole('link', { name: 'Elegir o crear almacén' })).toBeVisible();
     await expect(syncPill(page)).toHaveCount(0);
     if (isMobileProject(testInfo)) {
@@ -293,8 +293,8 @@ test.describe('Contadores de navegación', () => {
     await expect(await trashLink()).toContainText(String(before + 1));
 
     await openNav(page, testInfo, 'Papelera');
-    await page.getByRole('article').filter({ hasText: 'Juego de destornilladores' }).getByRole('button', { name: 'Restaurar' }).click();
-    await expectToast(page, 'Artículo restaurado correctamente');
+    await page.getByRole('button', { name: 'Restaurar Juego de destornilladores' }).click();
+    await expectToast(page, 'Artículo restaurado.');
     await expect(await trashLink()).toContainText(String(before));
   });
 });

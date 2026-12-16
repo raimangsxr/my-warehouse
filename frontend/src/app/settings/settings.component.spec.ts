@@ -7,6 +7,7 @@ import { createStandaloneComponent } from '../../testing/component-test-helpers'
 import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
 import { GeminiModelId } from '../services/settings.service';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { SettingsComponent } from './settings.component';
 
 const smtpSettings = {
@@ -131,8 +132,8 @@ describe('SettingsComponent', () => {
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/export`);
     req.flush({ warehouse: { id: 'wh-test' }, boxes: [], items: [] });
 
-    expect(component.transferMessage).toBe('Export generado correctamente.');
-    expect(notificationService.success).toHaveBeenCalledWith('Export generado correctamente.');
+    expect(component.transferMessage).toBe('Copia exportada.');
+    expect(notificationService.success).toHaveBeenCalledWith('Copia exportada.');
   });
 
   it('force syncs warehouse via sync service', async () => {
@@ -171,6 +172,7 @@ describe('SettingsComponent', () => {
     });
 
     await component.forceSync();
+    component.selectSection('sync');
     fixture.detectChanges();
 
     expect(component.syncMessage).toContain('Quedan cambios pendientes');
@@ -182,6 +184,7 @@ describe('SettingsComponent', () => {
     const component = fixture.componentInstance;
     const notificationService = TestBed.inject(NotificationService);
     vi.spyOn(notificationService, 'success');
+    const confirm = vi.spyOn(TestBed.inject(ConfirmDialogService), 'confirm').mockResolvedValue(true);
 
     const payload = { warehouse: { id: 'wh-test' }, boxes: [], items: [] };
     const file = new File([JSON.stringify(payload)], 'export.json', { type: 'application/json' });
@@ -190,6 +193,7 @@ describe('SettingsComponent', () => {
 
     await component.importWarehouse({ target: input } as unknown as Event);
 
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ itemName: 'export.json', confirmLabel: 'Importar' }));
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/import`);
     expect(req.request.method).toBe('POST');
     req.flush({
@@ -199,7 +203,7 @@ describe('SettingsComponent', () => {
       stock_movements_upserted: 1
     });
 
-    expect(component.transferMessage).toContain('Boxes: 2');
+    expect(component.transferMessage).toBe('Importado: 2 cajas, 5 artículos y 1 movimientos.');
     expect(notificationService.success).toHaveBeenCalledWith('Importación completada correctamente.');
   });
 
@@ -218,5 +222,72 @@ describe('SettingsComponent', () => {
     expect(component.transferError).toBe('Archivo JSON inválido.');
     expect(notificationService.error).toHaveBeenCalledWith('Archivo JSON inválido.');
     httpMock.expectNone(`${environment.apiBaseUrl}/warehouses/wh-test/import`);
+  });
+  it('does not send the import when the confirmation is cancelled', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    vi.spyOn(TestBed.inject(ConfirmDialogService), 'confirm').mockResolvedValue(false);
+    const file = new File([JSON.stringify({ warehouse: { id: 'wh-test' } })], 'copia.json', { type: 'application/json' });
+    const input = document.createElement('input');
+    Object.defineProperty(input, 'files', { value: [file] });
+
+    await component.importWarehouse({ target: input } as unknown as Event);
+
+    httpMock.expectNone(`${environment.apiBaseUrl}/warehouses/wh-test/import`);
+    expect(component.transferMessage).toBe('');
+  });
+
+  it('shows the state of each section and «Falta la clave» without an AI key', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    const tabs = Array.from(fixture.nativeElement.querySelectorAll('[role="tab"]') as NodeListOf<HTMLElement>).map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim());
+
+    expect(tabs).toEqual(['Correo: Sin configurar', 'IA: Falta la clave', 'Sincronización: Al día', 'Copias: Exportar o importar']);
+    component.syncConflictsCount = 2;
+    expect(component.status('sync')).toEqual({ tone: 'danger', label: '2 conflictos' });
+  });
+
+  it('points each tab at its panel and moves between tabs with the arrow keys', async () => {
+    const fixture = await createSettings();
+    // Earlier tests may leave another section in the URL hash.
+    fixture.componentInstance.selectSection('correo');
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const tab = (id: string) => el.querySelector(`#cfg-tab-${id}`) as HTMLElement;
+    expect(tab('ia').getAttribute('aria-controls')).toBe('ia');
+    expect(tab('correo').getAttribute('aria-controls')).toBe('cfg-panel-correo');
+    expect(el.querySelector('#' + tab('correo').getAttribute('aria-controls'))).not.toBeNull();
+    expect(tab('correo').getAttribute('tabindex')).toBe('0');
+    expect(tab('ia').getAttribute('tabindex')).toBe('-1');
+
+    tab('correo').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    fixture.detectChanges();
+    expect(tab('ia').getAttribute('aria-selected')).toBe('true');
+    expect(el.querySelector('#ia')).not.toBeNull();
+
+    tab('ia').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    fixture.detectChanges();
+    expect(tab('copias').getAttribute('aria-selected')).toBe('true');
+    tab('copias').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    fixture.detectChanges();
+    expect(tab('correo').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('never puts a saved AI key back in the form', async () => {
+    const fixture = await createStandaloneComponent(SettingsComponent);
+    httpMock = TestBed.inject(HttpTestingController);
+    httpMock.expectOne((request) => request.url.includes('/settings/smtp')).flush({ ...smtpSettings, host: 'smtp.example.test', from_address: 'no-reply@example.test', has_password: true, password_masked: 'ab***yz' });
+    httpMock.expectOne((request) => request.url.includes('/settings/llm')).flush({ ...llmSettings, has_api_key: true, api_key_value: 'secret-key' });
+    await vi.waitFor(() => expect(SyncService.prototype.pull).toHaveBeenCalled());
+    const component = fixture.componentInstance;
+    component.selectSection('ia');
+    fixture.detectChanges();
+
+    expect(component.llmForm.getRawValue().apiKey).toBe('');
+    expect(component.status('ia')).toEqual({ tone: 'success', label: 'Configurada' });
+    expect(component.status('correo')).toEqual({ tone: 'success', label: 'Configurado' });
+    expect(fixture.nativeElement.textContent).not.toContain('secret-key');
+    expect(fixture.nativeElement.textContent).toContain('Hay una clave guardada');
   });
 });

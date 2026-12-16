@@ -3,7 +3,7 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -42,7 +42,12 @@ from app.schemas.warehouse import (
     WarehouseOverviewResponse,
     WarehouseResponse,
 )
-from app.services.activity import record_activity
+from app.services.activity import (
+    ACTIVITY_EVENT_GROUPS,
+    ActivityEventGroup,
+    record_activity,
+    resolve_activity_labels,
+)
 from app.services.box_codes import generate_unique_short_code
 from app.services.security import hash_token
 from app.services.smtp_mailer import SMTPConfigurationError, SMTPDeliveryError, send_smtp_message
@@ -615,22 +620,62 @@ def accept_invite(
 def get_activity(
     warehouse_id: str,
     limit: int = 50,
+    event_group: ActivityEventGroup | None = None,
+    actor_user_id: str | None = None,
+    entity_id: str | None = None,
+    before: str | None = None,
     _membership: Membership = Depends(require_warehouse_membership),
     db: Session = Depends(get_db),
 ) -> list[ActivityEventResponse]:
     safe_limit = max(1, min(limit, 200))
+    query = select(ActivityEvent).where(ActivityEvent.warehouse_id == warehouse_id)
+    if event_group is not None:
+        query = query.where(ActivityEvent.event_type.in_(ACTIVITY_EVENT_GROUPS[event_group]))
+    if actor_user_id:
+        query = query.where(ActivityEvent.actor_user_id == actor_user_id)
+    if entity_id:
+        query = query.where(ActivityEvent.entity_id == entity_id)
+    if before:
+        # The cursor is the last event shown; compare against its stored values so the
+        # (created_at, id) ordering is total and pages have no duplicates or gaps.
+        anchor = db.execute(
+            select(ActivityEvent.created_at, ActivityEvent.id).where(
+                ActivityEvent.id == before,
+                ActivityEvent.warehouse_id == warehouse_id,
+            )
+        ).first()
+        if anchor is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid activity cursor")
+        anchor_created = (
+            select(ActivityEvent.created_at).where(ActivityEvent.id == before).scalar_subquery()
+        )
+        query = query.where(
+            or_(
+                ActivityEvent.created_at < anchor_created,
+                and_(ActivityEvent.created_at == anchor_created, ActivityEvent.id < before),
+            )
+        )
     events = db.scalars(
-        select(ActivityEvent)
-        .where(ActivityEvent.warehouse_id == warehouse_id)
-        .order_by(ActivityEvent.created_at.desc())
-        .limit(safe_limit)
+        query.order_by(ActivityEvent.created_at.desc(), ActivityEvent.id.desc()).limit(safe_limit)
     ).all()
+    # Members' emails are reserved to administrators, as in the overview and the member list.
+    actor_labels, entity_labels = resolve_activity_labels(
+        db,
+        events,
+        warehouse_id,
+        include_emails=_membership.role == WAREHOUSE_ROLE_ADMINISTRATOR,
+    )
     logger.debug(
-        "Warehouse activity listed warehouse_id=%s requested_limit=%s resolved_limit=%s count=%s",
+        "Warehouse activity listed warehouse_id=%s requested_limit=%s resolved_limit=%s count=%s "
+        "event_group=%s actor_filter=%s entity_filter=%s paged=%s",
         warehouse_id,
         limit,
         safe_limit,
         len(events),
+        event_group.value if event_group else None,
+        bool(actor_user_id),
+        bool(entity_id),
+        bool(before),
     )
     return [
         ActivityEventResponse(
@@ -642,6 +687,8 @@ def get_activity(
             entity_id=event.entity_id,
             metadata=event.metadata_json or {},
             created_at=event.created_at,
+            actor_display_name=actor_labels.get(event.actor_user_id),
+            entity_label=entity_labels.get(event.id),
         )
         for event in events
     ]

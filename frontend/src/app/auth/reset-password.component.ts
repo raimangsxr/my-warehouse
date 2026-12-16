@@ -1,74 +1,52 @@
-import { CommonModule } from '@angular/common';
 import { Component } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 
+import { MwAuthLayoutComponent } from './auth-layout.component';
+import { MwButtonDirective } from '../ui/button.directive';
 import { AuthService } from '../services/auth.service';
 
 @Component({
   selector: 'app-reset-password',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     RouterLink,
-    MatButtonModule,
-    MatCardModule,
     MatFormFieldModule,
     MatInputModule,
     MatIconModule,
-    MatProgressBarModule
+    MwAuthLayoutComponent,
+    MwButtonDirective,
   ],
   template: `
-    <div class="auth-layout">
-      <div class="auth-shell">
-        <section class="auth-panel">
-          <h1>Define una nueva contraseña</h1>
-          <p>
-            Usa el token del email para completar el cambio. Después volverás al login automáticamente.
-          </p>
-        </section>
-
-        <mat-card class="auth-card">
-          <mat-card-header>
-            <mat-card-title>Nueva contraseña</mat-card-title>
-            <mat-card-subtitle>Token de un solo uso</mat-card-subtitle>
-          </mat-card-header>
-          <mat-progress-bar *ngIf="loading" mode="indeterminate" />
-          <mat-card-content>
-            <form [formGroup]="form" (ngSubmit)="submit()" class="form-stack">
-              <mat-form-field class="full-width">
-                <mat-label>Token</mat-label>
-                <mat-icon matPrefix>key</mat-icon>
-                <input matInput formControlName="token" />
-              </mat-form-field>
-
-              <mat-form-field class="full-width">
-                <mat-label>Nueva contraseña</mat-label>
-                <mat-icon matPrefix>lock</mat-icon>
-                <input matInput type="password" formControlName="newPassword" autocomplete="new-password" />
-              </mat-form-field>
-
-              <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
-              <div class="status-message" *ngIf="message">{{ message }}</div>
-
-              <button class="full-width" mat-flat-button color="primary" [disabled]="loading || form.invalid">
-                {{ loading ? 'Guardando...' : 'Cambiar contraseña' }}
-              </button>
-            </form>
-          </mat-card-content>
-          <mat-card-actions>
-            <a mat-button routerLink="/login">Volver a login</a>
-          </mat-card-actions>
-        </mat-card>
-      </div>
-    </div>
+    <mw-auth-layout heading="Elige una contraseña nueva" subtitle="El enlace del correo rellena el código. Después volverás a iniciar sesión.">
+      <form [formGroup]="form" (ngSubmit)="submit()" class="mw-auth-form">
+        <mat-form-field>
+          <mat-label>Token</mat-label>
+          <mat-icon matPrefix>key</mat-icon>
+          <input matInput formControlName="token" autocomplete="off" />
+        </mat-form-field>
+        <mat-form-field>
+          <mat-label>Nueva contraseña</mat-label>
+          <mat-icon matPrefix>lock</mat-icon>
+          <input matInput type="password" formControlName="newPassword" autocomplete="new-password" />
+          <mat-hint>Al menos 8 caracteres.</mat-hint>
+        </mat-form-field>
+        @if (errorMessage) {
+          <p class="mw-auth-form__error" role="alert">{{ errorMessage }}</p>
+        }
+        @if (message) {
+          <p class="mw-auth-form__message" role="status">{{ message }}</p>
+        }
+        <button type="submit" mwButton="primary" [loading]="loading" [disabled]="loading || form.invalid">Cambiar contraseña</button>
+      </form>
+      <ng-container authLinks>
+        <a routerLink="/login">Volver a iniciar sesión</a>
+      </ng-container>
+    </mw-auth-layout>
   `
 })
 export class ResetPasswordComponent {

@@ -107,3 +107,14 @@ La API SHALL permitir recuperar todos los cambios posteriores a `since_seq` medi
 - **GIVEN** una transferencia y otra operación que modifican filas compartidas en distinto orden
 - **WHEN** ambas generan eventos de sync
 - **THEN** el mecanismo de paginación no añade un lock de productor que pueda cerrar un ciclo de espera entre esas filas.
+
+### Requirement: Conflictos identificados por nombre
+La pantalla de conflictos SHALL identificar cada conflicto por el nombre del artículo o caja afectado y resumir la diferencia entre servidor y dispositivo, mostrando los datos técnicos solo bajo demanda.
+
+#### Scenario: Revisar un conflicto
+- **WHEN** un Administrador abre Conflictos
+- **THEN** cada conflicto muestra el nombre del elemento, el cambio del dispositivo frente al valor del servidor y las acciones Mantener servidor y Mantener cliente.
+
+#### Scenario: Ver detalle tecnico
+- **WHEN** el Administrador despliega «Detalles técnicos» de un conflicto
+- **THEN** ve el identificador del comando, las versiones y el contenido original.

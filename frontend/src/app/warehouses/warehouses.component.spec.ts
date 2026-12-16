@@ -70,7 +70,7 @@ describe('WarehousesComponent', () => {
 
   it('shows the compiled app version in the footer', () => {
     const fixture = createFixture();
-    const footer = fixture.nativeElement.querySelector('.app-version-footer') as HTMLElement | null;
+    const footer = fixture.nativeElement.querySelector('.wh__version') as HTMLElement | null;
 
     expect(footer?.textContent?.trim()).toBe(`Versión ${APP_VERSION}`);
   });
@@ -131,48 +131,20 @@ describe('WarehousesComponent', () => {
     expect(notificationService.error).toHaveBeenCalledWith('El nombre de confirmación no coincide.');
   });
 
-  it('creates invite successfully', () => {
-    const component = createComponent();
-    component.inviteForm.setValue({ warehouseId: 'wh-test', email: 'guest@example.com', role: 'contributor' });
-    component.createInvite();
+  it('points administrators to Miembros instead of an invitation form', () => {
+    const fixture = TestBed.createComponent(WarehousesComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(`${environment.apiBaseUrl}/auth/me`).flush({ id: 'user-1', email: 'user@example.com', display_name: 'User', default_warehouse_id: null });
+    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/overview`).flush([testWarehouse({ id: 'wh-admin', name: 'Casa', role: 'administrator' })]);
+    fixture.detectChanges();
 
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/invites`);
-    expect(req.request.method).toBe('POST');
-    expect(req.request.body).toEqual({ email: 'guest@example.com', role: 'contributor' });
-    req.flush({
-      warehouse_id: 'wh-test',
-      invite_token: 'token-abc',
-      invite_url: 'https://app.test/invites/token-abc',
-      expires_at: '2026-12-31T00:00:00.000Z',
-      role: 'contributor',
-      email_delivery_status: 'sent',
-      email_delivery_message: 'Invitación enviada por correo.'
-    });
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Invita desde Miembros');
+    expect(el.textContent).not.toContain('Generar invitación');
 
-    expect(component.inviteMessage).toBe('Invitación enviada por correo.');
-    expect(component.inviteLink).toBe('https://app.test/invites/token-abc');
-    expect(notificationService.success).toHaveBeenCalledWith('Invitación enviada por correo.');
-  });
-
-  it('keeps the manual invite link when email delivery fails', () => {
-    const component = createComponent();
-    component.inviteForm.setValue({ warehouseId: 'wh-test', email: 'guest@example.com', role: 'administrator' });
-    component.createInvite();
-
-    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/invites`);
-    req.flush({
-      warehouse_id: 'wh-test',
-      invite_token: 'token-fallback',
-      invite_url: 'https://app.test/invites/token-fallback',
-      expires_at: '2026-12-31T00:00:00.000Z',
-      role: 'administrator',
-      email_delivery_status: 'failed',
-      email_delivery_message: 'Invitación creada, pero no se pudo enviar el correo.'
-    });
-
-    expect(component.inviteMessage).toContain('no se pudo enviar');
-    expect(component.inviteLink).toBe('https://app.test/invites/token-fallback');
-    expect(notificationService.info).toHaveBeenCalledWith(component.inviteMessage);
+    fixture.componentInstance.inviteTo(fixture.componentInstance.warehouses[0]);
+    expect(localStorage.getItem('mw_selected_warehouse_id')).toBe('wh-admin');
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/app/members');
   });
 
   it('deletes warehouse successfully after confirmation', async () => {

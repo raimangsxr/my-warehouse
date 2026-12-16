@@ -196,3 +196,27 @@ def test_release_migrations_reject_failed_upgrade(migration_checkout, migration_
     result = run_alembic(migration_checkout, migration_database, "upgrade", "head")
     assert result.returncode != 0
     assert "broken migration" in result.stderr
+
+
+def test_activity_index_migration_upgrades_and_downgrades(migration_checkout, migration_database):
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
+    expected = {"ix_activity_events_warehouse_created_id", "ix_activity_events_warehouse_entity_created"}
+
+    def activity_indexes():
+        engine = create_engine(migration_database)
+        try:
+            with engine.connect() as connection:
+                return {
+                    row[0]
+                    for row in connection.execute(
+                        text("SELECT indexname FROM pg_indexes WHERE tablename = 'activity_events'")
+                    )
+                }
+        finally:
+            engine.dispose()
+
+    assert expected <= activity_indexes()
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "downgrade", "-1"))
+    assert not expected & activity_indexes()
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
+    assert expected <= activity_indexes()

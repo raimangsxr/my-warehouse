@@ -16,6 +16,8 @@ describe('ItemDetailPageComponent', () => {
 
   beforeEach(() => localStorage.setItem('mw_selected_warehouse_id', 'wh-test'));
   afterEach(() => {
+    // The detail panel loads the item's «Últimos movimientos»; its own spec covers that request.
+    httpMock?.match((request) => request.url.endsWith('/activity')).forEach((request) => request.cancelled || request.flush([]));
     httpMock?.verify();
     vi.restoreAllMocks();
   });

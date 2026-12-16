@@ -2,9 +2,9 @@ import { CASA, PASSWORD, TRASTERO, expect, expectNoHorizontalOverflow, expectToa
 
 test.describe('Autenticación y guards', () => {
   test('login con credenciales válidas entra al almacén predeterminado', async ({ page, api }, testInfo) => {
-    await visit(page, testInfo, '/login', 'Iniciar sesión');
+    await visit(page, testInfo, '/login', 'Inicia sesión');
     await page.getByRole('textbox', { name: 'Email' }).fill('ana@example.com');
-    await page.getByRole('textbox', { name: 'Password' }).fill(PASSWORD);
+    await page.getByRole('textbox', { name: 'Contraseña' }).fill(PASSWORD);
     await page.getByRole('checkbox', { name: 'Mantener sesión en este dispositivo' }).check();
     await page.getByRole('button', { name: 'Entrar' }).click();
     await expect(page).toHaveURL(/\/app\/home$/);
@@ -15,9 +15,9 @@ test.describe('Autenticación y guards', () => {
 
   test('login con credenciales incorrectas muestra el error en línea', async ({ page, api }, testInfo) => {
     void api;
-    await visit(page, testInfo, '/login', 'Iniciar sesión');
+    await visit(page, testInfo, '/login', 'Inicia sesión');
     await page.getByRole('textbox', { name: 'Email' }).fill('ana@example.com');
-    await page.getByRole('textbox', { name: 'Password' }).fill('incorrecta1');
+    await page.getByRole('textbox', { name: 'Contraseña' }).fill('incorrecta1');
     await page.getByRole('button', { name: 'Entrar' }).click();
     await expect(page.locator('main, body').getByText(/credenciales|incorrect|inválid|invalid/i).first()).toBeVisible();
     await expect(page).toHaveURL(/\/login/);
@@ -29,7 +29,7 @@ test.describe('Autenticación y guards', () => {
     await expect(page).toHaveURL(/\/login\?redirect=%2Fapp%2Fprofile/);
     await expect(page.getByRole('link', { name: 'Crear cuenta' })).toHaveAttribute('href', /redirect=%2Fapp%2Fprofile/);
     await page.getByRole('textbox', { name: 'Email' }).fill('ana@example.com');
-    await page.getByRole('textbox', { name: 'Password' }).fill(PASSWORD);
+    await page.getByRole('textbox', { name: 'Contraseña' }).fill(PASSWORD);
     await page.getByRole('button', { name: 'Entrar' }).click();
     await expect(page).toHaveURL(/\/app\/profile$/);
   });
@@ -42,17 +42,49 @@ test.describe('Autenticación y guards', () => {
   });
 
   test('registro crea la cuenta e inicia sesión', async ({ page, api }, testInfo) => {
-    await visit(page, testInfo, '/signup', 'Crear cuenta');
+    await visit(page, testInfo, '/signup', 'Crea tu cuenta');
     await page.getByRole('textbox', { name: 'Email' }).fill('marta@example.com');
-    await page.getByRole('textbox', { name: 'Password' }).fill('clave-segura-1');
+    await page.getByRole('textbox', { name: 'Contraseña' }).fill('clave-segura-1');
     await page.getByRole('button', { name: 'Registrarme' }).click();
     await expect(page).toHaveURL(/\/app\/warehouses$/);
     expect(api.users.some((user) => user.email === 'marta@example.com')).toBe(true);
     await expect(page.getByRole('link', { name: 'Ya tengo cuenta' })).toHaveCount(0);
   });
 
+  test('las pantallas de acceso comparten el titular y caben en el ancho', async ({ page, api }, testInfo) => {
+    void api;
+    for (const [url, heading] of [
+      ['/login', 'Inicia sesión'],
+      ['/signup', 'Crea tu cuenta'],
+      ['/forgot-password', 'Recupera tu contraseña'],
+      ['/reset-password', 'Elige una contraseña nueva'],
+    ] as const) {
+      await visit(page, testInfo, url, heading);
+      await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
+      await expect(page.getByText('Sabe qué hay en cada caja sin abrirla')).toBeVisible();
+    }
+  });
+
+  test('el registro indica la robustez de la contraseña y solo exige 8 caracteres', async ({ page, api }, testInfo) => {
+    void api;
+    await visit(page, testInfo, '/signup', 'Crea tu cuenta');
+    await page.getByRole('textbox', { name: 'Email' }).fill('marta@example.com');
+    const password = page.getByRole('textbox', { name: 'Contraseña' });
+    const submit = page.getByRole('button', { name: 'Registrarme' });
+    await password.fill('corta');
+    await expect(page.getByText('Demasiado corta: usa al menos 8 caracteres')).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await password.fill('ocho-car');
+    await expect(page.getByText('Aceptable: con 12 caracteres o más será segura')).toBeVisible();
+    await expect(submit).toBeEnabled();
+    await password.fill('doce-caracteres');
+    await expect(page.getByText('Segura', { exact: true })).toBeVisible();
+    await expect(submit).toBeEnabled();
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
   test('recuperar contraseña no muestra ningún token', async ({ page, api }, testInfo) => {
-    await visit(page, testInfo, '/forgot-password', 'Recuperar contraseña');
+    await visit(page, testInfo, '/forgot-password', 'Recupera tu contraseña');
     await page.getByRole('textbox', { name: 'Email' }).fill('ana@example.com');
     await page.getByRole('button', { name: /Generar enlace|Enviar enlace/ }).click();
     await expect.poll(() => api.callsTo('POST', /^\/auth\/forgot-password$/).length).toBe(1);
@@ -61,7 +93,7 @@ test.describe('Autenticación y guards', () => {
   });
 
   test('restablecer contraseña con el token del enlace vuelve a login', async ({ page, api }, testInfo) => {
-    await visit(page, testInfo, '/reset-password?token=token-de-prueba-123', 'Define una nueva contraseña');
+    await visit(page, testInfo, '/reset-password?token=token-de-prueba-123', 'Elige una contraseña nueva');
     await expect(page.getByRole('textbox', { name: 'Token' })).toHaveValue('token-de-prueba-123');
     await page.getByRole('textbox', { name: 'Nueva contraseña' }).fill('nueva-clave-99');
     await page.getByRole('button', { name: 'Cambiar contraseña' }).click();
@@ -87,7 +119,7 @@ test.describe('Autenticación y guards', () => {
       await loginAs('ana');
       await page.goto(`/invites/${token}`);
       await expect(page.getByText(message).first()).toBeVisible();
-      await expect(page.getByRole('button', { name: /Ir a (warehouses|almacenes)/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Ir a (mis )?(warehouses|almacenes)/i })).toBeVisible();
       await expectNoHorizontalOverflow(page, testInfo);
     });
   }

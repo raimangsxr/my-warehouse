@@ -1,9 +1,7 @@
-import { CommonModule } from '@angular/common';
-import { AfterViewInit, Component, OnDestroy, OnInit } from '@angular/core';
+import { AfterViewInit, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
@@ -17,16 +15,32 @@ import { GeminiModelId, SettingsService } from '../services/settings.service';
 import { SyncService } from '../services/sync.service';
 import { TransferService, WarehouseExportPayload } from '../services/transfer.service';
 import { WarehouseService } from '../services/warehouse.service';
+import { MwButtonDirective } from '../ui/button.directive';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
+import { MwTone } from '../ui/status-badge.component';
+
+export type SettingsSection = 'correo' | 'ia' | 'sync' | 'copias';
+
+const SECTIONS: ReadonlyArray<{ id: SettingsSection; label: string }> = [
+  { id: 'correo', label: 'Correo' },
+  { id: 'ia', label: 'IA' },
+  { id: 'sync', label: 'Sincronización' },
+  { id: 'copias', label: 'Copias' },
+];
+
+function sectionFromHash(hash: string): SettingsSection {
+  const id = hash.replace(/^#/, '');
+  return SECTIONS.some((entry) => entry.id === id) ? (id as SettingsSection) : 'correo';
+}
 
 @Component({
   selector: 'app-settings',
   standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     ReactiveFormsModule,
     RouterLink,
-    MatCardModule,
+    MwButtonDirective,
     MatFormFieldModule,
     MatInputModule,
     MatButtonModule,
@@ -36,321 +50,329 @@ import { WarehouseService } from '../services/warehouse.service';
     MatProgressBarModule
   ],
   template: `
-    <div class="app-page">
-      <header class="page-header">
-        <div>
-          <h1 class="page-title">Configuración</h1>
-          <p class="page-subtitle">SMTP, LLM, sincronización y backup del warehouse activo</p>
-        </div>
+    <div class="cfg">
+      <header class="cfg__header">
+        <h1 class="cfg__title">Configuración</h1>
+        <p class="cfg__subtitle">Correo, IA, sincronización y copias del almacén activo.</p>
       </header>
 
-      <mat-card class="surface-card">
-        <mat-progress-bar *ngIf="smtpLoading" mode="indeterminate" />
-        <mat-card-content>
-          <div class="card-header-row">
-            <div>
-              <h2 class="card-title">Email SMTP</h2>
-              <p class="card-subtitle">Canal para invitaciones y recuperación de cuenta</p>
-            </div>
+      <nav class="cfg__tabs" role="tablist" aria-label="Secciones de configuración">
+        @for (entry of sections; track entry.id) {
+          <a
+            role="tab"
+            class="cfg__tab"
+            [id]="'cfg-tab-' + entry.id"
+            [href]="'#' + entry.id"
+            [attr.aria-selected]="section === entry.id"
+            [attr.aria-controls]="panelId(entry.id)"
+            [attr.tabindex]="section === entry.id ? 0 : -1"
+            (click)="selectSection(entry.id, $event)"
+            (keydown)="onTabKeydown($event)"
+          >
+            <span class="cfg__tab-label">{{ entry.label }}<span class="mw-sr-only">: </span></span>
+            <span class="cfg__status" [attr.data-tone]="status(entry.id).tone">
+              <span class="cfg__dot" aria-hidden="true"></span>{{ status(entry.id).label }}
+            </span>
+          </a>
+        }
+      </nav>
+
+      @if (section === 'correo') {
+        <section class="cfg__panel" id="cfg-panel-correo" role="tabpanel" aria-labelledby="cfg-tab-correo">
+          @if (smtpLoading) {
+            <mat-progress-bar mode="indeterminate" />
+          }
+          <div class="cfg__intro">
+            <h2 class="cfg__panel-title">Correo SMTP</h2>
+            <p class="cfg__panel-text">Servidor con el que el almacén envía las invitaciones.</p>
           </div>
 
-          <form [formGroup]="smtpForm" (ngSubmit)="saveSmtp()" class="form-stack">
-            <div class="form-row">
+          <form [formGroup]="smtpForm" (ngSubmit)="saveSmtp()" class="cfg__form">
+            <div class="cfg__grid">
               <mat-form-field>
-                <mat-label>Host</mat-label>
-                <input matInput formControlName="host" />
+                <mat-label>Servidor (host)</mat-label>
+                <input matInput formControlName="host" autocomplete="off" />
               </mat-form-field>
               <mat-form-field>
                 <mat-label>Puerto</mat-label>
                 <input matInput type="number" formControlName="port" />
               </mat-form-field>
-            </div>
-
-            <div class="form-row">
               <mat-form-field>
                 <mat-label>Usuario</mat-label>
-                <input matInput formControlName="username" />
+                <input matInput formControlName="username" autocomplete="off" />
               </mat-form-field>
               <mat-form-field>
-                <mat-label>Password (vacío para mantener)</mat-label>
-                <input matInput type="password" formControlName="password" />
+                <mat-label>{{ smtpPasswordMasked ? 'Nueva contraseña (vacío para mantener la actual)' : 'Contraseña' }}</mat-label>
+                <input matInput type="password" formControlName="password" autocomplete="new-password" />
+                @if (smtpPasswordMasked) {
+                  <mat-hint>Contraseña guardada: {{ smtpPasswordMasked }}</mat-hint>
+                }
               </mat-form-field>
-            </div>
-
-            <div class="form-row">
               <mat-form-field>
-                <mat-label>Encriptación</mat-label>
+                <mat-label>Cifrado</mat-label>
                 <mat-select formControlName="encryptionMode">
                   <mat-option value="starttls">STARTTLS</mat-option>
                   <mat-option value="ssl">SSL</mat-option>
-                  <mat-option value="none">Ninguna</mat-option>
+                  <mat-option value="none">Ninguno</mat-option>
                 </mat-select>
               </mat-form-field>
-
               <mat-form-field>
-                <mat-label>From address</mat-label>
-                <input matInput formControlName="fromAddress" />
+                <mat-label>Dirección del remitente</mat-label>
+                <input matInput type="email" formControlName="fromAddress" />
               </mat-form-field>
-
               <mat-form-field>
-                <mat-label>From name</mat-label>
+                <mat-label>Nombre del remitente</mat-label>
                 <input matInput formControlName="fromName" />
               </mat-form-field>
             </div>
-
-            <div class="status-line" *ngIf="smtpPasswordMasked">Password actual: {{ smtpPasswordMasked }}</div>
-
-            <div class="inline-actions">
-              <button mat-flat-button color="primary" [disabled]="smtpForm.invalid || smtpLoading">
-                {{ smtpLoading ? 'Guardando...' : 'Guardar SMTP' }}
-              </button>
-              <mat-form-field>
-                <mat-label>Email destino para test</mat-label>
-                <input matInput [(ngModel)]="smtpTestEmail" [ngModelOptions]="{ standalone: true }" />
-              </mat-form-field>
-              <button mat-stroked-button type="button" (click)="testSmtp()" [disabled]="smtpLoading || !smtpTestEmail.trim()">
-                {{ smtpLoading ? 'Enviando...' : 'Test SMTP' }}
-              </button>
+            <div class="cfg__actions">
+              <button type="submit" mwButton="primary" [loading]="smtpLoading" [disabled]="smtpForm.invalid || smtpLoading">Guardar correo</button>
             </div>
           </form>
 
-          <div class="error" *ngIf="smtpError">{{ smtpError }}</div>
-          <div class="status-message" *ngIf="smtpMessage">{{ smtpMessage }}</div>
-        </mat-card-content>
-      </mat-card>
-
-      <mat-card class="surface-card" id="ia">
-        <mat-progress-bar *ngIf="llmLoading" mode="indeterminate" />
-        <mat-card-content>
-          <div class="card-header-row">
-            <div>
-              <h2 class="card-title">LLM (Gemini)</h2>
-              <p class="card-subtitle">Autogeneración de tags y alias en artículos</p>
+          <div class="cfg__subsection">
+            <h3 class="cfg__sub-title">Probar el envío</h3>
+            <div class="cfg__inline">
+              <mat-form-field class="cfg__grow">
+                <mat-label>Enviar un correo de prueba a</mat-label>
+                <input matInput type="email" [(ngModel)]="smtpTestEmail" [ngModelOptions]="{ standalone: true }" />
+              </mat-form-field>
+              <button type="button" mwButton="secondary" (click)="testSmtp()" [disabled]="smtpLoading || !smtpTestEmail.trim()">Enviar prueba</button>
             </div>
           </div>
 
-          <form [formGroup]="llmForm" (ngSubmit)="saveLlm()" class="form-stack">
-            <div class="form-row">
+          @if (smtpError) {
+            <p class="cfg__error" role="alert">{{ smtpError }}</p>
+          }
+          @if (smtpMessage) {
+            <p class="cfg__message" role="status">{{ smtpMessage }}</p>
+          }
+        </section>
+      }
+
+      @if (section === 'ia') {
+        <section class="cfg__panel" id="ia" role="tabpanel" aria-labelledby="cfg-tab-ia">
+          @if (llmLoading) {
+            <mat-progress-bar mode="indeterminate" />
+          }
+          <div class="cfg__intro">
+            <h2 class="cfg__panel-title">IA (Gemini)</h2>
+            <p class="cfg__panel-text">Sugiere etiquetas y alias de los artículos y procesa las fotos de los lotes.</p>
+          </div>
+
+          <form [formGroup]="llmForm" (ngSubmit)="saveLlm()" class="cfg__form">
+            <div class="cfg__grid">
               <mat-form-field>
-                <mat-label>Provider</mat-label>
+                <mat-label>Proveedor</mat-label>
                 <mat-select formControlName="provider">
                   <mat-option value="gemini">Gemini</mat-option>
                 </mat-select>
               </mat-form-field>
-
               <mat-form-field>
-                <mat-label>Idioma de salida</mat-label>
+                <mat-label>Idioma de las sugerencias</mat-label>
                 <mat-select formControlName="language">
                   <mat-option value="es">Español</mat-option>
                   <mat-option value="en">Inglés</mat-option>
                 </mat-select>
               </mat-form-field>
-
-              <mat-form-field>
-                <mat-label>API key</mat-label>
-                <input matInput [type]="llmApiKeyVisible ? 'text' : 'password'" formControlName="apiKey" />
+              <mat-form-field class="cfg__wide">
+                <mat-label>{{ llmHasApiKey ? 'Nueva clave de API (vacío para mantener la actual)' : 'Clave de API' }}</mat-label>
+                <input matInput [type]="llmApiKeyVisible ? 'text' : 'password'" formControlName="apiKey" autocomplete="off" />
                 <button
                   mat-icon-button
                   matSuffix
                   type="button"
                   (click)="toggleLlmApiKeyVisibility()"
-                  [attr.aria-label]="llmApiKeyVisible ? 'Ocultar API key' : 'Mostrar API key'"
+                  [attr.aria-label]="llmApiKeyVisible ? 'Ocultar clave de API' : 'Mostrar clave de API'"
                 >
                   <mat-icon>{{ llmApiKeyVisible ? 'visibility_off' : 'visibility' }}</mat-icon>
                 </button>
+                <mat-hint>{{ llmHasApiKey ? 'Hay una clave guardada. No se muestra; escribe otra para reemplazarla.' : 'Falta la clave: sin ella no hay sugerencias automáticas.' }}</mat-hint>
               </mat-form-field>
             </div>
 
-            <div class="inline-actions">
-              <mat-checkbox formControlName="autoTagsEnabled">Auto-tags</mat-checkbox>
-              <mat-checkbox formControlName="autoAliasEnabled">Auto-alias</mat-checkbox>
+            <div class="cfg__checks">
+              <mat-checkbox formControlName="autoTagsEnabled">Sugerir etiquetas automáticamente</mat-checkbox>
+              <mat-checkbox formControlName="autoAliasEnabled">Sugerir alias automáticamente</mat-checkbox>
             </div>
 
-            <div class="form-row">
-              <mat-form-field>
-                <mat-label>Workers intake por lote</mat-label>
-                <input matInput type="number" min="1" max="8" formControlName="intakeParallelism" />
-              </mat-form-field>
-              <p class="status-line">
-                Paralelismo del procesamiento IA de fotos en captura por lote. Rango 1-8.
-              </p>
-            </div>
+            <mat-form-field class="cfg__narrow">
+              <mat-label>Fotos procesadas a la vez en un lote</mat-label>
+              <input matInput type="number" min="1" max="8" formControlName="intakeParallelism" />
+              <mat-hint>Entre 1 y 8.</mat-hint>
+            </mat-form-field>
 
-            <div class="model-priority-section">
-              <div class="model-priority-header">
-                <strong>Orden de fallback de modelos</strong>
-                <button mat-stroked-button type="button" (click)="resetModelPriority()" [disabled]="llmLoading">
-                  Restablecer orden por defecto
-                </button>
+            <div class="cfg__subsection">
+              <div class="cfg__sub-head">
+                <h3 class="cfg__sub-title">Orden de los modelos</h3>
+                <button type="button" mwButton="ghost" size="sm" (click)="resetModelPriority()" [disabled]="llmLoading">Restablecer orden</button>
               </div>
-              <p class="status-line">Si un modelo falla (RPM/TPM/RPD o error de request), se prueba el siguiente.</p>
-              <div class="model-priority-list">
-                <div class="model-priority-row" *ngFor="let modelId of llmModelPriority; let index = index">
-                  <div class="model-priority-label">
-                    <span class="priority-chip">{{ index + 1 }}</span>
-                    <span>{{ getGeminiModelLabel(modelId) }}</span>
-                  </div>
-                  <div class="model-priority-actions">
-                    <button
-                      mat-icon-button
-                      type="button"
-                      (click)="moveModelPriority(index, -1)"
-                      [disabled]="llmLoading || index === 0"
-                      aria-label="Subir prioridad"
-                    >
+              <p class="cfg__panel-text">Si un modelo falla o llega a su límite, se prueba el siguiente.</p>
+              <ol class="cfg__models">
+                @for (modelId of llmModelPriority; track modelId; let index = $index; let last = $last) {
+                  <li class="cfg__model">
+                    <span class="cfg__rank">{{ index + 1 }}</span>
+                    <span class="cfg__model-name">{{ getGeminiModelLabel(modelId) }}</span>
+                    <button mat-icon-button type="button" (click)="moveModelPriority(index, -1)" [disabled]="llmLoading || index === 0" [attr.aria-label]="'Subir ' + getGeminiModelLabel(modelId)">
                       <mat-icon>arrow_upward</mat-icon>
                     </button>
-                    <button
-                      mat-icon-button
-                      type="button"
-                      (click)="moveModelPriority(index, 1)"
-                      [disabled]="llmLoading || index === llmModelPriority.length - 1"
-                      aria-label="Bajar prioridad"
-                    >
+                    <button mat-icon-button type="button" (click)="moveModelPriority(index, 1)" [disabled]="llmLoading || last" [attr.aria-label]="'Bajar ' + getGeminiModelLabel(modelId)">
                       <mat-icon>arrow_downward</mat-icon>
                     </button>
-                  </div>
-                </div>
-              </div>
+                  </li>
+                }
+              </ol>
             </div>
 
-            <div class="inline-actions">
-              <button mat-flat-button color="primary" [disabled]="llmLoading">
-                {{ llmLoading ? 'Guardando...' : 'Guardar LLM' }}
-              </button>
+            <div class="cfg__actions">
+              <button type="submit" mwButton="primary" [loading]="llmLoading" [disabled]="llmLoading || llmForm.invalid">Guardar IA</button>
             </div>
           </form>
 
-          <div class="error" *ngIf="llmError">{{ llmError }}</div>
-          <div class="status-message" *ngIf="llmMessage">{{ llmMessage }}</div>
-        </mat-card-content>
-      </mat-card>
+          @if (llmError) {
+            <p class="cfg__error" role="alert">{{ llmError }}</p>
+          }
+          @if (llmMessage) {
+            <p class="cfg__message" role="status">{{ llmMessage }}</p>
+          }
+        </section>
+      }
 
-      <mat-card class="surface-card">
-        <mat-progress-bar *ngIf="syncLoading" mode="indeterminate" />
-        <mat-card-content>
-          <div class="card-header-row">
-            <div>
-              <h2 class="card-title">Offline + Sync</h2>
-              <p class="card-subtitle">Estado de conexión, cola local y sincronización incremental</p>
+      @if (section === 'sync') {
+        <section class="cfg__panel" id="cfg-panel-sync" role="tabpanel" aria-labelledby="cfg-tab-sync">
+          @if (syncLoading) {
+            <mat-progress-bar mode="indeterminate" />
+          }
+          <div class="cfg__intro">
+            <h2 class="cfg__panel-title">Sincronización</h2>
+            <p class="cfg__panel-text">Los cambios hechos sin conexión esperan en este dispositivo hasta que se envían.</p>
+          </div>
+          <dl class="cfg__facts">
+            <div><dt>Conexión</dt><dd>{{ syncOnline ? 'Con conexión' : 'Sin conexión' }}</dd></div>
+            <div><dt>Cambios en cola</dt><dd>{{ syncQueueCount }}</dd></div>
+            <div><dt>Conflictos abiertos</dt><dd>{{ syncConflictsCount }}</dd></div>
+            <div><dt>Último cambio recibido</dt><dd>n.º {{ syncLastSeq }}</dd></div>
+          </dl>
+          <div class="cfg__actions">
+            <button type="button" mwButton="primary" [loading]="syncLoading" (click)="forceSync()" [disabled]="syncLoading">Forzar sync</button>
+            <button type="button" mwButton="secondary" (click)="refreshSyncStatus()" [disabled]="syncLoading">Refrescar estado</button>
+            <a mwButton="ghost" routerLink="/app/conflicts">Ir a conflictos</a>
+          </div>
+          @if (syncError) {
+            <p class="cfg__error" role="alert">{{ syncError }}</p>
+          }
+          @if (syncMessage) {
+            <p class="cfg__message" role="status">{{ syncMessage }}</p>
+          }
+        </section>
+      }
+
+      @if (section === 'copias') {
+        <section class="cfg__panel" id="cfg-panel-copias" role="tabpanel" aria-labelledby="cfg-tab-copias">
+          <div class="cfg__intro">
+            <h2 class="cfg__panel-title">Copias</h2>
+            <p class="cfg__panel-text">Descarga una copia en JSON del almacén o importa una para actualizar sus datos.</p>
+          </div>
+          <div class="cfg__copies">
+            <div class="cfg__copy">
+              <h3 class="cfg__sub-title">Exportar</h3>
+              <p class="cfg__panel-text">Cajas, artículos y movimientos de stock en un archivo.</p>
+              <button type="button" mwButton="secondary" (click)="exportWarehouse()"><mat-icon aria-hidden="true">download</mat-icon>Exportar JSON</button>
+            </div>
+            <div class="cfg__copy">
+              <h3 class="cfg__sub-title">Importar</h3>
+              <p class="cfg__panel-text">Actualiza o añade los elementos del archivo. Se pedirá confirmación antes de aplicarlo.</p>
+              <label class="cfg__file">
+                <span class="cfg__file-label">Elegir archivo JSON</span>
+                <input #importInput class="cfg__file-input" type="file" accept="application/json" (change)="importWarehouse($event)" />
+              </label>
             </div>
           </div>
-
-          <div class="item-card">
-            <div class="status-line"><strong>Conexión:</strong> {{ syncOnline ? 'Online' : 'Offline' }}</div>
-            <div class="status-line"><strong>Comandos en cola:</strong> {{ syncQueueCount }}</div>
-            <div class="status-line"><strong>Last seq:</strong> {{ syncLastSeq }}</div>
-            <div class="status-line"><strong>Conflictos abiertos:</strong> {{ syncConflictsCount }}</div>
-          </div>
-
-          <div class="actions-mobile-full mt-10">
-            <button mat-flat-button color="primary" type="button" (click)="forceSync()" [disabled]="syncLoading">
-              Forzar sync
-            </button>
-            <button mat-stroked-button type="button" (click)="refreshSyncStatus()" [disabled]="syncLoading">
-              Refrescar estado
-            </button>
-            <button mat-stroked-button routerLink="/app/conflicts" type="button">Ir a conflictos</button>
-          </div>
-
-          <div class="error" *ngIf="syncError">{{ syncError }}</div>
-          <div class="status-message" *ngIf="syncMessage">{{ syncMessage }}</div>
-        </mat-card-content>
-      </mat-card>
-
-      <mat-card class="surface-card">
-        <mat-card-content>
-          <div class="card-header-row">
-            <div>
-              <h2 class="card-title">Export / Import</h2>
-              <p class="card-subtitle">Backup JSON e importación validada del warehouse actual</p>
-            </div>
-          </div>
-
-          <div class="actions-mobile-full">
-            <button mat-flat-button color="primary" type="button" (click)="exportWarehouse()">Exportar JSON</button>
-            <input #importInput class="import-input" type="file" accept="application/json" (change)="importWarehouse($event)" />
-          </div>
-
-          <div class="error" *ngIf="transferError">{{ transferError }}</div>
-          <div class="status-message" *ngIf="transferMessage">{{ transferMessage }}</div>
-        </mat-card-content>
-      </mat-card>
+          @if (transferError) {
+            <p class="cfg__error" role="alert">{{ transferError }}</p>
+          }
+          @if (transferMessage) {
+            <p class="cfg__message" role="status">{{ transferMessage }}</p>
+          }
+        </section>
+      }
     </div>
   `,
   styles: [
     `
-      .import-input {
-        max-width: 100%;
+      :host { display: block; }
+      .cfg {
+        box-sizing: border-box; display: grid; gap: var(--mw-space-5); max-width: 960px; min-width: 0; margin: 0 auto;
+        padding: var(--mw-space-6) var(--mw-space-6) var(--mw-space-10); font-family: var(--mw-font-family); color: var(--mw-color-ink-2);
       }
-
-      .model-priority-section {
-        display: grid;
-        gap: 8px;
+      .cfg__title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-2xl); line-height: var(--mw-line-height-tight); }
+      .cfg__subtitle { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); }
+      .cfg__tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--mw-space-2); }
+      .cfg__tab {
+        display: grid; gap: 2px; min-width: 0; padding: var(--mw-space-3); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg);
+        background: var(--mw-color-surface); color: var(--mw-color-ink); text-decoration: none;
       }
-
-      .model-priority-header {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 8px;
-        align-items: center;
+      .cfg__tab:hover { border-color: var(--mw-color-border-strong); }
+      .cfg__tab[aria-selected='true'] { border-color: var(--mw-color-accent); box-shadow: inset 0 0 0 1px var(--mw-color-accent); }
+      .cfg__tab:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: 2px; }
+      .cfg__tab-label { font-weight: var(--mw-font-weight-semibold); }
+      .cfg__status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); overflow-wrap: anywhere; }
+      .cfg__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--mw-color-subtle); }
+      .cfg__status[data-tone='success'] .cfg__dot { background: var(--mw-color-success); }
+      .cfg__status[data-tone='warning'] .cfg__dot { background: var(--mw-color-warning); }
+      .cfg__status[data-tone='danger'] .cfg__dot { background: var(--mw-color-danger); }
+      .cfg__panel {
+        display: grid; gap: var(--mw-space-4); min-width: 0; padding: var(--mw-space-5); border: 1px solid var(--mw-color-border);
+        border-radius: var(--mw-radius-lg); background: var(--mw-color-surface); scroll-margin-top: var(--mw-space-6);
       }
-
-      .model-priority-list {
-        display: grid;
-        gap: 6px;
-      }
-
-      .model-priority-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 8px 10px;
-        border: 1px solid rgba(127, 127, 127, 0.25);
-        border-radius: 10px;
-      }
-
-      .model-priority-label {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-width: 0;
-      }
-
-      .model-priority-actions {
-        display: inline-flex;
-        align-items: center;
-      }
-
-      .priority-chip {
-        display: inline-flex;
-        width: 22px;
-        height: 22px;
-        border-radius: 999px;
-        align-items: center;
-        justify-content: center;
-        font-size: 12px;
-        font-weight: 600;
-        background: rgba(25, 118, 210, 0.12);
-        color: #0d47a1;
-        flex-shrink: 0;
-      }
-
-      @media (max-width: 600px) {
-        .import-input {
-          width: 100%;
-        }
-
-        .model-priority-header {
-          align-items: stretch;
-        }
+      .cfg__panel-title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-lg); }
+      .cfg__panel-text { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .cfg__form { display: grid; gap: var(--mw-space-3); min-width: 0; }
+      .cfg__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--mw-space-3); }
+      .cfg__wide { grid-column: 1 / -1; }
+      .cfg__narrow { max-width: 320px; }
+      .cfg__checks { display: flex; flex-wrap: wrap; gap: var(--mw-space-2) var(--mw-space-5); }
+      .cfg__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
+      .cfg__actions .mat-icon, .cfg__copy .mat-icon { width: 18px; height: 18px; font-size: 18px; }
+      .cfg__subsection { display: grid; gap: var(--mw-space-2); padding-top: var(--mw-space-3); border-top: 1px solid var(--mw-color-border); }
+      .cfg__sub-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--mw-space-2); }
+      .cfg__sub-title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-md); }
+      .cfg__inline { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--mw-space-3); }
+      .cfg__inline > button { margin-top: 8px; }
+      .cfg__grow { flex: 1 1 240px; min-width: 0; }
+      .cfg__models { display: grid; gap: var(--mw-space-2); margin: 0; padding: 0; list-style: none; }
+      .cfg__model { display: flex; align-items: center; gap: var(--mw-space-2); padding: var(--mw-space-1) var(--mw-space-1) var(--mw-space-1) var(--mw-space-3); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-md); }
+      .cfg__rank { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--mw-color-accent-tint); color: var(--mw-color-accent-strong); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-semibold); }
+      .cfg__model-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .cfg__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--mw-space-3); margin: 0; }
+      .cfg__facts div { padding: var(--mw-space-3); border-radius: var(--mw-radius-md); background: var(--mw-color-surface-muted); }
+      .cfg__facts dt { color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); }
+      .cfg__facts dd { margin: 2px 0 0; color: var(--mw-color-ink); font-weight: var(--mw-font-weight-semibold); }
+      .cfg__copies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--mw-space-3); }
+      .cfg__copy { display: grid; align-content: start; justify-items: start; gap: var(--mw-space-2); padding: var(--mw-space-4); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-md); }
+      .cfg__file { display: grid; gap: var(--mw-space-1); max-width: 100%; }
+      .cfg__file-label { font-size: var(--mw-font-size-sm); font-weight: var(--mw-font-weight-medium); }
+      .cfg__file-input { max-width: 100%; font: inherit; font-size: var(--mw-font-size-sm); }
+      .cfg__error { margin: 0; color: var(--mw-color-danger); }
+      .cfg__message { margin: 0; color: var(--mw-color-success); }
+      @media (max-width: 719.98px) {
+        .cfg { gap: var(--mw-space-4); padding: var(--mw-space-4) var(--mw-space-4) var(--mw-space-8); }
+        .cfg__tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .cfg__panel { padding: var(--mw-space-4); }
+        .cfg__grid, .cfg__copies { grid-template-columns: minmax(0, 1fr); }
       }
     `
   ]
 })
 export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
+  private readonly confirmDialog = inject(ConfirmDialogService);
+  readonly sections = SECTIONS;
+  /** The open section; `#correo`, `#ia`, `#sync` and `#copias` link straight to one. */
+  section: SettingsSection = typeof window === 'undefined' ? 'correo' : sectionFromHash(window.location.hash);
+  /** Saved SMTP host and sender, as last loaded or saved: what makes Correo «Configurado». */
+  smtpConfigured = false;
+  /** Whether a Gemini key is stored. The key itself is never shown again. */
+  llmHasApiKey = false;
   readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
   readonly geminiModelCatalog: ReadonlyArray<{ id: GeminiModelId; label: string }> = [
     { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
@@ -413,10 +435,57 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
     private readonly notificationService: NotificationService
   ) {}
 
-  /** «Configurar IA» (from a batch) links here with #ia: bring the LLM card into view. */
+  /** «Configurar IA» (from a batch) links here with #ia: open that section and bring it into view. */
   ngAfterViewInit(): void {
     if (typeof window !== 'undefined' && window.location.hash === '#ia') {
       setTimeout(() => document.getElementById('ia')?.scrollIntoView?.({ block: 'start' }));
+    }
+  }
+
+  /** The IA panel keeps its historical `#ia` id (deep links); the others use `cfg-panel-<id>`. */
+  panelId(section: SettingsSection): string {
+    return section === 'ia' ? 'ia' : `cfg-panel-${section}`;
+  }
+
+  /** Arrow keys, Home and End move between the tabs and select the focused one. */
+  onTabKeydown(event: KeyboardEvent): void {
+    const index = SECTIONS.findIndex((entry) => entry.id === this.section);
+    const last = SECTIONS.length - 1;
+    const next =
+      event.key === 'ArrowRight' ? (index + 1) % SECTIONS.length
+      : event.key === 'ArrowLeft' ? (index - 1 + SECTIONS.length) % SECTIONS.length
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? last
+      : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    const target = SECTIONS[next].id;
+    this.selectSection(target);
+    if (typeof document !== 'undefined') document.getElementById(`cfg-tab-${target}`)?.focus();
+  }
+
+  selectSection(section: SettingsSection, event?: Event): void {
+    event?.preventDefault();
+    this.section = section;
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${section}`);
+    }
+  }
+
+  /** The state dot of each section, from what is loaded: no secret is needed to compute it. */
+  status(section: SettingsSection): { tone: MwTone; label: string } {
+    switch (section) {
+      case 'correo':
+        return this.smtpConfigured ? { tone: 'success', label: 'Configurado' } : { tone: 'warning', label: 'Sin configurar' };
+      case 'ia':
+        return this.llmHasApiKey ? { tone: 'success', label: 'Configurada' } : { tone: 'warning', label: 'Falta la clave' };
+      case 'sync':
+        if (!this.syncOnline) return { tone: 'warning', label: 'Sin conexión' };
+        if (this.syncConflictsCount) return { tone: 'danger', label: this.syncConflictsCount === 1 ? '1 conflicto' : `${this.syncConflictsCount} conflictos` };
+        if (this.syncQueueCount) return { tone: 'warning', label: this.syncQueueCount === 1 ? '1 cambio en cola' : `${this.syncQueueCount} cambios en cola` };
+        return { tone: 'success', label: 'Al día' };
+      case 'copias':
+        return { tone: 'neutral', label: 'Exportar o importar' };
     }
   }
 
@@ -454,14 +523,15 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
       .subscribe({
         next: (res) => {
           this.smtpLoading = false;
-          this.smtpMessage = 'SMTP guardado.';
+          this.smtpMessage = 'Correo guardado.';
           this.notificationService.success(this.smtpMessage);
           this.smtpPasswordMasked = res.password_masked;
+          this.smtpConfigured = !!(res.host && res.from_address);
           this.smtpForm.patchValue({ password: '' });
         },
         error: () => {
           this.smtpLoading = false;
-          this.smtpError = 'No se pudo guardar SMTP.';
+          this.smtpError = 'No se pudo guardar el correo.';
           this.notificationService.error(this.smtpError);
         }
       });
@@ -478,11 +548,11 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
       next: (res) => {
         this.smtpLoading = false;
         this.smtpMessage = res.message;
-        this.notificationService.success(res.message || 'Test SMTP completado.');
+        this.notificationService.success(res.message || 'Correo de prueba enviado.');
       },
       error: (err) => {
         this.smtpLoading = false;
-        this.smtpError = err?.error?.detail || 'No se pudo ejecutar test SMTP.';
+        this.smtpError = err?.error?.detail || 'No se pudo enviar el correo de prueba.';
         this.notificationService.error(this.smtpError);
       }
     });
@@ -509,15 +579,17 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
       .subscribe({
         next: (res) => {
           this.llmLoading = false;
-          this.llmMessage = 'LLM guardado.';
+          this.llmMessage = 'IA guardada.';
           this.notificationService.success(this.llmMessage);
-          this.llmForm.patchValue({ apiKey: res.api_key_value || '' });
+          // The stored key is never put back in the form: an empty field keeps it.
+          this.llmForm.patchValue({ apiKey: '' });
+          this.llmHasApiKey = res.has_api_key;
           this.llmModelPriority = this.normalizeModelPriority(res.model_priority);
           this.llmApiKeyVisible = false;
         },
         error: () => {
           this.llmLoading = false;
-          this.llmError = 'No se pudo guardar LLM.';
+          this.llmError = 'No se pudo guardar la IA.';
           this.notificationService.error(this.llmError);
         }
       });
@@ -598,11 +670,11 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
     this.transferService.exportWarehouse(this.selectedWarehouseId).subscribe({
       next: (snapshot) => {
         this.downloadSnapshot(snapshot);
-        this.transferMessage = 'Export generado correctamente.';
+        this.transferMessage = 'Copia exportada.';
         this.notificationService.success(this.transferMessage);
       },
       error: () => {
-        this.transferError = 'No se pudo exportar el warehouse.';
+        this.transferError = 'No se pudo exportar el almacén.';
         this.notificationService.error(this.transferError);
       }
     });
@@ -625,9 +697,18 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
     try {
       const raw = await file.text();
       const parsed = JSON.parse(raw) as WarehouseExportPayload;
+      const confirmed = await this.confirmDialog.confirm({
+        title: '¿Importar este archivo?',
+        message: 'Se añadirán o actualizarán las cajas, artículos y movimientos del archivo en el almacén activo. Esta acción modifica sus datos.',
+        itemName: file.name,
+        confirmLabel: 'Importar',
+      });
+      if (!confirmed) {
+        return;
+      }
       this.transferService.importWarehouse(this.selectedWarehouseId, parsed).subscribe({
         next: (res) => {
-          this.transferMessage = `${res.message}. Boxes: ${res.boxes_upserted}, Items: ${res.items_upserted}, Movimientos: ${res.stock_movements_upserted}.`;
+          this.transferMessage = `Importado: ${res.boxes_upserted} cajas, ${res.items_upserted} artículos y ${res.stock_movements_upserted} movimientos.`;
           this.notificationService.success('Importación completada correctamente.');
         },
         error: () => {
@@ -671,6 +752,7 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
           fromName: smtp.from_name || ''
         });
         this.smtpPasswordMasked = smtp.password_masked;
+        this.smtpConfigured = !!(smtp.host && smtp.from_address);
       }
     });
     this.settingsService.getLlmSettings(this.selectedWarehouseId).subscribe({
@@ -678,12 +760,13 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.llmForm.patchValue({
           provider: llm.provider,
           language: llm.language,
-          apiKey: llm.api_key_value || '',
+          apiKey: '',
           intakeParallelism: llm.intake_parallelism,
           autoTagsEnabled: llm.auto_tags_enabled,
           autoAliasEnabled: llm.auto_alias_enabled
         });
         this.llmModelPriority = this.normalizeModelPriority(llm.model_priority);
+        this.llmHasApiKey = llm.has_api_key;
       }
     });
   }

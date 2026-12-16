@@ -33,28 +33,30 @@ test.describe('Almacenes', () => {
     await visit(page, testInfo, '/app/warehouses', 'Trastero');
     const trastero = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Trastero' }) });
     await trastero.getByRole('button', { name: 'Marcar por defecto' }).click();
-    await expectToast(page, 'Trastero es ahora tu warehouse predeterminado');
+    await expectToast(page, 'Trastero es ahora tu almacén predeterminado');
     expect(api.users.find((user) => user.id === 'u-ana')!.default_warehouse_id).toBe(TRASTERO);
   });
 
   test('crear un almacén lo selecciona y abre Inicio', async ({ page, api, loginAs }, testInfo) => {
     await loginAs('ana');
-    await visit(page, testInfo, '/app/warehouses', 'Crear warehouse');
+    await visit(page, testInfo, '/app/warehouses', 'Crear almacén');
     await page.getByRole('textbox', { name: 'Nombre', exact: true }).fill('Oficina');
-    await page.getByRole('button', { name: 'Crear warehouse' }).click();
+    await page.getByRole('button', { name: 'Crear almacén' }).click();
     await expect(page).toHaveURL(/\/app\/home$/);
     const created = api.warehouses.find((warehouse) => warehouse.name === 'Oficina')!;
     expect(await page.evaluate(() => localStorage.getItem('mw_selected_warehouse_id'))).toBe(created.id);
   });
 
-  test('invitar a un miembro muestra el enlace y el estado de entrega', async ({ page, api, loginAs }, testInfo) => {
+  test('las invitaciones se hacen desde Miembros', async ({ page, api, loginAs }, testInfo) => {
+    void api;
     await loginAs('ana');
-    await visit(page, testInfo, '/app/warehouses', 'Invitar miembro');
-    await page.getByRole('textbox', { name: 'Email (opcional)' }).fill('pepa@example.com');
-    await page.getByRole('button', { name: 'Generar invitación' }).click();
-    await expect(page.getByText(/\/invites\/invite-/).first()).toBeVisible();
-    await expect(page.getByText('SMTP no configurado').first()).toBeVisible();
-    expect(api.callsTo('POST', new RegExp(`^/warehouses/${CASA}/invites$`))[0].body).toMatchObject({ email: 'pepa@example.com', role: 'contributor' });
+    await visit(page, testInfo, '/app/warehouses', 'Invita desde');
+    await expect(page.getByRole('button', { name: 'Generar invitación' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Invitar a Trastero' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Invitar a Casa' }).click();
+    await expect(page).toHaveURL(/\/app\/members$/);
+    await expect(page.getByRole('heading', { name: 'Invitar a Casa' })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('mw_selected_warehouse_id'))).toBe(CASA);
   });
 
   test('eliminar un almacén exige escribir su nombre', async ({ page, api, loginAs }, testInfo) => {
@@ -78,7 +80,7 @@ test.describe('Almacenes', () => {
   test('sin almacenes se ofrece crear el primero', async ({ page, api, loginAs }, testInfo) => {
     void api;
     await loginAs('nuevo', { warehouse: null });
-    await visit(page, testInfo, '/app/warehouses', 'Crear warehouse');
-    await expect(page.getByRole('heading', { name: 'Invitar miembro' })).toHaveCount(0);
+    await visit(page, testInfo, '/app/warehouses', 'Crear almacén');
+    await expect(page.getByText('Invita desde')).toHaveCount(0);
   });
 });

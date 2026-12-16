@@ -1,73 +1,53 @@
-import { CommonModule } from '@angular/common';
-import { Component } from '@angular/core';
+import { Component, computed } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 
+import { MwAuthLayoutComponent, PASSWORD_STRENGTH_LABELS, passwordStrength } from './auth-layout.component';
+import { MwButtonDirective } from '../ui/button.directive';
 import { AuthService } from '../services/auth.service';
 
 @Component({
   selector: 'app-signup',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     RouterLink,
-    MatButtonModule,
-    MatCardModule,
     MatFormFieldModule,
     MatInputModule,
     MatIconModule,
-    MatProgressBarModule
+    MwAuthLayoutComponent,
+    MwButtonDirective,
   ],
   template: `
-    <div class="auth-layout">
-      <div class="auth-shell">
-        <section class="auth-panel">
-          <h1>Crea tu espacio de inventario</h1>
-          <p>
-            Configura warehouses compartidos y mantén control del contenido por cajas con trazabilidad de stock.
-          </p>
-        </section>
-
-        <mat-card class="auth-card">
-          <mat-card-header>
-            <mat-card-title>Crear cuenta</mat-card-title>
-            <mat-card-subtitle>Empieza en menos de un minuto</mat-card-subtitle>
-          </mat-card-header>
-          <mat-progress-bar *ngIf="loading" mode="indeterminate" />
-          <mat-card-content>
-            <form [formGroup]="form" (ngSubmit)="submit()" class="form-stack">
-              <mat-form-field class="full-width">
-                <mat-label>Email</mat-label>
-                <mat-icon matPrefix>mail</mat-icon>
-                <input matInput formControlName="email" autocomplete="email" />
-              </mat-form-field>
-
-              <mat-form-field class="full-width">
-                <mat-label>Password</mat-label>
-                <mat-icon matPrefix>lock</mat-icon>
-                <input matInput type="password" formControlName="password" autocomplete="new-password" />
-              </mat-form-field>
-
-              <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
-
-              <button class="full-width" mat-flat-button color="primary" [disabled]="loading || form.invalid">
-                {{ loading ? 'Creando cuenta...' : 'Registrarme' }}
-              </button>
-            </form>
-          </mat-card-content>
-          <mat-card-actions>
-            <a mat-button routerLink="/login" [queryParams]="authRedirectQueryParams">Ya tengo cuenta</a>
-          </mat-card-actions>
-        </mat-card>
-      </div>
-    </div>
+    <mw-auth-layout heading="Crea tu cuenta" subtitle="Empieza en menos de un minuto.">
+      <form [formGroup]="form" (ngSubmit)="submit()" class="mw-auth-form">
+        <mat-form-field>
+          <mat-label>Email</mat-label>
+          <mat-icon matPrefix>mail</mat-icon>
+          <input matInput type="email" formControlName="email" autocomplete="email" />
+        </mat-form-field>
+        <mat-form-field subscriptSizing="dynamic">
+          <mat-label>Contraseña</mat-label>
+          <mat-icon matPrefix>lock</mat-icon>
+          <input matInput type="password" formControlName="password" autocomplete="new-password" aria-describedby="signup-strength" />
+        </mat-form-field>
+        <div class="mw-auth-strength" id="signup-strength" [attr.data-strength]="strength()" aria-live="polite">
+          <span class="mw-auth-strength__bar" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span class="mw-auth-strength__label">{{ strengthLabel() }}</span>
+        </div>
+        @if (errorMessage) {
+          <p class="mw-auth-form__error" role="alert">{{ errorMessage }}</p>
+        }
+        <button type="submit" mwButton="primary" [loading]="loading" [disabled]="loading || form.invalid">Registrarme</button>
+      </form>
+      <ng-container authLinks>
+        <a routerLink="/login" [queryParams]="authRedirectQueryParams">Ya tengo cuenta</a>
+      </ng-container>
+    </mw-auth-layout>
   `
 })
 export class SignupComponent {
@@ -85,6 +65,14 @@ export class SignupComponent {
     private readonly router: Router,
     private readonly route: ActivatedRoute
   ) {}
+
+  private readonly password = toSignal(this.form.controls.password.valueChanges, { initialValue: '' });
+  /** Hint only: the 8-character minimum is the single rule the form enforces. */
+  readonly strength = computed(() => passwordStrength(this.password()));
+  readonly strengthLabel = computed(() => {
+    const strength = this.strength();
+    return strength === 'empty' ? 'Usa al menos 8 caracteres; con 12 o más será segura.' : PASSWORD_STRENGTH_LABELS[strength];
+  });
 
   get authRedirectQueryParams(): Record<string, string> {
     const redirect = this.redirectTarget();
