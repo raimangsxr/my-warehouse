@@ -269,3 +269,14 @@ El sistema SHALL generar el código QR de la etiqueta imprimible de una caja en 
 #### Scenario: Imprimir etiqueta
 - **WHEN** un miembro imprime la etiqueta de una caja
 - **THEN** la etiqueta muestra el nombre, el código corto y un QR que abre esa caja, y no se realiza ninguna petición a un dominio externo.
+
+### Requirement: Ultimos movimientos en el detalle del articulo
+El detalle de un artículo SHALL mostrar sus eventos de actividad más recientes como frases legibles, con enlace a la actividad completa filtrada por ese artículo.
+
+#### Scenario: Articulo con movimientos
+- **WHEN** un miembro abre el detalle de un artículo con ajustes de stock y un movimiento de caja
+- **THEN** ve los últimos eventos de ese artículo, como «Luis lo movió desde Estantería B · ayer», y un enlace «Ver toda la actividad».
+
+#### Scenario: Articulo sin actividad
+- **WHEN** el artículo no tiene eventos
+- **THEN** el bloque de movimientos no se muestra.

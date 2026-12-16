@@ -1,0 +1,93 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Actividad legible
+La actividad del almacén SHALL mostrarse como frases en español que nombran a la persona, la acción y el elemento afectado, agrupadas por día, sin códigos de evento ni identificadores internos.
+
+#### Scenario: Ajuste de stock
+- **WHEN** un miembro consulta la actividad tras un ajuste de stock
+- **THEN** ve una frase como «Ana sumó 1 unidad a Taladro percutor (ahora 2)», con la hora y un enlace al artículo.
+
+#### Scenario: Elemento borrado despues del evento
+- **GIVEN** un evento sobre un artículo que después se envió a la papelera
+- **WHEN** se muestra la actividad
+- **THEN** la frase conserva el nombre del artículo.
+
+#### Scenario: Emails reservados a administradores
+- **GIVEN** un miembro sin nombre visible o un evento sobre una invitación
+- **WHEN** un Contribuidor consulta la actividad
+- **THEN** las etiquetas no muestran ningún email (la frase dice «Alguien» o nombra el elemento de forma genérica), mientras que un Administrador sí ve el email como etiqueta.
+
+#### Scenario: Agrupacion por dia
+- **WHEN** la actividad incluye eventos de hoy, de ayer y de fechas anteriores
+- **THEN** aparecen bajo los encabezados «Hoy», «Ayer» y la fecha en formato `es-ES`.
+
+### Requirement: Filtros y paginacion de la actividad
+La actividad SHALL poderse filtrar por tipo de evento, por persona y por elemento, y cargar eventos anteriores por páginas, aplicando los filtros en el servidor.
+
+#### Scenario: Filtrar por persona y tipo
+- **WHEN** un miembro elige la persona «Luis» y el tipo «Stock»
+- **THEN** solo ve ajustes de stock hechos por Luis.
+
+#### Scenario: Cargar actividad anterior
+- **WHEN** el miembro pulsa «Cargar actividad anterior»
+- **THEN** se añaden los eventos anteriores al último mostrado, sin duplicados ni huecos, con los mismos filtros.
+
+#### Scenario: Cliente sin filtros
+- **WHEN** un cliente solicita la actividad sin los nuevos parámetros
+- **THEN** recibe los mismos eventos y campos que antes, más el nombre de la persona y la etiqueta del elemento.
+
+### Requirement: Papelera con origen y restauracion multiple
+La papelera SHALL separar artículos y cajas, mostrar la caja de origen y cuándo se borró cada elemento, y permitir restaurar uno o varios a la vez con opción de deshacer.
+
+#### Scenario: Restaurar varios articulos
+- **WHEN** un miembro selecciona varios artículos de la papelera y pulsa «Restaurar seleccionados»
+- **THEN** vuelven a su caja de origen y un aviso ofrece «Deshacer», que los envía de nuevo a la papelera.
+
+#### Scenario: Caja con padre borrado
+- **WHEN** falla la restauración de una caja porque su caja padre está en la papelera
+- **THEN** la interfaz explica que primero hay que restaurar la caja padre.
+
+### Requirement: Configuracion por secciones con estado
+La configuración del almacén SHALL organizarse en las secciones Correo, IA, Sincronización y Copias, cada una con un indicador de si está configurada o requiere atención, sin mostrar de nuevo los secretos guardados.
+
+#### Scenario: IA sin clave
+- **GIVEN** un almacén sin clave de IA guardada
+- **WHEN** un Administrador abre Configuración
+- **THEN** la sección IA muestra el estado «Falta la clave» y las demás secciones su propio estado.
+
+#### Scenario: Secreto guardado
+- **WHEN** un Administrador vuelve a abrir una sección con contraseña SMTP o clave de IA guardadas
+- **THEN** ve que existen, enmascaradas, y puede reemplazarlas sin poder leerlas.
+
+### Requirement: Importacion confirmada antes de aplicarse
+La importación de un almacén SHALL pedir confirmación, nombrando el archivo elegido y advirtiendo de que modificará los datos del almacén, antes de enviarlo.
+
+#### Scenario: Cancelar importacion
+- **WHEN** un Administrador elige un archivo de importación y cancela la confirmación
+- **THEN** no se envía el archivo ni cambia ningún dato.
+
+#### Scenario: Confirmar importacion
+- **WHEN** el Administrador confirma la importación
+- **THEN** se aplica el flujo existente y se muestran los recuentos de cajas, artículos y movimientos importados.
+
+### Requirement: Registro de ediciones y movimientos de articulos
+El sistema SHALL registrar en la actividad, en la misma transacción que el cambio, la edición de los datos de un artículo, su cambio de caja con las cajas de origen y destino, y el stock resultante de cada ajuste.
+
+#### Scenario: Mover un articulo de caja
+- **WHEN** un miembro cambia la caja de un artículo
+- **THEN** la actividad registra el movimiento con los nombres de la caja de origen y de destino.
+
+#### Scenario: Editar un articulo
+- **WHEN** un miembro modifica el nombre, la descripción, las etiquetas u otros datos de un artículo
+- **THEN** la actividad registra la edición indicando qué datos cambiaron, sin copiar sus valores privados.
+
+#### Scenario: Stock resultante
+- **WHEN** se ajusta el stock de un artículo
+- **THEN** el evento incluye la cantidad resultante tras el ajuste.
+
+#### Scenario: Evento anterior sin stock resultante
+- **GIVEN** un ajuste registrado antes de este cambio
+- **WHEN** se muestra en la actividad
+- **THEN** la frase indica la cantidad sumada o restada sin inventar el stock resultante.

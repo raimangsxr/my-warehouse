@@ -52,6 +52,8 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Auth
 
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/auth.e2e.ts`; unit specs in `auth/`, `invites/`). Every bullet is kept inside the shared `mw-auth-layout` (brand panel on desktop, one column on phones, headline «Sabe qué hay en cada caja sin abrirla»). «Password» reads «Contraseña», «Recuperar contraseña» reads «¿Olvidaste la contraseña?», and «Ir a warehouses» reads «Ir a mis almacenes». The progress bar became the button's loading state. Signup adds the strength hint; the 8-character minimum is still the only rule.
+
 - Login:
   - Email; password (min 8); «Mantener sesión en este dispositivo».
   - Shows a progress bar and an inline error.
@@ -68,6 +70,8 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
   - Button «Ir a warehouses».
 
 ## Warehouses
+
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/warehouses.e2e.ts`, `journeys/shell.e2e.ts`). Every bullet stays, except «Invitar miembro», which moved to Miembros for the active warehouse with the same call, link, token and delivery message. Almacenes now shows the «Invita desde Miembros» hint, and administrators get an «Invitar» button per card that opens that warehouse's Miembros.
 
 - Cards from `overview()`:
   - name, role, Activo, Predeterminado;
@@ -88,6 +92,8 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 - States: loading, error, empty.
 
 ## Profile
+
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/profile.e2e.ts`; unit spec `profile/`). Every bullet is kept. «Seguridad» reads «Contraseña», and the diagnostics sit in a «Diagnóstico» block shown only to administrators.
 
 - Display name (max 120; empty → null); email read-only.
 - Change password: current and new (min 8); the form resets on success.
@@ -272,16 +278,22 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Trash
 
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/history-admin.e2e.ts` «Papelera», `journeys/shell.e2e.ts`; unit spec `trash/`). The bullets are kept in Artículos and Cajas tabs with counts. They add search, the origin path, «Borrado hace X», multiple restore with progress and «Deshacer». The parent hint names the deleted parent.
+
 - Deleted boxes and deleted items, each with Restaurar.
 - A box-restore error hints that the parent is deleted.
 - Empty states.
 
 ## Activity
 
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/history-admin.e2e.ts` «Actividad»; unit specs in `activity/`). The last 50 events stay the first page. The raw `event_type` and `actor_user_id` are replaced by Spanish sentences that name the person and the element, grouped by day. The screen adds type and person filters, a search, «Cargar actividad anterior» and `?entity=`. The empty state is kept.
+
 - Last 50 events: `event_type`, short date, raw `actor_user_id`.
 - Empty state.
 
 ## Conflicts (admin)
+
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/history-admin.e2e.ts` «Conflictos»; unit spec `conflicts/`). Every bullet is kept. The entity is named, and the change is shown field by field against the server. The command id, versions, entity id and payload JSON are under the collapsed «Detalles técnicos».
 
 - Actualizar (pull).
 - Card fields: entity, versions, date, command id, payload JSON.
@@ -290,12 +302,16 @@ It was taken from the code on `main` at commit `edb673e`. Paths are relative to 
 
 ## Members (admin)
 
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/history-admin.e2e.ts` «Miembros»; unit spec `members/`). Every bullet is kept. «Guardar rol» appears once the role changes. The invitation form now lives here.
+
 - List of members.
 - Role select with «Guardar rol»: 409 when it would leave no admin; refreshes your own role.
 - Retirar: not offered for yourself; confirm; 404 and 409 mapped.
 - Static «Permisos efectivos» table.
 
 ## Settings (admin)
+
+> **Ticked by `redesign-history-admin-and-access`** (e2e `journeys/history-admin.e2e.ts` «Configuración»; unit spec `settings/`). Every field and action is kept in the Correo, IA, Sincronización and Copias sections, each with a status dot; `#ia` still opens IA. The stored Gemini key is no longer put back in the field: an empty field keeps it, and show/hide applies to a new key. Import now asks for confirmation, naming the file.
 
 - SMTP:
   - host, port, username;
