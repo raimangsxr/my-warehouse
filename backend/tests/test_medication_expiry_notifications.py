@@ -355,13 +355,25 @@ def test_retry_sends_only_confirmed_failed_recipient(client, monkeypatch):
         assert member_delivery.last_error is None
 
 
-def test_uncertain_smtp_outcome_is_not_automatically_retried(client, monkeypatch):
-    email = "expiry-notify-uncertain@example.com"
+@pytest.mark.parametrize(
+    ("failure", "expected_category"),
+    [
+        ("timeout", "smtp:timeout"),
+        ("connection", "smtp:connection"),
+        ("configuration", "smtp:configuration"),
+        ("unexpected", "smtp:unexpected"),
+    ],
+)
+def test_smtp_failures_retry_until_default_attempt_limit(
+    client, monkeypatch, caplog, failure, expected_category
+):
+    email = f"expiry-notify-{failure}@example.com"
     headers = signup_and_login(client, email)
-    warehouse = create_warehouse(client, headers, "Resultado incierto")
+    warehouse = create_warehouse(client, headers, "Reintento limitado")
     user_id = _user_id(email)
     with Session(bind=engine) as db:
-        _add_smtp(db, warehouse["id"], user_id)
+        if failure != "configuration":
+            _add_smtp(db, warehouse["id"], user_id)
         _add_medication(
             db,
             warehouse_id=warehouse["id"],
@@ -374,23 +386,80 @@ def test_uncertain_smtp_outcome_is_not_automatically_retried(client, monkeypatch
 
     calls: list[str] = []
 
-    def timeout_after_send(_smtp, *, to_email: str, subject: str, body: str) -> None:
+    def raise_smtp_failure(_smtp, *, to_email: str, subject: str, body: str) -> None:
         calls.append(to_email)
-        raise SMTPDeliveryError("timeout")
+        if failure == "unexpected":
+            raise RuntimeError("sensitive SMTP exception detail")
+        raise SMTPDeliveryError(failure)
 
-    monkeypatch.setattr(notifications, "send_smtp_message", timeout_after_send)
+    monkeypatch.setattr(notifications, "send_smtp_message", raise_smtp_failure)
     with Session(bind=engine) as db:
         first = notifications.process_due_warehouses(db, now=JANUARY_2026)
         second = notifications.process_due_warehouses(db, now=JANUARY_2026)
+        third = notifications.process_due_warehouses(db, now=JANUARY_2026)
+        exhausted = notifications.process_due_warehouses(db, now=JANUARY_2026)
 
     assert first.failed == 1 and first.attempted == 1
-    assert second.skipped == 1 and second.attempted == 0
-    assert calls == [email]
+    assert second.failed == third.failed == 1
+    assert second.attempted == third.attempted == 1
+    assert exhausted.skipped == 1 and exhausted.attempted == 0
+    assert calls == ([] if failure == "configuration" else [email] * 3)
     with Session(bind=engine) as db:
         delivery = db.scalar(select(MedicationExpiryDelivery))
         assert delivery.status == "failed"
-        assert delivery.last_error == "smtp:uncertain"
-        assert delivery.attempt_count == 1
+        assert delivery.last_error == expected_category
+        assert delivery.attempt_count == 3
+    assert "sensitive SMTP exception detail" not in caplog.text
+
+
+def test_legacy_uncertain_delivery_can_retry_but_stays_deduplicated_after_success(client, monkeypatch):
+    email = "expiry-notify-legacy-uncertain@example.com"
+    headers = signup_and_login(client, email)
+    warehouse = create_warehouse(client, headers, "Fallo previo incierto")
+    user_id = _user_id(email)
+    with Session(bind=engine) as db:
+        _add_smtp(db, warehouse["id"], user_id)
+        _add_medication(
+            db,
+            warehouse_id=warehouse["id"],
+            created_by=user_id,
+            name="Medicamento",
+            shelf_name="Estante",
+            expiries=[(1, 2026)],
+        )
+        db.add(
+            MedicationExpiryDelivery(
+                warehouse_id=warehouse["id"],
+                recipient_user_id=user_id,
+                period="2026-01",
+                status="failed",
+                attempt_count=1,
+                last_error="smtp:uncertain",
+            )
+        )
+        db.commit()
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        notifications,
+        "send_smtp_message",
+        lambda _smtp, *, to_email, subject, body: calls.append(to_email),
+    )
+    with Session(bind=engine) as db:
+        retry = notifications.process_due_warehouses(db, now=JANUARY_2026)
+        repeated = notifications.process_due_warehouses(db, now=JANUARY_2026)
+
+    assert retry.delivered == 1 and retry.attempted == 1
+    assert repeated.skipped == 1 and repeated.attempted == 0
+    assert calls == [email]
+    with Session(bind=engine) as db:
+        delivery = db.scalar(select(MedicationExpiryDelivery))
+        assert delivery is not None
+        assert (delivery.status, delivery.attempt_count, delivery.last_error) == (
+            "delivered",
+            2,
+            None,
+        )
 
 
 @pytest.mark.parametrize("day,hour,expected", [(1, 2, True), (1, 3, False), (2, 0, False)])

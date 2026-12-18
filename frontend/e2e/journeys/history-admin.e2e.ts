@@ -223,15 +223,21 @@ test.describe('Configuración', () => {
     await expect(page.getByText('Falta la clave: sin ella no hay sugerencias automáticas.')).toBeVisible();
   });
 
-  test('guardar el horario mensual conserva el aviso de SMTP pendiente', async ({ page, api }, testInfo) => {
+  test('guardar horario e intentos conserva el aviso de SMTP pendiente', async ({ page, api }, testInfo) => {
     await visit(page, testInfo, '/app/settings#medicamentos', 'Avisos de medicamentos');
     await expect(page.getByText('Los avisos requieren configurar SMTP para este almacén.')).toBeVisible();
     await page.getByRole('spinbutton', { name: 'Día del mes' }).fill('12');
     await page.getByRole('spinbutton', { name: 'Hora local' }).fill('19');
-    await page.getByRole('button', { name: 'Guardar horario' }).click();
+    await page.getByRole('spinbutton', { name: 'Límite de intentos por mes' }).fill('5');
+    await page.getByRole('button', { name: 'Guardar avisos' }).click();
 
-    await expectToast(page, 'Horario guardado.');
-    expect(api.medicationExpiry[CASA]).toMatchObject({ day_of_month: 12, hour_of_day: 19, smtp_configured: false });
+    await expectToast(page, 'Configuración de avisos guardada.');
+    expect(api.medicationExpiry[CASA]).toMatchObject({
+      day_of_month: 12,
+      hour_of_day: 19,
+      max_attempts: 5,
+      smtp_configured: false
+    });
     await expect(page.getByRole('tab', { name: /Avisos de medicamentos\s*:\s*SMTP pendiente/ })).toBeVisible();
   });
 

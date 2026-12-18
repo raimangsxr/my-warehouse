@@ -22,10 +22,22 @@ export interface SMTPSettings {
   password_masked: string | null;
 }
 
+export type MedicationExpiryFailureCategory =
+  | 'authentication'
+  | 'configuration'
+  | 'connection'
+  | 'delivery'
+  | 'timeout'
+  | 'uncertain'
+  | 'unexpected';
+
 export interface MedicationExpirySettings {
   warehouse_id: string;
   day_of_month: number;
   hour_of_day: number;
+  max_attempts: number;
+  exhausted_deliveries: number;
+  exhausted_failure_categories: MedicationExpiryFailureCategory[];
   smtp_configured: boolean;
   updated_by: string | null;
 }
@@ -91,7 +103,7 @@ export class SettingsService {
 
   updateMedicationExpirySettings(
     warehouseId: string,
-    payload: { day_of_month: number; hour_of_day: number }
+    payload: { day_of_month: number; hour_of_day: number; max_attempts: number }
   ): Observable<MedicationExpirySettings> {
     const params = new HttpParams().set('warehouse_id', warehouseId);
     return this.http.put<MedicationExpirySettings>(

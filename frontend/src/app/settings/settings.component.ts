@@ -11,7 +11,11 @@ import { MatSelectModule } from '@angular/material/select';
 import { Subscription } from 'rxjs';
 
 import { NotificationService } from '../services/notification.service';
-import { GeminiModelId, SettingsService } from '../services/settings.service';
+import {
+  GeminiModelId,
+  MedicationExpiryFailureCategory,
+  SettingsService
+} from '../services/settings.service';
 import { SyncService } from '../services/sync.service';
 import { TransferService, WarehouseExportPayload } from '../services/transfer.service';
 import { WarehouseService } from '../services/warehouse.service';
@@ -303,12 +307,28 @@ function sectionFromHash(hash: string): SettingsSection {
                   <mat-error>La hora debe estar entre 0 y 23.</mat-error>
                 }
               </mat-form-field>
+              <mat-form-field>
+                <mat-label>Límite de intentos por mes</mat-label>
+                <input matInput type="number" min="1" max="10" step="1" formControlName="maxAttempts" />
+                <mat-hint>Entre 1 y 10; cuenta también el primer envío.</mat-hint>
+                @if (medicationExpiryForm.controls.maxAttempts.invalid && medicationExpiryForm.controls.maxAttempts.touched) {
+                  <mat-error>El límite debe ser un entero entre 1 y 10.</mat-error>
+                }
+              </mat-form-field>
             </div>
             <p class="cfg__panel-text">Zona horaria: Europe/Madrid.</p>
             <div class="cfg__actions">
-              <button type="submit" mwButton="primary" [loading]="medicationExpiryLoading" [disabled]="medicationExpiryLoading || medicationExpiryForm.invalid">Guardar horario</button>
+              <button type="submit" mwButton="primary" [loading]="medicationExpiryLoading" [disabled]="medicationExpiryLoading || medicationExpiryForm.invalid">Guardar avisos</button>
             </div>
           </form>
+
+          @if (medicationExpiryExhaustedDeliveries > 0) {
+            <p class="cfg__warning" role="status">
+              Este mes, {{ medicationExpiryExhaustedDeliveries }}
+              {{ medicationExpiryExhaustedDeliveries === 1 ? 'entrega agotó' : 'entregas agotaron' }}
+              el límite. Fallos: {{ medicationExpiryFailureCategoryLabels }}.
+            </p>
+          }
 
           @if (medicationExpiryError) {
             <p class="cfg__error" role="alert">{{ medicationExpiryError }}</p>
@@ -461,6 +481,8 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
   medicationExpirySmtpConfigured = false;
   medicationExpiryDay = 1;
   medicationExpiryHour = 2;
+  medicationExpiryExhaustedDeliveries = 0;
+  medicationExpiryFailureCategories: MedicationExpiryFailureCategory[] = [];
 
   transferMessage = '';
   transferError = '';
@@ -488,7 +510,8 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
 
   readonly medicationExpiryForm = this.fb.nonNullable.group({
     dayOfMonth: [1, [Validators.required, Validators.min(1), Validators.max(28)]],
-    hourOfDay: [2, [Validators.required, Validators.min(0), Validators.max(23)]]
+    hourOfDay: [2, [Validators.required, Validators.min(0), Validators.max(23)]],
+    maxAttempts: [3, [Validators.required, Validators.min(1), Validators.max(10), Validators.pattern(/^\d+$/)]]
   });
 
   constructor(
@@ -556,6 +579,19 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
       case 'copias':
         return { tone: 'neutral', label: 'Exportar o importar' };
     }
+  }
+
+  get medicationExpiryFailureCategoryLabels(): string {
+    const labels: Record<MedicationExpiryFailureCategory, string> = {
+      authentication: 'autenticación',
+      configuration: 'configuración',
+      connection: 'conexión',
+      delivery: 'rechazo de entrega',
+      timeout: 'tiempo de espera',
+      uncertain: 'resultado incierto',
+      unexpected: 'fallo inesperado'
+    };
+    return this.medicationExpiryFailureCategories.map((category) => labels[category]).join(', ');
   }
 
   ngOnInit(): void {
@@ -680,20 +716,24 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
     this.settingsService
       .updateMedicationExpirySettings(this.selectedWarehouseId, {
         day_of_month: Number(raw.dayOfMonth),
-        hour_of_day: Number(raw.hourOfDay)
+        hour_of_day: Number(raw.hourOfDay),
+        max_attempts: Number(raw.maxAttempts)
       })
       .subscribe({
         next: (res) => {
           this.medicationExpiryLoading = false;
-          this.medicationExpiryMessage = 'Horario guardado.';
+          this.medicationExpiryMessage = 'Configuración de avisos guardada.';
           this.notificationService.success(this.medicationExpiryMessage);
           this.medicationExpiryDay = res.day_of_month;
           this.medicationExpiryHour = res.hour_of_day;
+          this.medicationExpiryForm.patchValue({ maxAttempts: res.max_attempts });
+          this.medicationExpiryExhaustedDeliveries = res.exhausted_deliveries;
+          this.medicationExpiryFailureCategories = res.exhausted_failure_categories;
           this.medicationExpirySmtpConfigured = res.smtp_configured;
         },
         error: () => {
           this.medicationExpiryLoading = false;
-          this.medicationExpiryError = 'No se pudo guardar el horario de avisos.';
+          this.medicationExpiryError = 'No se pudo guardar la configuración de avisos.';
           this.notificationService.error(this.medicationExpiryError);
         }
       });
@@ -846,6 +886,9 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
     if (!this.selectedWarehouseId) {
       return;
     }
+    this.medicationExpiryExhaustedDeliveries = 0;
+    this.medicationExpiryFailureCategories = [];
+    this.medicationExpiryForm.patchValue({ maxAttempts: 3 });
     this.settingsService.getSmtpSettings(this.selectedWarehouseId).subscribe({
       next: (smtp) => {
         this.smtpForm.patchValue({
@@ -878,10 +921,13 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
       next: (settings) => {
         this.medicationExpiryForm.patchValue({
           dayOfMonth: settings.day_of_month,
-          hourOfDay: settings.hour_of_day
+          hourOfDay: settings.hour_of_day,
+          maxAttempts: settings.max_attempts
         });
         this.medicationExpiryDay = settings.day_of_month;
         this.medicationExpiryHour = settings.hour_of_day;
+        this.medicationExpiryExhaustedDeliveries = settings.exhausted_deliveries;
+        this.medicationExpiryFailureCategories = settings.exhausted_failure_categories;
         this.medicationExpirySmtpConfigured = settings.smtp_configured;
       },
       error: () => {

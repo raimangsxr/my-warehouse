@@ -725,6 +725,9 @@ export class MockApi {
         warehouse_id: warehouseId,
         day_of_month: 1,
         hour_of_day: 2,
+        max_attempts: 3,
+        exhausted_deliveries: 0,
+        exhausted_failure_categories: [],
         smtp_configured: !!(
           currentSmtp?.host &&
           currentSmtp.from_address &&
@@ -738,6 +741,7 @@ export class MockApi {
           ...current,
           day_of_month: body?.day_of_month ?? current.day_of_month,
           hour_of_day: body?.hour_of_day ?? current.hour_of_day,
+          max_attempts: body?.max_attempts ?? current.max_attempts,
         };
         this.medicationExpiry[warehouseId] = next;
         return { body: next };

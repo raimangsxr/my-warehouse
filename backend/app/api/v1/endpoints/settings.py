@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from app.core.llm import DEFAULT_GEMINI_MODEL_PRIORITY, normalize_model_priority
 from app.db.session import get_db
 from app.models.item import Item
 from app.models.llm_setting import LLMSetting
+from app.models.medication_expiry_delivery import MedicationExpiryDelivery
 from app.models.medication_expiry_setting import MedicationExpirySetting
 from app.models.smtp_setting import SMTPSetting
 from app.models.user import User
@@ -27,6 +29,7 @@ from app.schemas.setting import (
 )
 from app.services.activity import record_activity
 from app.services.llm_enrichment import generate_tags_and_aliases
+from app.services.medication_expiry_notifications import APPLICATION_TIMEZONE
 from app.services.secret_store import decrypt_secret, encrypt_secret, mask_secret
 from app.services.smtp_mailer import SMTPConfigurationError, SMTPDeliveryError, send_smtp_message
 
@@ -35,7 +38,11 @@ logger = logging.getLogger(__name__)
 
 
 def _medication_expiry_settings_response(
-    db: Session, warehouse_id: str, setting: MedicationExpirySetting | None
+    db: Session,
+    warehouse_id: str,
+    setting: MedicationExpirySetting | None,
+    *,
+    now: datetime | None = None,
 ) -> MedicationExpirySettingsResponse:
     smtp = db.scalar(select(SMTPSetting).where(SMTPSetting.warehouse_id == warehouse_id))
     smtp_configured = bool(
@@ -44,10 +51,33 @@ def _medication_expiry_settings_response(
         and smtp.from_address.strip()
         and (not smtp.username or smtp.password_encrypted)
     )
+    period = (now or datetime.now(APPLICATION_TIMEZONE)).strftime("%Y-%m")
+    max_attempts = setting.max_attempts if setting else 3
+    exhausted_errors = db.scalars(
+        select(MedicationExpiryDelivery.last_error).where(
+            MedicationExpiryDelivery.warehouse_id == warehouse_id,
+            MedicationExpiryDelivery.period == period,
+            MedicationExpiryDelivery.status == "failed",
+            MedicationExpiryDelivery.attempt_count >= max_attempts,
+        )
+    ).all()
+    safe_categories = {
+        "smtp:authentication": "authentication",
+        "smtp:configuration": "configuration",
+        "smtp:connection": "connection",
+        "smtp:delivery": "delivery",
+        "smtp:timeout": "timeout",
+        "smtp:uncertain": "uncertain",
+        "smtp:unexpected": "unexpected",
+    }
+    categories = sorted({safe_categories.get(error, "unexpected") for error in exhausted_errors})
     return MedicationExpirySettingsResponse(
         warehouse_id=warehouse_id,
         day_of_month=setting.day_of_month if setting else 1,
         hour_of_day=setting.hour_of_day if setting else 2,
+        max_attempts=setting.max_attempts if setting else 3,
+        exhausted_deliveries=len(exhausted_errors),
+        exhausted_failure_categories=categories,
         smtp_configured=smtp_configured,
         updated_by=setting.updated_by if setting else None,
     )
@@ -79,7 +109,12 @@ def update_medication_expiry_settings(
         db.add(setting)
     setting.day_of_month = payload.day_of_month
     setting.hour_of_day = payload.hour_of_day
+    if payload.max_attempts is not None:
+        setting.max_attempts = payload.max_attempts
     setting.updated_by = current_user.id
+    metadata = {"day_of_month": payload.day_of_month, "hour_of_day": payload.hour_of_day}
+    if payload.max_attempts is not None:
+        metadata["max_attempts"] = payload.max_attempts
     record_activity(
         db,
         warehouse_id=warehouse_id,
@@ -87,7 +122,7 @@ def update_medication_expiry_settings(
         event_type="settings.medication_expiry.updated",
         entity_type="medication_expiry_setting",
         entity_id=warehouse_id,
-        metadata={"day_of_month": payload.day_of_month, "hour_of_day": payload.hour_of_day},
+        metadata=metadata,
     )
     db.commit()
     return _medication_expiry_settings_response(db, warehouse_id, setting)
