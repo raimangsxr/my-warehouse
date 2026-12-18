@@ -18,6 +18,7 @@ import type {
   IntakeDraft,
 } from '../../src/app/services/intake.service';
 import type { Item, ItemPhotoDraft, TagCloudEntry, UploadedPhoto } from '../../src/app/services/item.service';
+import type { MedicationBox } from '../../src/app/services/medication-box.service';
 import type {
   LLMReprocessResponse,
   LLMSettings,
@@ -150,6 +151,32 @@ export class MockApi {
     item('item-lampara', CASA, 'box-garaje', 'Lámpara antigua', { deleted_at: daysAgo(1), stock: 1 }),
     item('item-bici', TRASTERO, 'box-estanteria', 'Bicicleta', { tags: ['deporte'], stock: 1 }),
   ];
+
+  readonly medicationBoxes: MedicationBox[] = [];
+
+  /** Adds medication fixtures for journeys without changing existing inventory counts. */
+  seedMedicationFixtures(): void {
+    this.boxes.push(box('box-botiquin', CASA, null, 'Botiquín', 'BOT1', { kind: 'medication' }));
+    this.items.push(item('item-paracetamol', CASA, 'box-botiquin', 'Paracetamol infantil de uso prolongado', { box_kind: 'medication', stock: 3 }));
+    this.items.push(item('item-ibuprofeno', CASA, 'box-botiquin', 'Ibuprofeno', { box_kind: 'medication', stock: 1 }));
+    for (const [id, itemId, month, year, level] of [
+      ['med-fixture-1', 'item-paracetamol', 9, 2027, 'mucho'],
+      ['med-fixture-2', 'item-paracetamol', 3, 2026, 'poco'],
+      ['med-fixture-3', 'item-paracetamol', 1, 2028, 'mucho'],
+      ['med-fixture-4', 'item-ibuprofeno', 7, 2027, 'mucho'],
+    ] as const) {
+      this.medicationBoxes.push({ id, warehouse_id: CASA, item_id: itemId, expiry_month: month,
+        expiry_year: year, content_level: level, version: 1, created_at: T0, updated_at: T0, removed_at: null });
+    }
+    this.refreshMedicationItem('item-paracetamol');
+    this.refreshMedicationItem('item-ibuprofeno');
+    const medicationBatch = batch('batch-botiquin', CASA, 'box-botiquin', 'Botiquín', 'Medicamentos', 'review', { target_box_kind: 'medication' });
+    this.batches.push(medicationBatch);
+    this.drafts.push(draft('draft-med', 'batch-botiquin', 0, 'ready', { name: 'Jarabe',
+      medication_boxes: [{ id: 'draft-box-1', position: 0, expiry_month: null, expiry_year: null, content_level: null }],
+      is_complete: false, can_save: false }));
+    this.refreshBatch(medicationBatch);
+  }
 
   readonly batches: IntakeBatch[] = [
     batch('batch-ferreteria', CASA, 'box-herramientas', 'Herramientas', 'Compra ferretería', 'review', {
@@ -491,6 +518,12 @@ export class MockApi {
           : null,
       });
       this.items.push(created);
+      if (body.medication_box) {
+        const now = new Date().toISOString();
+        this.medicationBoxes.push({ id: `med-${this.nextId()}`, warehouse_id: warehouseId, item_id: created.id,
+          expiry_month: body.medication_box.expiry_month, expiry_year: body.medication_box.expiry_year,
+          content_level: body.medication_box.content_level, version: 1, created_at: now, updated_at: now, removed_at: null });
+      }
       return { status: 201, body: this.itemView(created) };
     }
     if (rest === '/items/batch' && method === 'POST') {
@@ -516,6 +549,39 @@ export class MockApi {
       return { body: photoDraft };
     }
     if (rest === '/tags/cloud' && method === 'GET') return { body: this.tagCloud(warehouseId) };
+    if ((match = m(/^\/items\/([^/]+)\/medication-boxes(?:\/([^/]+)(\/remove)?)?$/))) {
+      const target = this.findItem(warehouseId, match[1]);
+      if (target.box_kind !== 'medication') throw new HttpError(400, 'Not a medication item');
+      const boxId = match[2];
+      if (!boxId) {
+        if (method === 'GET') return { body: this.medicationBoxes.filter((entry) => entry.item_id === target.id && entry.removed_at === null) };
+        if (method === 'POST') {
+          const now = new Date().toISOString();
+          const created: MedicationBox = { id: `med-${this.nextId()}`, warehouse_id: warehouseId, item_id: target.id,
+            expiry_month: body.expiry_month, expiry_year: body.expiry_year, content_level: body.content_level,
+            version: 1, created_at: now, updated_at: now, removed_at: null };
+          this.medicationBoxes.push(created);
+          this.refreshMedicationItem(target.id);
+          return { status: 201, body: { medication_box: created, stock: target.stock } };
+        }
+      } else {
+        const physical = this.medicationBoxes.find((entry) => entry.id === boxId && entry.item_id === target.id && entry.warehouse_id === warehouseId && entry.removed_at === null);
+        if (!physical) throw new HttpError(404, 'Medication box not found');
+        if (method === 'PATCH' && !match[3]) {
+          physical.content_level = body.content_level;
+          physical.updated_at = new Date().toISOString();
+          physical.version += 1;
+          return { body: { medication_box: physical, stock: target.stock } };
+        }
+        if (method === 'POST' && match[3] === '/remove') {
+          physical.removed_at = new Date().toISOString();
+          physical.updated_at = physical.removed_at;
+          physical.version += 1;
+          this.refreshMedicationItem(target.id);
+          return { body: { medication_box: physical, stock: target.stock } };
+        }
+      }
+    }
     if ((match = m(/^\/items\/([^/]+)\/(favorite|restore|stock\/adjust)$/)) && method === 'POST') {
       const target = this.findItem(warehouseId, match[1], match[2] === 'restore');
       if (match[2] === 'favorite') target.is_favorite = !!body?.is_favorite;
@@ -944,6 +1010,15 @@ export class MockApi {
   private itemView(record: ItemRecord): Item {
     const path = this.pathOf(record.box_id);
     return { ...record, box_path: path.map((entry) => entry.name), box_is_inbound: !!path.at(-1)?.is_inbound };
+  }
+
+  private refreshMedicationItem(itemId: string): void {
+    const target = this.items.find((entry) => entry.id === itemId)!;
+    const available = this.medicationBoxes.filter((entry) => entry.item_id === itemId && entry.removed_at === null)
+      .sort((a, b) => a.expiry_year - b.expiry_year || a.expiry_month - b.expiry_month || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    target.stock = available.length;
+    target.next_expiry = available.length ? `${String(available[0].expiry_month).padStart(2, '0')}/${available[0].expiry_year}` : null;
+    target.version += 1;
   }
 
   private listItems(warehouseId: string, query: URLSearchParams): Item[] {

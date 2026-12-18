@@ -18,6 +18,9 @@ import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { MwChipInputComponent } from '../ui/chip-input.component';
+import { MwExpiryInputComponent } from '../ui/expiry-input.component';
+import { MwContentLevelToggleComponent } from '../ui/content-level-toggle.component';
+import { ExpiryMonthYear } from '../ui/medication-expiry';
 import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { ITEM_PHOTO_ACCEPT, validateItemPhoto } from './photo-file';
 
@@ -42,7 +45,7 @@ const INTERNAL_PHOTO = /^\/media\//;
     PrivateMediaDirective,
     MwButtonDirective,
     MwChipInputComponent
-  ],
+  , MwExpiryInputComponent, MwContentLevelToggleComponent],
   template: `
     <div class="mw-form-page">
       <header class="mw-form-page__header">
@@ -154,26 +157,8 @@ const INTERNAL_PHOTO = /^\/media\//;
                 <h2 id="initial-medication-box-title">Primera caja física</h2>
                 <p>Indica la caducidad y el contenido de la caja que se añade con este artículo.</p>
                 <div class="mw-form__medication-grid">
-                  <mat-form-field>
-                    <mat-label>Mes de caducidad</mat-label>
-                    <input matInput type="number" min="1" max="12" step="1" formControlName="expiryMonth" />
-                    <mat-error *ngIf="medicationBoxForm.controls.expiryMonth.hasError('required')">Indica el mes.</mat-error>
-                    <mat-error *ngIf="medicationBoxForm.controls.expiryMonth.hasError('min') || medicationBoxForm.controls.expiryMonth.hasError('max')">Usa un mes entre 1 y 12.</mat-error>
-                  </mat-form-field>
-                  <mat-form-field>
-                    <mat-label>Año de caducidad</mat-label>
-                    <input matInput type="number" min="1" max="9999" step="1" formControlName="expiryYear" />
-                    <mat-error *ngIf="medicationBoxForm.controls.expiryYear.hasError('required')">Indica el año.</mat-error>
-                    <mat-error *ngIf="medicationBoxForm.controls.expiryYear.hasError('min') || medicationBoxForm.controls.expiryYear.hasError('max')">Indica un año válido.</mat-error>
-                  </mat-form-field>
-                  <mat-form-field>
-                    <mat-label>Contenido</mat-label>
-                    <mat-select formControlName="contentLevel">
-                      <mat-option value="mucho">Mucho</mat-option>
-                      <mat-option value="poco">Poco</mat-option>
-                    </mat-select>
-                    <mat-error *ngIf="medicationBoxForm.controls.contentLevel.hasError('required')">Elige el contenido.</mat-error>
-                  </mat-form-field>
+                  <mw-expiry-input formControlName="expiry" />
+                  <div><span>Contenido</span><mw-content-level-toggle formControlName="contentLevel" /></div>
                 </div>
               </section>
 
@@ -284,9 +269,8 @@ export class ItemFormComponent implements OnInit {
   });
 
   readonly medicationBoxForm = this.fb.group({
-    expiryMonth: [null as number | null, [Validators.required, Validators.min(1), Validators.max(12), Validators.pattern(/^\d+$/)]],
-    expiryYear: [null as number | null, [Validators.required, Validators.min(1), Validators.max(9999), Validators.pattern(/^\d+$/)]],
-    contentLevel: [null as 'mucho' | 'poco' | null, [Validators.required]]
+    expiry: [null as ExpiryMonthYear | null, Validators.required],
+    contentLevel: [null as 'mucho' | 'poco' | null, Validators.required]
   });
 
   private readonly confirmDialog = inject(ConfirmDialogService);
@@ -460,8 +444,8 @@ export class ItemFormComponent implements OnInit {
       const medicationValues = this.medicationBoxForm.getRawValue();
       const medicationBox = this.requiresInitialMedicationBox
         ? {
-            expiry_month: Number(medicationValues.expiryMonth),
-            expiry_year: Number(medicationValues.expiryYear),
+            expiry_month: Number(medicationValues.expiry!.month),
+            expiry_year: Number(medicationValues.expiry!.year),
             content_level: medicationValues.contentLevel!,
             command_id: generateUuid()
           }

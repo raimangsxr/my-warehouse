@@ -112,16 +112,13 @@ describe('DraftEditorComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('mw-quantity-stepper')).toBeNull();
     expect(el.querySelectorAll('fieldset.de__box-row')).toHaveLength(1);
-    expect(Array.from(el.querySelectorAll('select[aria-label*="Mes de caducidad"] option')).map((option) => (option as HTMLOptionElement).value)).toEqual([
-      '', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12',
-    ]);
+    expect(el.querySelector('mw-expiry-input input[inputmode="numeric"]')).not.toBeNull();
+    expect(el.querySelectorAll('mw-content-level-toggle [role="radio"]')).toHaveLength(2);
 
     const changed = vi.fn();
     fixture.componentInstance.medicationBoxesChanged.subscribe(changed);
-    fixture.componentInstance.setMedicationBoxMonth(0, '13');
-    expect(changed).not.toHaveBeenCalled();
-    fixture.componentInstance.setMedicationBoxYear(0, '2027');
-    expect(changed).toHaveBeenCalledWith([{ id: 'box-1', expiry_month: null, expiry_year: 2027, content_level: null }]);
+    fixture.componentInstance.setMedicationBoxExpiry(0, { month: 3, year: 2027 });
+    expect(changed).toHaveBeenCalledWith([{ id: 'box-1', expiry_month: 3, expiry_year: 2027, content_level: null }]);
     fixture.componentInstance.addMedicationBox();
     expect(changed).toHaveBeenLastCalledWith([
       { id: 'box-1', expiry_month: null, expiry_year: null, content_level: null },

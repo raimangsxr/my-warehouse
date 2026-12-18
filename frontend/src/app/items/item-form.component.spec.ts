@@ -159,7 +159,13 @@ describe('ItemFormComponent', () => {
     component.save();
     httpMock.expectNone(`${environment.apiBaseUrl}/warehouses/wh-test/items`);
 
-    component.medicationBoxForm.setValue({ expiryMonth: 9, expiryYear: 2028, contentLevel: 'poco' });
+    const expiryInput = fixture.nativeElement.querySelector('mw-expiry-input input') as HTMLInputElement;
+    expiryInput.value = '03/2040';
+    expiryInput.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    fixture.detectChanges();
+    expect(component.canSave).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Año fuera del rango permitido.');
+    component.medicationBoxForm.setValue({ expiry: { month: 9, year: 2028 }, contentLevel: 'poco' });
     expect(component.canSave).toBe(true);
     component.save();
 

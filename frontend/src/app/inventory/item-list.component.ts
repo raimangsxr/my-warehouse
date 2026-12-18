@@ -6,12 +6,13 @@ import { MatMenuModule } from '@angular/material/menu';
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
 
 /** Desktop table of items. Every member gets the full stock stepper. */
 @Component({
   selector: 'app-item-list',
   standalone: true,
-  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent],
+  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent, MwMedicationExpiryBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mw-table-wrap">
@@ -69,6 +70,9 @@ import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
                       >{{ item.name }}</button>
                     } @else {
                       <span class="mw-table__name">{{ item.name }}</span>
+                    }
+                    @if (item.box_kind === 'medication' && item.stock > 0 && item.next_expiry) {
+                      <mw-medication-expiry-badge [nextExpiry]="item.next_expiry" />
                     }
                     @if (item.description) {
                       <span class="mw-table__description" [attr.title]="item.description">{{ item.description }}</span>
