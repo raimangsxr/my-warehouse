@@ -14,7 +14,7 @@ test.describe('Almacenes', () => {
     await expect(casa.getByRole('button', { name: 'Abierto' })).toBeDisabled();
     const trastero = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Trastero' }) });
     await expect(trastero).toContainText('Contribuidor');
-    await expect(page.getByText(/Versión \d+\.\d+\.\d+/)).toBeVisible();
+    await expect(page.locator('.wh__version')).toHaveText(/Versión \d+\.\d+\.\d+/);
   });
 
   test('abrir otro almacén lo selecciona y va a Inicio', async ({ page, api, loginAs }, testInfo) => {
