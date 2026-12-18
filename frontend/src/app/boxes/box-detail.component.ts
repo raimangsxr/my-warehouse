@@ -28,6 +28,7 @@ import { PhotoPreviewComponent, PhotoPreviewController } from '../inventory/phot
 import { Box, BoxItem, BoxService } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
 import { ItemActionsService } from '../services/item-actions.service';
+import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
 import { ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
 import { isConnectivityFailure } from '../services/offline-error';
@@ -126,6 +127,9 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
               @if (box.is_inbound) {
                 <span class="bd__inbound">Caja de entrada</span>
               }
+              <span class="bd__kind" [class.bd__kind--medication]="box.kind === 'medication'">
+                {{ box.kind === 'medication' ? 'Caja de medicamentos' : 'Caja normal' }}
+              </span>
             </p>
             @if (box.description) {
               <p class="bd__description">{{ box.description }}</p>
@@ -138,9 +142,11 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
           <a mwButton="primary" [routerLink]="['/app/items/new']" [queryParams]="{ boxId: box.id }">
             <mat-icon aria-hidden="true">add</mat-icon>Añadir artículo
           </a>
-          <a mwButton="secondary" [routerLink]="['/app/batches']" [queryParams]="{ boxId: box.id, lockBox: 1 }">
-            <mat-icon aria-hidden="true">collections</mat-icon>Nuevo lote en esta caja
-          </a>
+          @if (box.kind !== 'medication') {
+            <a mwButton="secondary" [routerLink]="['/app/batches']" [queryParams]="{ boxId: box.id, lockBox: 1 }">
+              <mat-icon aria-hidden="true">collections</mat-icon>Nuevo lote en esta caja
+            </a>
+          }
           <button type="button" mwButton="secondary" (click)="printLabel(box)">
             <mat-icon aria-hidden="true">qr_code_2</mat-icon>Imprimir etiqueta QR
           </button>
@@ -320,6 +326,11 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
         padding: 0 var(--mw-space-2); border-radius: var(--mw-radius-pill); background: var(--mw-color-warning-tint);
         color: var(--mw-color-warning); font-weight: var(--mw-font-weight-semibold);
       }
+      .bd__kind {
+        padding: 0 var(--mw-space-2); border-radius: var(--mw-radius-pill); background: var(--mw-color-surface-muted);
+        color: var(--mw-color-muted); font-weight: var(--mw-font-weight-medium);
+      }
+      .bd__kind--medication { background: var(--mw-color-info-tint); color: var(--mw-color-info); }
       .bd__description { margin: 0; color: var(--mw-color-ink-2); font-size: var(--mw-font-size-md); overflow-wrap: anywhere; }
       .bd__token { margin: 0; color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); overflow-wrap: anywhere; }
       .bd__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
@@ -387,6 +398,7 @@ export class BoxDetailComponent {
   private readonly notificationService = inject(NotificationService);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly itemActions = inject(ItemActionsService);
+  private readonly medicationBoxActions = inject(MedicationBoxActionsService);
   private readonly boxPicker = inject(BoxPickerService);
   private readonly parentDialog = inject(BoxParentDialogService);
   private readonly dialog = inject(MatDialog);
@@ -612,6 +624,10 @@ export class BoxDetailComponent {
   async adjustStock(item: BoxItem, delta: 1 | -1): Promise<void> {
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
+    if (item.box_kind === 'medication') {
+      if (await this.medicationBoxActions.adjustStock(warehouseId, item, delta)) this.reloadItems();
+      return;
+    }
     const updated = await this.itemActions.adjustStock(warehouseId, item, delta);
     if (updated) this.upsertItem(updated);
   }
@@ -619,8 +635,19 @@ export class BoxDetailComponent {
   async moveItem(item: BoxItem): Promise<void> {
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
-    const boxes: BoxOption[] = this.forest().nodes.map((node) => ({ id: node.box.id, level: node.level, path_label: node.path_label, path_ids: node.path_ids }));
-    const target = await this.boxPicker.pick({ boxes, title: `Mover ${item.name}`, currentBoxId: item.box_id });
+    const boxes: BoxOption[] = this.forest().nodes.map((node) => ({
+      id: node.box.id,
+      kind: node.box.kind,
+      level: node.level,
+      path_label: node.path_label,
+      path_ids: node.path_ids
+    }));
+    const target = await this.boxPicker.pick({
+      boxes,
+      title: `Mover ${item.name}`,
+      currentBoxId: item.box_id,
+      boxKind: item.box_kind
+    });
     if (!target) return;
     if (await this.itemActions.move(warehouseId, [item.id], target)) {
       this.reloadItems();

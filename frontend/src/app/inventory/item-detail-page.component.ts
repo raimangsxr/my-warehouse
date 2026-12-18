@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 
 import { isConnectivityFailure } from '../services/offline-error';
 import { ItemActionsService } from '../services/item-actions.service';
+import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
 import { Item, ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
 import { SettingsService } from '../services/settings.service';
@@ -54,6 +55,7 @@ export const SWIPE_BACK_PX = 100;
           [isReprocessing]="reprocessing()"
           (favoriteToggle)="toggleFavorite(current)"
           (stockAdjust)="adjustStock(current, $event)"
+          (medicationStockChanged)="refreshMedicationItem(current)"
           (move)="move(current)"
           (trash)="trash(current)"
           (reprocess)="reprocess(current)"
@@ -95,6 +97,7 @@ export class ItemDetailPageComponent implements OnInit {
   private readonly location = inject(Location);
   private readonly itemService = inject(ItemService);
   private readonly itemActions = inject(ItemActionsService);
+  private readonly medicationBoxActions = inject(MedicationBoxActionsService);
   private readonly settingsService = inject(SettingsService);
   private readonly notificationService = inject(NotificationService);
   private readonly boxPicker = inject(BoxPickerService);
@@ -152,13 +155,26 @@ export class ItemDetailPageComponent implements OnInit {
 
   async adjustStock(item: Item, delta: 1 | -1): Promise<void> {
     if (!this.warehouseId) return;
+    if (item.box_kind === 'medication') {
+      if (await this.medicationBoxActions.adjustStock(this.warehouseId, item, delta)) this.load(item.id);
+      return;
+    }
     const updated = await this.itemActions.adjustStock(this.warehouseId, item, delta);
     if (updated) this.item.set(updated);
   }
 
+  refreshMedicationItem(item: Item): void {
+    this.load(item.id);
+  }
+
   async move(item: Item): Promise<void> {
     if (!this.warehouseId) return;
-    const target = await this.boxPicker.pick({ boxes: this.boxes(), title: `Mover ${item.name}`, currentBoxId: item.box_id });
+    const target = await this.boxPicker.pick({
+      boxes: this.boxes(),
+      title: `Mover ${item.name}`,
+      currentBoxId: item.box_id,
+      boxKind: item.box_kind
+    });
     if (target && (await this.itemActions.move(this.warehouseId, [item.id], target))) this.load(item.id);
   }
 

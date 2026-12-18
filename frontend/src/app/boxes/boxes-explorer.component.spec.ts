@@ -77,11 +77,11 @@ describe('BoxesExplorerComponent', () => {
 
   it('creates a box inside the selected one and reloads the tree', async () => {
     const fixture = await setup(null, true);
-    const open = vi.spyOn(TestBed.inject(BoxParentDialogService), 'open').mockResolvedValue({ name: 'Desván', parentId: null });
+    const open = vi.spyOn(TestBed.inject(BoxParentDialogService), 'open').mockResolvedValue({ name: 'Desván', parentId: null, kind: 'normal' });
     await fixture.componentInstance.createBox();
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'create', parentId: null }));
     const req = httpMock.expectOne(`${API}/boxes`);
-    expect(req.request.body).toEqual({ name: 'Desván', parent_box_id: null });
+    expect(req.request.body).toEqual({ name: 'Desván', parent_box_id: null, kind: 'normal' });
     req.flush(testBox({ id: 'desvan', name: 'Desván' }));
     httpMock.expectOne(`${API}/boxes/tree?include_deleted=false`).flush([...TREE, treeNode('desvan', 'Desván', null, 0, 0)]);
     fixture.detectChanges();

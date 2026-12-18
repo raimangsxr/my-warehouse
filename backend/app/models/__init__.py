@@ -7,6 +7,9 @@ from app.models.item import Item
 from app.models.item_favorite import ItemFavorite
 from app.models.item_tombstone import ItemTombstone
 from app.models.llm_setting import LLMSetting
+from app.models.medication_box import MedicationBox
+from app.models.medication_expiry_delivery import MedicationExpiryDelivery
+from app.models.medication_expiry_setting import MedicationExpirySetting
 from app.models.membership import Membership
 from app.models.password_reset_token import PasswordResetToken
 from app.models.processed_command import ProcessedCommand
@@ -28,6 +31,9 @@ __all__ = [
     "ItemFavorite",
     "ItemTombstone",
     "LLMSetting",
+    "MedicationBox",
+    "MedicationExpiryDelivery",
+    "MedicationExpirySetting",
     "Membership",
     "PasswordResetToken",
     "ProcessedCommand",

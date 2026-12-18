@@ -29,13 +29,15 @@ export interface ActionableItem {
   name: string;
   stock: number;
   is_favorite: boolean;
+  box_kind: 'normal' | 'medication';
 }
 
 /**
  * Item mutations shared by Home, the item detail, the mobile rows and Box detail.
  *
- * Offline rule: only a connectivity failure (status 0) queues a favourite or stock command and
- * returns the optimistic item. Any HTTP error leaves the item as it was (`null`) and shows the error.
+ * Offline rule: only a connectivity failure (status 0) queues a favourite or a normal-item stock
+ * command and returns the optimistic item. Medication stock requires a confirmed physical-box
+ * operation, so a failed simple adjustment never creates an offline command.
  */
 @Injectable({ providedIn: 'root' })
 export class ItemActionsService {
@@ -81,6 +83,10 @@ export class ItemActionsService {
     }
     if (!isConnectivityFailure(result.error)) {
       this.notificationService.error('No se pudo ajustar el stock.');
+      return null;
+    }
+    if (item.box_kind !== 'normal') {
+      this.notificationService.error('Sin conexión: el ajuste requiere confirmar una caja física.');
       return null;
     }
     await this.syncService.enqueueCommand(warehouseId, {

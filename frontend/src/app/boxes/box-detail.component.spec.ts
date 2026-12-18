@@ -17,8 +17,8 @@ import { buildForest } from './box-tree';
 
 const API = `${environment.apiBaseUrl}/warehouses/wh-test`;
 
-function treeNode(id: string, name: string, parent: string | null, level: number, items: number): BoxTreeNode {
-  return { box: testBox({ id, name, parent_box_id: parent, short_code: id.toUpperCase() }), level, total_items_recursive: items, total_boxes_recursive: 0 };
+function treeNode(id: string, name: string, parent: string | null, level: number, items: number, kind: 'normal' | 'medication' = 'normal'): BoxTreeNode {
+  return { box: testBox({ id, name, parent_box_id: parent, short_code: id.toUpperCase(), kind }), level, total_items_recursive: items, total_boxes_recursive: 0 };
 }
 
 const FOREST = buildForest([
@@ -98,6 +98,24 @@ describe('BoxDetailComponent', () => {
     expect(text()).not.toContain('Añadir por foto');
     const links = Array.from(host().querySelectorAll('.bd__actions a')) as HTMLAnchorElement[];
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/app/items/new?boxId=herr', '/app/batches?boxId=herr&lockBox=1']);
+  });
+
+  it('labels medication boxes in their detail without offering type conversion', async () => {
+    await configure();
+    const medicationForest = buildForest([treeNode('botiquin', 'Botiquín', null, 0, 0, 'medication')]);
+    fixture = TestBed.createComponent(BoxDetailComponent);
+    fixture.componentRef.setInput('boxId', 'botiquin');
+    fixture.componentRef.setInput('forest', medicationForest);
+    fixture.detectChanges();
+    httpMock.expectOne(`${API}/boxes/botiquin`).flush(
+      testBox({ id: 'botiquin', name: 'Botiquín', kind: 'medication', qr_token: 'qr-botiquin' })
+    );
+    httpMock.expectOne(`${API}/boxes/botiquin/items`).flush([]);
+    fixture.detectChanges();
+
+    expect(host().querySelector('.bd__kind')?.textContent).toContain('Caja de medicamentos');
+    expect(host().querySelector('.bd__kind select')).toBeNull();
+    expect(actionLabels()).not.toContain('Nuevo lote en esta caja');
   });
 
   it('lists sub-boxes as tiles that open them', async () => {

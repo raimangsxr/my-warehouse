@@ -10,6 +10,7 @@ import { environment } from '../core/environment';
 import { createStandaloneComponent } from '../../testing/component-test-helpers';
 import { BoxPickerService } from '../inventory/box-picker';
 import { ManualSyncService } from '../services/manual-sync.service';
+import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
 import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
 import { HomeComponent } from './home.component';
@@ -28,6 +29,7 @@ describe('HomeComponent', () => {
   afterEach(() => {
     // The detail panel loads the item's «Últimos movimientos»; its own spec covers that request.
     httpMock?.match((request) => request.url.endsWith('/activity')).forEach((request) => request.cancelled || request.flush([]));
+    httpMock?.match((request) => request.url.endsWith('/medication-boxes')).forEach((request) => request.cancelled || request.flush([]));
     httpMock?.verify();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -256,6 +258,51 @@ describe('HomeComponent', () => {
     await vi.waitFor(() => expect(component.items()[0].stock).toBe(3));
   });
 
+  it('routes medication stock buttons through physical-box actions and reloads after confirmation', async () => {
+    const medication = testItem({ id: 'item-med', name: 'Analgésico', box_kind: 'medication', stock: 1 });
+    const fixture = await createHome([medication]);
+    const component = fixture.componentInstance;
+    const medicationActions = TestBed.inject(MedicationBoxActionsService);
+    const adjust = vi.spyOn(medicationActions, 'adjustStock').mockResolvedValue(true);
+
+    (fixture.nativeElement.querySelector('[aria-label="Sumar una unidad a Analgésico"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(adjust).toHaveBeenCalledWith('wh-test', medication, 1));
+    const refreshed = expectItemsRequest();
+    refreshed.flush([testItem({ ...medication, stock: 2, next_expiry: '03/2028' })]);
+    await vi.waitFor(() => expect(component.items()[0].stock).toBe(2));
+    httpMock.expectNone(`${ITEMS_URL}/item-med/stock/adjust`);
+  });
+
+  it('shows physical medication boxes in the desktop side panel', async () => {
+    const medication = testItem({ id: 'item-med-detail', name: 'Analgésico', box_kind: 'medication', stock: 1, next_expiry: '03/2028' });
+    const fixture = await createHome([medication]);
+    const component = fixture.componentInstance;
+    component.phone.set(false);
+    component.wide.set(true);
+    component.openItem$(medication);
+    fixture.detectChanges();
+
+    httpMock.expectOne(`${ITEMS_URL}/item-med-detail/medication-boxes`).flush([
+      {
+        id: 'physical-1',
+        warehouse_id: 'wh-test',
+        item_id: medication.id,
+        expiry_month: 3,
+        expiry_year: 2028,
+        content_level: 'poco',
+        version: 1,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        removed_at: null
+      }
+    ]);
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('aside[aria-label="Detalle del artículo"]') as HTMLElement;
+    expect(panel.textContent).toContain('Caja 1');
+    expect(panel.textContent).toContain('03/2028');
+    expect((panel.querySelector('[aria-label="Contenido de Caja 1"]') as HTMLSelectElement).value).toBe('poco');
+  });
+
   it('reports an offline queued action as info without an error message', async () => {
     const fixture = await createHome([testItem({ id: 'item-offline', stock: 3 })]);
     const component = fixture.componentInstance;
@@ -326,12 +373,32 @@ describe('HomeComponent', () => {
 
     const moved = component.moveSelection();
     const batch = await vi.waitFor(() => httpMock.expectOne(`${ITEMS_URL}/batch`));
-    expect(pick).toHaveBeenCalledWith(expect.objectContaining({ title: 'Mover 2 artículos', currentBoxId: null }));
+    expect(pick).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Mover 2 artículos',
+      currentBoxId: null,
+      boxKind: 'normal'
+    }));
     expect(batch.request.body).toEqual({ item_ids: ['a', 'b'], action: 'move', target_box_id: 'box-9' });
     batch.flush({ message: 'ok' });
     await moved;
     expectItemsRequest().flush([]);
     expect(component.selectedIds().size).toBe(0);
+  });
+
+  it('does not open a bulk move for mixed normal and medication items', async () => {
+    const fixture = await createHome();
+    const component = fixture.componentInstance;
+    const pick = vi.spyOn(TestBed.inject(BoxPickerService), 'pick').mockResolvedValue('box-9');
+    const notification = vi.spyOn(TestBed.inject(NotificationService), 'error');
+
+    const moved = await component.moveItems([
+      testItem({ id: 'normal', box_kind: 'normal' }),
+      testItem({ id: 'medication', box_kind: 'medication' })
+    ]);
+
+    expect(moved).toBe(false);
+    expect(pick).not.toHaveBeenCalled();
+    expect(notification).toHaveBeenCalledWith('Selecciona artículos del mismo tipo para moverlos juntos.');
   });
 
   it('applies the batch favourite and the trash with undo to the selection', async () => {

@@ -24,6 +24,15 @@ describe('BoxService', () => {
     req.flush([]);
   });
 
+  it('creates a medication box with its type', () => {
+    service.create('wh-1', { name: 'Botiquín', parent_box_id: null, kind: 'medication' }).subscribe();
+
+    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/boxes`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ name: 'Botiquín', parent_box_id: null, kind: 'medication' });
+    req.flush({});
+  });
+
   it('moves a box under a new parent', () => {
     service.move('wh-1', 'box-1', 'box-2').subscribe();
 
@@ -37,7 +46,7 @@ describe('BoxService', () => {
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/boxes/by-qr/qr-token`);
     expect(req.request.method).toBe('GET');
-    req.flush({ box_id: 'b1', warehouse_id: 'wh-1', short_code: 'A1', name: 'Inbound' });
+    req.flush({ box_id: 'b1', warehouse_id: 'wh-1', short_code: 'A1', name: 'Inbound', kind: 'normal' });
   });
 
   it('restores deleted box', () => {
@@ -97,6 +106,6 @@ describe('BoxService', () => {
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/boxes/resolve/A1`);
     expect(req.request.method).toBe('GET');
-    req.flush({ box_id: 'b1', warehouse_id: 'wh-1', short_code: 'A1', name: 'Inbound' });
+    req.flush({ box_id: 'b1', warehouse_id: 'wh-1', short_code: 'A1', name: 'Inbound', kind: 'normal' });
   });
 });

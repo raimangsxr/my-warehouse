@@ -77,6 +77,20 @@ describe('ItemActionsService', () => {
     expect((await pending)?.stock).toBe(0);
   });
 
+  it('does not queue or optimistically adjust a medication when the simple stock request is offline', async () => {
+    const error = vi.spyOn(notifications, 'error');
+    const item = testItem({ id: 'med-offline', stock: 2, box_kind: 'medication' });
+    const pending = service.adjustStock('wh-test', item, 1);
+    httpMock.expectOne(`${base}/med-offline/stock/adjust`).error(new ProgressEvent('error'), {
+      status: 0,
+      statusText: 'offline'
+    });
+
+    expect(await pending).toBeNull();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith('Sin conexión: el ajuste requiere confirmar una caja física.');
+  });
+
   it('moves and favourites in batch, reporting the result', async () => {
     const success = vi.spyOn(notifications, 'success');
     const move = service.move('wh-test', ['a', 'b'], 'box-9');

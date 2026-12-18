@@ -72,6 +72,85 @@ def test_boxes_tree_move_delete_restore(client):
     assert restore_root.status_code == 200
 
 
+def test_medication_box_kind_is_immutable_and_hierarchy_is_homogeneous(client):
+    headers = auth_headers(client)
+    warehouse_id = create_warehouse(client, headers)
+    normal_root = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes", json={"name": "Normal"}, headers=headers
+    ).json()
+    medication_root = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes",
+        json={"name": "Medicamentos", "kind": "medication"},
+        headers=headers,
+    )
+    assert medication_root.status_code == 201
+    medication_root = medication_root.json()
+    assert medication_root["kind"] == "medication"
+
+    medication_child = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes",
+        json={"name": "Estante", "parent_box_id": medication_root["id"], "kind": "medication"},
+        headers=headers,
+    )
+    assert medication_child.status_code == 201
+    medication_child = medication_child.json()
+
+    rejected_child = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes",
+        json={"name": "Incompatible", "parent_box_id": medication_root["id"]},
+        headers=headers,
+    )
+    assert rejected_child.status_code == 400
+
+    rejected_conversion = client.patch(
+        f"/api/warehouses/{warehouse_id}/boxes/{normal_root['id']}",
+        json={"kind": "medication"},
+        headers=headers,
+    )
+    assert rejected_conversion.status_code == 422
+    normal_after_conversion = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{normal_root['id']}", headers=headers
+    )
+    assert normal_after_conversion.json()["kind"] == "normal"
+
+    normal_subtree = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes",
+        json={"name": "Normal subtree", "parent_box_id": normal_root["id"]},
+        headers=headers,
+    ).json()
+    rejected_move = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes/{normal_subtree['id']}/move",
+        json={"new_parent_box_id": medication_root["id"]},
+        headers=headers,
+    )
+    assert rejected_move.status_code == 400
+    normal_after_move = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{normal_subtree['id']}", headers=headers
+    )
+    assert normal_after_move.json()["parent_box_id"] == normal_root["id"]
+
+    medication_destination = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes",
+        json={"name": "Otro estante", "kind": "medication"},
+        headers=headers,
+    ).json()
+    allowed_move = client.post(
+        f"/api/warehouses/{warehouse_id}/boxes/{medication_child['id']}/move",
+        json={"new_parent_box_id": medication_destination["id"]},
+        headers=headers,
+    )
+    assert allowed_move.status_code == 200
+    assert allowed_move.json()["parent_box_id"] == medication_destination["id"]
+
+    tree = client.get(f"/api/warehouses/{warehouse_id}/boxes/tree", headers=headers)
+    assert tree.status_code == 200
+    nodes = {node["box"]["id"]: node["box"] for node in tree.json()}
+    assert nodes[medication_root["id"]]["kind"] == "medication"
+    assert nodes[medication_destination["id"]]["kind"] == "medication"
+    assert nodes[medication_child["id"]]["parent_box_id"] == medication_destination["id"]
+    assert all(box["name"] != "Incompatible" for box in nodes.values())
+
+
 def test_items_favorites_stock_and_batch(client, assert_item_search_document_current):
     headers = auth_headers(client)
     warehouse_id = create_warehouse(client, headers)

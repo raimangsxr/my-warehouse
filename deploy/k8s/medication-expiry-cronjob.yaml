@@ -1,0 +1,65 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: my-warehouse-medication-expiry
+  namespace: my-warehouse
+  labels:
+    app.kubernetes.io/name: my-warehouse-medication-expiry
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Europe/Madrid
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: my-warehouse-medication-expiry
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: my-warehouse-medication-expiry
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: notify
+              image: rromani/my-warehouse-backend:0.4.0
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "app.commands.medication_expiry_notifications"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: my-warehouse-secrets
+                      key: DATABASE_URL
+                - name: SECRET_ENCRYPTION_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: my-warehouse-secrets
+                      key: SECRET_ENCRYPTION_KEY
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

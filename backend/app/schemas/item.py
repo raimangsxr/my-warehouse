@@ -1,7 +1,10 @@
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.medication_box import MedicationBoxCreateRequest
 
 
 class ItemCreateRequest(BaseModel):
@@ -12,6 +15,7 @@ class ItemCreateRequest(BaseModel):
     physical_location: str | None = Field(default=None, max_length=255)
     tags: list[str] = Field(default_factory=list)
     aliases: list[str] = Field(default_factory=list)
+    medication_box: MedicationBoxCreateRequest | None = None
 
 
 class ItemUpdateRequest(BaseModel):
@@ -41,6 +45,8 @@ class ItemResponse(BaseModel):
     updated_at: datetime
     deleted_at: datetime | None
     stock: int
+    box_kind: Literal["normal", "medication"]
+    next_expiry: str | None
     is_favorite: bool
     box_path: list[str]
     box_is_inbound: bool

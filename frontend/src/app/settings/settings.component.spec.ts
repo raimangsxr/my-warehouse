@@ -34,6 +34,14 @@ const llmSettings = {
   api_key_value: null
 };
 
+const medicationExpirySettings = {
+  warehouse_id: 'wh-test',
+  day_of_month: 1,
+  hour_of_day: 2,
+  smtp_configured: false,
+  updated_by: null
+};
+
 describe('SettingsComponent', () => {
   let httpMock: HttpTestingController;
   let syncService: SyncService;
@@ -57,6 +65,7 @@ describe('SettingsComponent', () => {
     syncService = TestBed.inject(SyncService);
     httpMock.expectOne((request) => request.url.includes('/settings/smtp')).flush(smtpSettings);
     httpMock.expectOne((request) => request.url.includes('/settings/llm')).flush(llmSettings);
+    httpMock.expectOne((request) => request.url.includes('/settings/medication-expiry')).flush(medicationExpirySettings);
     await vi.waitFor(() => expect(SyncService.prototype.pull).toHaveBeenCalled());
     await fixture.whenStable();
     return fixture;
@@ -118,6 +127,36 @@ describe('SettingsComponent', () => {
     expect(component.smtpLoading).toBe(false);
     expect(component.smtpError).toBe('El servidor SMTP rechazó las credenciales.');
     expect(notificationService.error).toHaveBeenCalledWith(component.smtpError);
+  });
+
+  it('updates medication notification readiness after saving SMTP', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    component.smtpForm.setValue({
+      host: 'smtp.example.test',
+      port: 587,
+      username: 'mailer',
+      password: 'secret',
+      encryptionMode: 'starttls',
+      fromAddress: 'no-reply@example.test',
+      fromName: ''
+    });
+
+    component.saveSmtp();
+
+    const request = httpMock.expectOne((req) => req.url.endsWith('/settings/smtp'));
+    expect(request.request.method).toBe('PUT');
+    request.flush({
+      ...smtpSettings,
+      host: 'smtp.example.test',
+      username: 'mailer',
+      from_address: 'no-reply@example.test',
+      has_password: true,
+      password_masked: 'se***et'
+    });
+
+    expect(component.medicationExpirySmtpConfigured).toBe(true);
+    expect(component.status('medicamentos')).toEqual({ tone: 'success', label: 'Día 1 · 02:00' });
   });
 
   it('exports warehouse snapshot', async () => {
@@ -220,10 +259,11 @@ describe('SettingsComponent', () => {
       message: 'Importado',
       boxes_upserted: 2,
       items_upserted: 5,
-      stock_movements_upserted: 1
+      stock_movements_upserted: 1,
+      medication_boxes_upserted: 3
     });
 
-    expect(component.transferMessage).toBe('Importado: 2 cajas, 5 artículos y 1 movimientos.');
+    expect(component.transferMessage).toBe('Importado: 2 cajas, 5 artículos, 3 cajas físicas y 1 movimientos.');
     expect(notificationService.success).toHaveBeenCalledWith('Importación completada correctamente.');
   });
 
@@ -263,9 +303,53 @@ describe('SettingsComponent', () => {
     fixture.detectChanges();
     const tabs = Array.from(fixture.nativeElement.querySelectorAll('[role="tab"]') as NodeListOf<HTMLElement>).map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim());
 
-    expect(tabs).toEqual(['Correo: Sin configurar', 'IA: Falta la clave', 'Sincronización: Al día', 'Copias: Exportar o importar']);
+    expect(tabs).toEqual([
+      'Correo: Sin configurar',
+      'IA: Falta la clave',
+      'Avisos de medicamentos: SMTP pendiente',
+      'Sincronización: Al día',
+      'Copias: Exportar o importar'
+    ]);
     component.syncConflictsCount = 2;
     expect(component.status('sync')).toEqual({ tone: 'danger', label: '2 conflictos' });
+  });
+
+  it('shows the default medication schedule and missing SMTP requirement', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    component.selectSection('medicamentos');
+    fixture.detectChanges();
+
+    expect(component.medicationExpiryForm.getRawValue()).toEqual({ dayOfMonth: 1, hourOfDay: 2 });
+    expect(fixture.nativeElement.textContent).toContain('Los avisos requieren configurar SMTP');
+    expect(fixture.nativeElement.textContent).toContain('Europe/Madrid');
+  });
+
+  it('saves a validated medication schedule and updates its section status', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    component.medicationExpiryForm.setValue({ dayOfMonth: 12, hourOfDay: 19 });
+    component.saveMedicationExpiry();
+
+    const request = httpMock.expectOne((req) => req.url.endsWith('/settings/medication-expiry'));
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.params.get('warehouse_id')).toBe('wh-test');
+    expect(request.request.body).toEqual({ day_of_month: 12, hour_of_day: 19 });
+    request.flush({ ...medicationExpirySettings, day_of_month: 12, hour_of_day: 19, smtp_configured: true });
+
+    expect(component.medicationExpiryMessage).toBe('Horario guardado.');
+    expect(component.status('medicamentos')).toEqual({ tone: 'success', label: 'Día 12 · 19:00' });
+  });
+
+  it('prevents saving an invalid medication schedule', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    component.medicationExpiryForm.setValue({ dayOfMonth: 29, hourOfDay: 24 });
+
+    component.saveMedicationExpiry();
+
+    expect(component.medicationExpiryForm.invalid).toBe(true);
+    httpMock.expectNone((req) => req.url.endsWith('/settings/medication-expiry') && req.method === 'PUT');
   });
 
   it('points each tab at its panel and moves between tabs with the arrow keys', async () => {
@@ -299,6 +383,7 @@ describe('SettingsComponent', () => {
     httpMock = TestBed.inject(HttpTestingController);
     httpMock.expectOne((request) => request.url.includes('/settings/smtp')).flush({ ...smtpSettings, host: 'smtp.example.test', from_address: 'no-reply@example.test', has_password: true, password_masked: 'ab***yz' });
     httpMock.expectOne((request) => request.url.includes('/settings/llm')).flush({ ...llmSettings, has_api_key: true, api_key_value: 'secret-key' });
+    httpMock.expectOne((request) => request.url.includes('/settings/medication-expiry')).flush(medicationExpirySettings);
     await vi.waitFor(() => expect(SyncService.prototype.pull).toHaveBeenCalled());
     const component = fixture.componentInstance;
     component.selectSection('ia');

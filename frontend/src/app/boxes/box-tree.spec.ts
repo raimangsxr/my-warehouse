@@ -17,6 +17,11 @@ const FLAT = [
   treeNode('roja', 'Caja roja', 'herr', 2, 1),
   treeNode('cocina', 'Cocina', null, 0, 1),
 ];
+const MIXED_FLAT = [
+  treeNode('normal', 'Normal', null, 0, 0),
+  treeNode('botiquin', 'Botiquín', null, 0, 1, { kind: 'medication' }),
+  treeNode('estante', 'Estante', 'botiquin', 1, 1, { kind: 'medication' }),
+];
 
 describe('buildForest', () => {
   it('builds paths, children and lookups from the depth-first list', () => {
@@ -41,10 +46,10 @@ describe('buildForest', () => {
 });
 
 describe('BoxTreeComponent', () => {
-  async function setup(expanded: string[], selected: string | null = null): Promise<ComponentFixture<BoxTreeComponent>> {
+  async function setup(expanded: string[], selected: string | null = null, flat = FLAT): Promise<ComponentFixture<BoxTreeComponent>> {
     await TestBed.configureTestingModule({ imports: [BoxTreeComponent], providers: [provideRouter([])] }).compileComponents();
     const fixture = TestBed.createComponent(BoxTreeComponent);
-    fixture.componentRef.setInput('forest', buildForest(FLAT));
+    fixture.componentRef.setInput('forest', buildForest(flat));
     fixture.componentRef.setInput('expandedIds', new Set(expanded));
     fixture.componentRef.setInput('selectedId', selected);
     fixture.detectChanges();
@@ -84,5 +89,13 @@ describe('BoxTreeComponent', () => {
     fixture.componentInstance.filter.set('zzz');
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Ninguna caja coincide');
+  });
+
+  it('shows medication boxes in the tree and keeps their shelf route navigable', async () => {
+    const fixture = await setup(['botiquin'], 'estante', MIXED_FLAT);
+    const shelf = fixture.nativeElement.querySelector('.tree__link[href="/app/boxes/estante"]') as HTMLAnchorElement;
+    expect(shelf.getAttribute('href')).toBe('/app/boxes/estante');
+    expect(shelf.textContent).toContain('Medicamentos');
+    expect(shelf.textContent).toContain('Estante');
   });
 });

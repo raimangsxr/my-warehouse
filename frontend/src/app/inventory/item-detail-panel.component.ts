@@ -1,9 +1,13 @@
-import { ChangeDetectionStrategy, Component, ElementRef, booleanAttribute, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnChanges, SimpleChanges, booleanAttribute, computed, inject, input, output, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
+import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
+import { MedicationBox, MedicationBoxService, MedicationContentLevel } from '../services/medication-box.service';
+import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
 import { ItemRecentActivityComponent } from '../activity/item-recent-activity.component';
@@ -79,6 +83,55 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
         <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
       </div>
 
+      @if (item().box_kind === 'medication') {
+        <section class="mw-detail__medication" [attr.aria-labelledby]="'medication-boxes-title-' + item().id">
+          <div class="mw-detail__medication-heading">
+            <div>
+              <h3 [id]="'medication-boxes-title-' + item().id">Cajas físicas</h3>
+              <p>Caducidad próxima: <strong>{{ item().next_expiry || '—' }}</strong></p>
+            </div>
+          </div>
+          @if (medicationBoxesLoading()) {
+            <p role="status">Cargando cajas físicas…</p>
+          } @else if (medicationBoxesError()) {
+            <p class="mw-detail__medication-error" role="alert">{{ medicationBoxesError() }}</p>
+          } @else if (medicationBoxes().length === 0) {
+            <p>Sin cajas físicas disponibles. El artículo sigue en el inventario.</p>
+          } @else {
+            <ol class="mw-detail__medication-list">
+              @for (box of medicationBoxes(); track box.id; let index = $index) {
+                <li class="mw-detail__medication-box">
+                  <div class="mw-detail__medication-box-title">
+                    <strong>Caja {{ index + 1 }}</strong>
+                    <span>&nbsp;·&nbsp;{{ expiryLabel(box) }}</span>
+                  </div>
+                  <label class="mw-detail__content-control">
+                    <span>Contenido</span>
+                    <select
+                      [value]="box.content_level"
+                      [disabled]="savingMedicationBoxes().has(box.id)"
+                      [attr.aria-label]="'Contenido de Caja ' + (index + 1)"
+                      (change)="changeMedicationBoxContent(box, $any($event.target).value, $event.target)"
+                    >
+                      <option value="mucho">Mucho</option>
+                      <option value="poco">Poco</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    mwButton="danger"
+                    size="sm"
+                    [disabled]="savingMedicationBoxes().has(box.id)"
+                    [attr.aria-label]="'Retirar Caja ' + (index + 1)"
+                    (click)="removeMedicationBox(box, index + 1)"
+                  >Retirar</button>
+                </li>
+              }
+            </ol>
+          }
+        </section>
+      }
+
       <dl class="mw-detail__facts">
         @if (item().physical_location) {
           <div>
@@ -151,6 +204,17 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
       .mw-detail__path--inbound { color: var(--mw-color-warning); }
       .mw-detail__description { margin: 0; line-height: var(--mw-line-height-normal); overflow-wrap: anywhere; white-space: pre-line; }
       .mw-detail__stock { display: flex; align-items: center; justify-content: space-between; gap: var(--mw-space-3); padding: var(--mw-space-3); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface-muted); }
+      .mw-detail__medication { display: grid; gap: var(--mw-space-2); padding: var(--mw-space-3); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); }
+      .mw-detail__medication-heading { display: flex; justify-content: space-between; gap: var(--mw-space-2); }
+      .mw-detail__medication-heading h3 { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-md); }
+      .mw-detail__medication-heading p, .mw-detail__medication > p { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .mw-detail__medication-error { color: var(--mw-color-danger-strong) !important; }
+      .mw-detail__medication-list { display: grid; gap: var(--mw-space-2); margin: 0; padding: 0; list-style: none; }
+      .mw-detail__medication-box { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, auto) auto; align-items: center; gap: var(--mw-space-2); padding-top: var(--mw-space-2); border-top: 1px solid var(--mw-color-divider); }
+      .mw-detail__medication-box-title { display: grid; gap: 2px; min-width: 0; color: var(--mw-color-ink-2); }
+      .mw-detail__medication-box-title span { color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .mw-detail__content-control { display: grid; gap: 2px; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); }
+      .mw-detail__content-control select { min-height: var(--mw-touch-target); padding: 0 var(--mw-space-2); border: 1px solid var(--mw-color-border-strong); border-radius: var(--mw-radius-md); background: var(--mw-color-surface); color: var(--mw-color-ink); font: inherit; }
       .mw-detail__label, .mw-detail__facts dt { color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-semibold); text-transform: uppercase; letter-spacing: 0.04em; }
       .mw-detail__facts { display: grid; gap: var(--mw-space-3); margin: 0; }
       .mw-detail__facts:empty { display: none; }
@@ -160,12 +224,18 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
       .mw-detail__chip { max-width: 100%; padding: 2px var(--mw-space-2); border-radius: var(--mw-radius-pill); background: var(--mw-color-surface-muted); font-size: var(--mw-font-size-sm); overflow-wrap: anywhere; }
       .mw-detail__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
       .mw-detail__actions .mat-icon { width: 18px; height: 18px; font-size: 18px; }
-      .mw-detail button:focus-visible, .mw-detail a:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: 2px; }
+      .mw-detail button:focus-visible, .mw-detail a:focus-visible, .mw-detail select:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: 2px; }
+      @media (max-width: 420px) { .mw-detail__medication-box { grid-template-columns: minmax(0, 1fr) auto; } .mw-detail__content-control { grid-column: 1; } .mw-detail__medication-box > button { grid-column: 2; grid-row: 2; } }
     `,
   ],
 })
-export class ItemDetailPanelComponent {
+export class ItemDetailPanelComponent implements OnChanges {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly warehouseService = inject(WarehouseService);
+  private readonly medicationBoxService = inject(MedicationBoxService);
+  private readonly medicationBoxActions = inject(MedicationBoxActionsService);
+  private readonly destroyRef = inject(DestroyRef);
+  private medicationBoxLoadVersion = 0;
   readonly item = input.required<Item>();
   /** Box ids from the root to the item's box, when known: they make the path navigable. */
   readonly pathIds = input<string[]>([]);
@@ -179,11 +249,111 @@ export class ItemDetailPanelComponent {
   readonly move = output<void>();
   readonly trash = output<void>();
   readonly reprocess = output<void>();
+  readonly medicationStockChanged = output<void>();
+  readonly medicationBoxes = signal<MedicationBox[]>([]);
+  readonly medicationBoxesLoading = signal(false);
+  readonly medicationBoxesError = signal('');
+  readonly savingMedicationBoxes = signal<ReadonlySet<string>>(new Set());
 
   readonly headingId = computed(() => `mw-detail-${this.item().id}`);
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['item']) this.loadMedicationBoxes();
+  }
+
+  async changeMedicationBoxContent(box: MedicationBox, value: string, select?: HTMLSelectElement): Promise<void> {
+    if (value !== 'mucho' && value !== 'poco') {
+      if (select) select.value = box.content_level;
+      return;
+    }
+    const contentLevel = value as MedicationContentLevel;
+    if (box.content_level === contentLevel || this.savingMedicationBoxes().has(box.id)) {
+      if (select) select.value = box.content_level;
+      return;
+    }
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    this.setMedicationBoxSaving(box.id, true);
+    try {
+      const saved = await this.medicationBoxActions.updateContent(warehouseId, this.item(), box, contentLevel);
+      if (saved) {
+        this.medicationBoxes.update((boxes) =>
+          boxes.map((candidate) => candidate.id === box.id ? { ...candidate, content_level: contentLevel } : candidate),
+        );
+      } else if (select) {
+        select.value = box.content_level;
+      }
+    } finally {
+      this.setMedicationBoxSaving(box.id, false);
+    }
+  }
+
+  async removeMedicationBox(box: MedicationBox, ordinal: number): Promise<void> {
+    if (this.savingMedicationBoxes().has(box.id)) return;
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    this.setMedicationBoxSaving(box.id, true);
+    try {
+      const removed = await this.medicationBoxActions.removeFromDetail(warehouseId, this.item(), box, ordinal);
+      if (removed) {
+        this.medicationBoxes.update((boxes) => boxes.filter((candidate) => candidate.id !== box.id));
+        this.medicationStockChanged.emit();
+      }
+    } finally {
+      this.setMedicationBoxSaving(box.id, false);
+    }
+  }
+
+  expiryLabel(box: MedicationBox): string {
+    return `${String(box.expiry_month).padStart(2, '0')}/${box.expiry_year}`;
+  }
 
   /** Moves focus to the item name, so screen readers announce the opened detail. */
   focusHeading(): void {
     this.host.nativeElement.querySelector<HTMLElement>('.mw-detail__name')?.focus();
+  }
+
+  private loadMedicationBoxes(): void {
+    const version = ++this.medicationBoxLoadVersion;
+    const item = this.item();
+    this.medicationBoxesError.set('');
+    if (item.box_kind !== 'medication') {
+      this.medicationBoxes.set([]);
+      this.medicationBoxesLoading.set(false);
+      return;
+    }
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) {
+      this.medicationBoxes.set([]);
+      this.medicationBoxesLoading.set(false);
+      return;
+    }
+    this.medicationBoxes.set([]);
+    this.medicationBoxesLoading.set(true);
+    this.medicationBoxService.list(warehouseId, item.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (boxes) => {
+          if (version !== this.medicationBoxLoadVersion) return;
+          this.medicationBoxes.set(boxes
+            .filter((box) => box.removed_at === null)
+            .sort((a, b) => a.expiry_year - b.expiry_year || a.expiry_month - b.expiry_month || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)));
+          this.medicationBoxesLoading.set(false);
+        },
+        error: () => {
+          if (version !== this.medicationBoxLoadVersion) return;
+          this.medicationBoxesError.set('No se pudieron cargar las cajas físicas.');
+          this.medicationBoxesLoading.set(false);
+        },
+      });
+  }
+
+  private setMedicationBoxSaving(boxId: string, saving: boolean): void {
+    this.savingMedicationBoxes.update((current) => {
+      const next = new Set(current);
+      if (saving) next.add(boxId);
+      else next.delete(boxId);
+      return next;
+    });
   }
 }

@@ -19,6 +19,7 @@ from app.models.item import Item
 from app.models.item_favorite import ItemFavorite
 from app.models.item_tombstone import ItemTombstone
 from app.models.llm_setting import LLMSetting
+from app.models.medication_box import MedicationBox
 from app.models.stock_movement import StockMovement
 from app.models.sync_conflict import SyncConflict
 from app.models.user import User
@@ -42,6 +43,7 @@ from app.services.item_media import (
 )
 from app.services.item_tombstones import lock_item_tombstone_key
 from app.services.llm_enrichment import generate_item_draft_from_photo, generate_tags_and_aliases
+from app.services.medication_expiry import next_expiry_by_item
 from app.services.search import normalize_search_text as _normalize_search_text
 from app.services.secret_store import decrypt_secret
 from app.services.stock import ensure_initial_stock_movement
@@ -66,6 +68,20 @@ def _get_active_box(db: Session, warehouse_id: str, box_id: str) -> Box:
     if box is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Box not found")
     return box
+
+
+def _ensure_item_move_keeps_box_kind(
+    db: Session,
+    warehouse_id: str,
+    item: Item,
+    target_box: Box,
+) -> None:
+    source_box = _get_active_box(db, warehouse_id, item.box_id)
+    if source_box.kind != target_box.kind:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Items can only be moved between boxes of the same kind",
+        )
 
 
 def _get_item(
@@ -185,7 +201,9 @@ def _serialize_item(
     item: Item,
     stock: int,
     favorite: bool,
+    next_expiry: str | None = None,
 ) -> ItemResponse:
+    box = boxes_by_id.get(item.box_id)
     return ItemResponse(
         id=item.id,
         warehouse_id=item.warehouse_id,
@@ -201,9 +219,11 @@ def _serialize_item(
         updated_at=item.updated_at,
         deleted_at=item.deleted_at,
         stock=stock,
+        box_kind=box.kind if box else "normal",
+        next_expiry=next_expiry,
         is_favorite=favorite,
         box_path=_box_path_from_map(boxes_by_id, item.box_id),
-        box_is_inbound=bool(boxes_by_id.get(item.box_id).is_inbound) if boxes_by_id.get(item.box_id) else False,
+        box_is_inbound=bool(box.is_inbound) if box else False,
     )
 
 
@@ -334,6 +354,7 @@ def list_items(
     item_ids = [item.id for item in items]
     stocks = _stock_map(db, item_ids)
     favorites = _favorite_set(db, current_user.id, item_ids)
+    next_expiries = next_expiry_by_item(db, item_ids)
 
     serialized = [
         _serialize_item(
@@ -341,6 +362,7 @@ def list_items(
             item,
             stock=stocks.get(item.id, 0),
             favorite=item.id in favorites,
+            next_expiry=next_expiries.get(item.id),
         )
         for item in items
     ]
@@ -373,7 +395,17 @@ def create_item(
         current_user.id,
         payload.box_id,
     )
-    _get_active_box(db, warehouse_id, payload.box_id)
+    target_box = _get_active_box(db, warehouse_id, payload.box_id)
+    if target_box.kind == "medication" and payload.medication_box is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Medication items require an initial physical box",
+        )
+    if target_box.kind != "medication" and payload.medication_box is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Initial physical boxes are only valid for medication items",
+        )
 
     item = Item(
         warehouse_id=warehouse_id,
@@ -388,11 +420,37 @@ def create_item(
     _apply_llm_autogen_if_enabled(db, warehouse_id, item, changed_text=True)
     db.add(item)
     db.flush()
-    initial_stock_command_id, created_initial_stock = ensure_initial_stock_movement(
-        db,
-        warehouse_id=warehouse_id,
-        item_id=item.id,
-    )
+    initial_medication_box: MedicationBox | None = None
+    if payload.medication_box is None:
+        initial_stock_command_id, created_initial_stock = ensure_initial_stock_movement(
+            db,
+            warehouse_id=warehouse_id,
+            item_id=item.id,
+        )
+    else:
+        initial = payload.medication_box
+        initial_medication_box = MedicationBox(
+            warehouse_id=warehouse_id,
+            item_id=item.id,
+            expiry_month=initial.expiry_month,
+            expiry_year=initial.expiry_year,
+            content_level=initial.content_level,
+            create_command_id=initial.command_id,
+            created_by=current_user.id,
+        )
+        db.add(initial_medication_box)
+        db.flush()
+        initial_stock_command_id = initial.command_id
+        created_initial_stock = True
+        db.add(
+            StockMovement(
+                warehouse_id=warehouse_id,
+                item_id=item.id,
+                delta=1,
+                command_id=initial_stock_command_id,
+                note=f"medication-box:add:{initial_medication_box.id}",
+            )
+        )
     record_activity(
         db,
         warehouse_id=warehouse_id,
@@ -402,6 +460,31 @@ def create_item(
         entity_id=item.id,
         metadata={"name": item.name},
     )
+    if initial_medication_box is not None:
+        record_activity(
+            db,
+            warehouse_id=warehouse_id,
+            actor_user_id=current_user.id,
+            event_type="medication_box.created",
+            entity_type="item",
+            entity_id=item.id,
+            metadata={"medication_box_id": initial_medication_box.id},
+        )
+        append_change_log(
+            db,
+            warehouse_id=warehouse_id,
+            entity_type="medication_box",
+            entity_id=initial_medication_box.id,
+            action="create",
+            entity_version=initial_medication_box.version,
+            payload={
+                "item_id": item.id,
+                "expiry_month": initial_medication_box.expiry_month,
+                "expiry_year": initial_medication_box.expiry_year,
+                "content_level": initial_medication_box.content_level,
+                "removed_at": None,
+            },
+        )
     append_change_log(
         db,
         warehouse_id=warehouse_id,
@@ -409,7 +492,7 @@ def create_item(
         entity_id=item.id,
         action="create",
         entity_version=item.version,
-        payload={"name": item.name, "box_id": item.box_id},
+        payload={"name": item.name, "box_id": item.box_id, "box_kind": target_box.kind},
     )
     if created_initial_stock:
         append_change_log(
@@ -418,12 +501,17 @@ def create_item(
             entity_type="stock",
             entity_id=item.id,
             action="adjust",
-            payload={"delta": 1, "command_id": initial_stock_command_id},
+            payload={
+                "delta": 1,
+                "command_id": initial_stock_command_id,
+                **({"medication_box_id": initial_medication_box.id} if initial_medication_box else {}),
+            },
         )
     db.commit()
     db.refresh(item)
     boxes_by_id = _active_boxes_map(db, warehouse_id)
     stock = _stock_map(db, [item.id]).get(item.id, 0)
+    next_expiry = next_expiry_by_item(db, [item.id]).get(item.id)
     logger.info(
         "Item created warehouse_id=%s item_id=%s box_id=%s initial_stock_created=%s",
         warehouse_id,
@@ -431,7 +519,7 @@ def create_item(
         item.box_id,
         created_initial_stock,
     )
-    return _serialize_item(boxes_by_id, item, stock=stock, favorite=False)
+    return _serialize_item(boxes_by_id, item, stock=stock, favorite=False, next_expiry=next_expiry)
 
 
 @router.post("/draft-from-photo", response_model=ItemPhotoDraftResponse)
@@ -497,6 +585,7 @@ def get_item(
 ) -> ItemResponse:
     item = _get_item(db, warehouse_id, item_id)
     stock = _stock_map(db, [item.id]).get(item.id, 0)
+    next_expiry = next_expiry_by_item(db, [item.id]).get(item.id)
     favorite = item.id in _favorite_set(db, current_user.id, [item.id])
     boxes_by_id = _active_boxes_map(db, warehouse_id)
     logger.debug(
@@ -505,7 +594,7 @@ def get_item(
         item_id,
         current_user.id,
     )
-    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite)
+    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite, next_expiry=next_expiry)
 
 
 # Field names recorded in `item.updated`; values are never copied into the activity.
@@ -592,6 +681,7 @@ def update_item(
     target_box: Box | None = None
     if payload.box_id is not None:
         target_box = _get_active_box(db, warehouse_id, payload.box_id)
+        _ensure_item_move_keeps_box_kind(db, warehouse_id, item, target_box)
         item.box_id = payload.box_id
         changed = True
     if payload.name is not None:
@@ -650,9 +740,10 @@ def update_item(
         logger.debug("Item update no-op warehouse_id=%s item_id=%s", warehouse_id, item.id)
 
     stock = _stock_map(db, [item.id]).get(item.id, 0)
+    next_expiry = next_expiry_by_item(db, [item.id]).get(item.id)
     favorite = item.id in _favorite_set(db, current_user.id, [item.id])
     boxes_by_id = _active_boxes_map(db, warehouse_id)
-    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite)
+    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite, next_expiry=next_expiry)
 
 
 @router.delete("/{item_id}", response_model=MessageResponse)
@@ -806,9 +897,10 @@ def restore_item(
         logger.debug("Item restore no-op warehouse_id=%s item_id=%s", warehouse_id, item.id)
 
     stock = _stock_map(db, [item.id]).get(item.id, 0)
+    next_expiry = next_expiry_by_item(db, [item.id]).get(item.id)
     favorite = item.id in _favorite_set(db, current_user.id, [item.id])
     boxes_by_id = _active_boxes_map(db, warehouse_id)
-    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite)
+    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite, next_expiry=next_expiry)
 
 
 @router.post("/{item_id}/favorite", response_model=ItemResponse)
@@ -847,8 +939,11 @@ def set_favorite(
     )
 
     stock = _stock_map(db, [item.id]).get(item.id, 0)
+    next_expiry = next_expiry_by_item(db, [item.id]).get(item.id)
     boxes_by_id = _active_boxes_map(db, warehouse_id)
-    return _serialize_item(boxes_by_id, item, stock=stock, favorite=payload.is_favorite)
+    return _serialize_item(
+        boxes_by_id, item, stock=stock, favorite=payload.is_favorite, next_expiry=next_expiry
+    )
 
 
 @router.post("/{item_id}/stock/adjust", response_model=ItemResponse)
@@ -872,6 +967,12 @@ def adjust_stock(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="delta must be +1 or -1")
 
     item = _get_item(db, warehouse_id, item_id)
+    item_box = _get_active_box(db, warehouse_id, item.box_id)
+    if item_box.kind == "medication":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Medication stock must be changed with physical box operations",
+        )
 
     existing = db.scalar(
         select(StockMovement).where(
@@ -945,9 +1046,10 @@ def adjust_stock(
         )
 
     stock = _stock_map(db, [item.id]).get(item.id, 0)
+    next_expiry = next_expiry_by_item(db, [item.id]).get(item.id)
     favorite = item.id in _favorite_set(db, current_user.id, [item.id])
     boxes_by_id = _active_boxes_map(db, warehouse_id)
-    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite)
+    return _serialize_item(boxes_by_id, item, stock=stock, favorite=favorite, next_expiry=next_expiry)
 
 
 @router.post("/batch", response_model=MessageResponse)
@@ -983,6 +1085,8 @@ def batch_action(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="target_box_id is required")
         target_box = _get_active_box(db, warehouse_id, payload.target_box_id)
         batch_metadata.update({"target_box_id": target_box.id, "target_box_name": target_box.name})
+        for item in items:
+            _ensure_item_move_keeps_box_kind(db, warehouse_id, item, target_box)
         for item in items:
             item.box_id = payload.target_box_id
             item.version += 1

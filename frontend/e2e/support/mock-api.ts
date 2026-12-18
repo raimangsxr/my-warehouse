@@ -18,7 +18,12 @@ import type {
   IntakeDraft,
 } from '../../src/app/services/intake.service';
 import type { Item, ItemPhotoDraft, TagCloudEntry, UploadedPhoto } from '../../src/app/services/item.service';
-import type { LLMReprocessResponse, LLMSettings, SMTPSettings } from '../../src/app/services/settings.service';
+import type {
+  LLMReprocessResponse,
+  LLMSettings,
+  MedicationExpirySettings,
+  SMTPSettings,
+} from '../../src/app/services/settings.service';
 import type { SyncConflict } from '../../src/app/services/sync.service';
 import type { WarehouseExportPayload, WarehouseImportResponse } from '../../src/app/services/transfer.service';
 import type {
@@ -200,6 +205,7 @@ export class MockApi {
   aiUnconfigured = false;
   smtp: Record<string, SMTPSettings> = {};
   llm: Record<string, LLMSettings> = {};
+  medicationExpiry: Record<string, MedicationExpirySettings> = {};
   readonly pushed: PushedCommand[] = [];
   readonly calls: RecordedCall[] = [];
   readonly unhandled: string[] = [];
@@ -418,7 +424,14 @@ export class MockApi {
     // Boxes
     if (rest === '/boxes/tree' && method === 'GET') return { body: this.tree(warehouseId, query.get('include_deleted') === 'true') };
     if (rest === '/boxes' && method === 'POST') {
-      const created = box(`box-${this.nextId()}`, warehouseId, body?.parent_box_id ?? null, body?.name || 'Caja sin nombre', `NEW${this.idCounter}`);
+      const created = box(
+        `box-${this.nextId()}`,
+        warehouseId,
+        body?.parent_box_id ?? null,
+        body?.name || 'Caja sin nombre',
+        `NEW${this.idCounter}`,
+        { kind: body?.kind ?? 'normal' }
+      );
       this.boxes.push(created);
       return { status: 201, body: created };
     }
@@ -464,14 +477,18 @@ export class MockApi {
     // Items
     if (rest === '/items' && method === 'GET') return { body: this.listItems(warehouseId, query) };
     if (rest === '/items' && method === 'POST') {
-      this.findBox(warehouseId, body?.box_id);
+      const targetBox = this.findBox(warehouseId, body?.box_id);
       const created = item(`item-${this.nextId()}`, warehouseId, body.box_id, body.name, {
         description: body.description ?? null,
         photo_url: body.photo_url ?? null,
         physical_location: body.physical_location ?? null,
         tags: body.tags ?? [],
         aliases: body.aliases ?? [],
-        stock: 0,
+        box_kind: targetBox.kind,
+        stock: targetBox.kind === 'medication' ? 1 : 0,
+        next_expiry: body.medication_box
+          ? `${String(body.medication_box.expiry_month).padStart(2, '0')}/${body.medication_box.expiry_year}`
+          : null,
       });
       this.items.push(created);
       return { status: 201, body: this.itemView(created) };
@@ -618,12 +635,13 @@ export class MockApi {
       this.requireAdmin(userId, warehouseId);
       const warehouse = this.warehouses.find((entry) => entry.id === warehouseId)!;
       const payload: WarehouseExportPayload = {
-        schema_version: 1,
+        schema_version: 2,
         exported_at: new Date().toISOString(),
         warehouse: { id: warehouse.id, name: warehouse.name },
         boxes: this.boxes.filter((entry) => entry.warehouse_id === warehouseId) as unknown as Array<Record<string, unknown>>,
         items: this.items.filter((entry) => entry.warehouse_id === warehouseId) as unknown as Array<Record<string, unknown>>,
         stock_movements: [],
+        medication_boxes: [],
       };
       return { body: payload };
     }
@@ -634,6 +652,7 @@ export class MockApi {
         boxes_upserted: body?.boxes?.length ?? 0,
         items_upserted: body?.items?.length ?? 0,
         stock_movements_upserted: 0,
+        medication_boxes_upserted: body?.medication_boxes?.length ?? 0,
       };
       return { body: response };
     }
@@ -689,6 +708,30 @@ export class MockApi {
       }
     }
     if (path === '/settings/smtp/test' && method === 'POST') return { body: { message: `Email de prueba enviado a ${body?.to_email}` } };
+    if (path === '/settings/medication-expiry') {
+      const currentSmtp = this.smtp[warehouseId];
+      const current: MedicationExpirySettings = this.medicationExpiry[warehouseId] ?? {
+        warehouse_id: warehouseId,
+        day_of_month: 1,
+        hour_of_day: 2,
+        smtp_configured: !!(
+          currentSmtp?.host &&
+          currentSmtp.from_address &&
+          (!currentSmtp.username || currentSmtp.has_password)
+        ),
+        updated_by: null,
+      };
+      if (method === 'GET') return { body: current };
+      if (method === 'PUT') {
+        const next: MedicationExpirySettings = {
+          ...current,
+          day_of_month: body?.day_of_month ?? current.day_of_month,
+          hour_of_day: body?.hour_of_day ?? current.hour_of_day,
+        };
+        this.medicationExpiry[warehouseId] = next;
+        return { body: next };
+      }
+    }
     if (path === '/settings/llm') {
       const current: LLMSettings = this.llm[warehouseId] ?? {
         warehouse_id: warehouseId,
@@ -847,7 +890,13 @@ export class MockApi {
     );
     if (!target) throw new HttpError(404, 'Box not found');
     this.requireMember(userId, target.warehouse_id);
-    return { box_id: target.id, warehouse_id: target.warehouse_id, short_code: target.short_code, name: target.name };
+    return {
+      box_id: target.id,
+      warehouse_id: target.warehouse_id,
+      short_code: target.short_code,
+      name: target.name,
+      kind: target.kind,
+    };
   }
 
   private findBox(warehouseId: string, boxId: string, includeDeleted = false): Box {
@@ -1004,6 +1053,7 @@ function box(id: string, warehouseId: string, parentId: string | null, name: str
     short_code: shortCode,
     qr_token: `qr-${id}`,
     is_inbound: false,
+    kind: 'normal',
     version: 1,
     created_at: T0,
     updated_at: T0,
@@ -1028,6 +1078,8 @@ function item(id: string, warehouseId: string, boxId: string, name: string, over
     updated_at: T0,
     deleted_at: null,
     stock: 1,
+    box_kind: 'normal',
+    next_expiry: null,
     is_favorite: false,
     ...overrides,
   };

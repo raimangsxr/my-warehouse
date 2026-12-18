@@ -144,7 +144,7 @@ El sistema SHALL permitir únicamente a los Administradores eliminar definitivam
 - **THEN** no dispone de una acción de eliminación permanente de cajas.
 
 ### Requirement: Configuracion por secciones con estado
-La configuración del almacén SHALL organizarse en las secciones Correo, IA, Sincronización y Copias, cada una con un indicador de si está configurada o requiere atención, sin mostrar de nuevo los secretos guardados.
+La configuración del almacén SHALL organizarse en las secciones Correo, IA, Avisos de medicamentos, Sincronización y Copias, cada una con un indicador de si está configurada o requiere atención, sin mostrar de nuevo los secretos guardados.
 
 #### Scenario: IA sin clave
 - **GIVEN** un almacén sin clave de IA guardada
@@ -154,6 +154,22 @@ La configuración del almacén SHALL organizarse en las secciones Correo, IA, Si
 #### Scenario: Secreto guardado
 - **WHEN** un Administrador vuelve a abrir una sección con contraseña SMTP o clave de IA guardadas
 - **THEN** ve que existen, enmascaradas, y puede reemplazarlas sin poder leerlas.
+
+#### Scenario: Avisos sin correo configurado
+- **GIVEN** un almacén sin SMTP configurado
+- **WHEN** un Administrador consulta Avisos de medicamentos
+- **THEN** la sección indica que los correos requieren configurar SMTP y muestra el horario guardado o inicial.
+
+### Requirement: Configuración de avisos reservada al Administrador
+El sistema SHALL permitir solo a Administradores consultar y modificar el horario mensual de avisos de su almacén; los cambios SHALL afectar únicamente a ese almacén.
+
+#### Scenario: Administrador modifica horario
+- **WHEN** un Administrador guarda un día y hora válidos para su almacén
+- **THEN** la configuración queda aplicada a sus próximos avisos y se registra quién la cambió.
+
+#### Scenario: Contribuidor u otro almacén
+- **WHEN** un Contribuidor o un usuario ajeno intenta consultar o cambiar esa configuración
+- **THEN** el backend deniega el acceso sin revelar ni alterar el horario.
 
 ### Requirement: Importacion confirmada antes de aplicarse
 La importación de un almacén SHALL pedir confirmación, nombrando el archivo elegido y advirtiendo de que modificará los datos del almacén, antes de enviarlo.

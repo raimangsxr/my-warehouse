@@ -7,6 +7,7 @@ import { testItem } from '../../testing/fixtures';
 import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { environment } from '../core/environment';
+import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
 import { ItemDetailPageComponent, SWIPE_BACK_PX } from './item-detail-page.component';
 
 const ITEM_URL = `${environment.apiBaseUrl}/warehouses/wh-test/items/it-1`;
@@ -18,6 +19,7 @@ describe('ItemDetailPageComponent', () => {
   afterEach(() => {
     // The detail panel loads the item's «Últimos movimientos»; its own spec covers that request.
     httpMock?.match((request) => request.url.endsWith('/activity')).forEach((request) => request.cancelled || request.flush([]));
+    httpMock?.match((request) => request.url.endsWith('/medication-boxes')).forEach((request) => request.cancelled || request.flush([]));
     httpMock?.verify();
     vi.restoreAllMocks();
   });
@@ -52,6 +54,39 @@ describe('ItemDetailPageComponent', () => {
   it('explains when the item is gone or trashed', async () => {
     const fixture = await render(null);
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Este artículo ya no está disponible');
+  });
+
+  it('routes medication stock changes from mobile detail through physical-box actions', async () => {
+    const medication = testItem({ id: 'it-1', name: 'Analgésico', box_kind: 'medication', stock: 1 });
+    const fixture = await render(medication);
+    httpMock.expectOne(`${ITEM_URL}/medication-boxes`).flush([
+      {
+        id: 'med-box',
+        warehouse_id: 'wh-test',
+        item_id: medication.id,
+        expiry_month: 8,
+        expiry_year: 2028,
+        content_level: 'poco',
+        version: 1,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        removed_at: null
+      }
+    ]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Caja 1');
+    expect(fixture.nativeElement.textContent).toContain('08/2028');
+    const actions = TestBed.inject(MedicationBoxActionsService);
+    const adjust = vi.spyOn(actions, 'adjustStock').mockResolvedValue(true);
+
+    (fixture.nativeElement.querySelector('[aria-label="Restar una unidad de Analgésico"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(adjust).toHaveBeenCalledWith('wh-test', medication, -1));
+    httpMock.expectOne(ITEM_URL).flush({ ...medication, stock: 0, next_expiry: null });
+    fixture.detectChanges();
+    httpMock.expectOne(`${ITEM_URL}/medication-boxes`).flush([]);
+
+    expect(fixture.nativeElement.textContent).toContain('Stock');
+    httpMock.expectNone(`${ITEM_URL}/stock/adjust`);
   });
 
   it('tells a connection failure apart from a missing item and retries', async () => {

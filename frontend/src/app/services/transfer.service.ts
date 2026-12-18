@@ -11,6 +11,7 @@ export interface WarehouseExportPayload {
   boxes: Array<Record<string, unknown>>;
   items: Array<Record<string, unknown>>;
   stock_movements: Array<Record<string, unknown>>;
+  medication_boxes?: Array<Record<string, unknown>>;
 }
 
 export interface WarehouseImportResponse {
@@ -18,6 +19,7 @@ export interface WarehouseImportResponse {
   boxes_upserted: number;
   items_upserted: number;
   stock_movements_upserted: number;
+  medication_boxes_upserted: number;
 }
 
 @Injectable({ providedIn: 'root' })

@@ -50,6 +50,45 @@ describe('SettingsService', () => {
     req.flush({ message: 'sent' });
   });
 
+  it('loads medication expiry settings for one warehouse', () => {
+    service.getMedicationExpirySettings('wh-1').subscribe((settings) => {
+      expect(settings.day_of_month).toBe(1);
+      expect(settings.smtp_configured).toBe(false);
+    });
+
+    const req = httpMock.expectOne(
+      (request) => request.url === `${environment.apiBaseUrl}/settings/medication-expiry`
+    );
+    expect(req.request.params.get('warehouse_id')).toBe('wh-1');
+    req.flush({
+      warehouse_id: 'wh-1',
+      day_of_month: 1,
+      hour_of_day: 2,
+      smtp_configured: false,
+      updated_by: null
+    });
+  });
+
+  it('updates a medication expiry schedule', () => {
+    const payload = { day_of_month: 12, hour_of_day: 19 };
+    service.updateMedicationExpirySettings('wh-1', payload).subscribe((settings) => {
+      expect(settings.hour_of_day).toBe(19);
+    });
+
+    const req = httpMock.expectOne(
+      (request) => request.url === `${environment.apiBaseUrl}/settings/medication-expiry`
+    );
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.params.get('warehouse_id')).toBe('wh-1');
+    expect(req.request.body).toEqual(payload);
+    req.flush({
+      warehouse_id: 'wh-1',
+      ...payload,
+      smtp_configured: true,
+      updated_by: 'user-1'
+    });
+  });
+
   it('loads llm settings for warehouse', () => {
     service.getLlmSettings('wh-1').subscribe((settings) => {
       expect(settings.provider).toBe('gemini');

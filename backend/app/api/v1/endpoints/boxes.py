@@ -27,6 +27,7 @@ from app.schemas.box import (
 from app.schemas.common import MessageResponse
 from app.services.activity import record_activity
 from app.services.box_codes import generate_unique_short_code, normalize_short_code
+from app.services.medication_expiry import next_expiry_by_item
 from app.services.sync_log import append_change_log
 
 router = APIRouter(prefix="/warehouses/{warehouse_id}/boxes", tags=["boxes"])
@@ -88,6 +89,7 @@ def _build_box_lookup_response(box: Box) -> BoxByQrResponse:
         warehouse_id=box.warehouse_id,
         short_code=box.short_code,
         name=box.name,
+        kind=box.kind,
     )
 
 
@@ -304,12 +306,18 @@ def create_box(
         payload.parent_box_id,
     )
     if payload.parent_box_id:
-        _get_box(db, warehouse_id, payload.parent_box_id)
+        parent = _get_box(db, warehouse_id, payload.parent_box_id)
+        if parent.kind == "medication" and payload.kind != "medication":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication boxes can only contain medication boxes",
+            )
 
     name = payload.name.strip() if payload.name else _next_default_name(db, warehouse_id)
     box = Box(
         warehouse_id=warehouse_id,
         parent_box_id=payload.parent_box_id,
+        kind=payload.kind,
         name=name,
         description=payload.description,
         physical_location=payload.physical_location,
@@ -334,7 +342,12 @@ def create_box(
         entity_id=box.id,
         action="create",
         entity_version=box.version,
-        payload={"name": box.name, "parent_box_id": box.parent_box_id, "is_inbound": box.is_inbound},
+        payload={
+            "name": box.name,
+            "parent_box_id": box.parent_box_id,
+            "is_inbound": box.is_inbound,
+            "kind": box.kind,
+        },
     )
     db.commit()
     db.refresh(box)
@@ -384,6 +397,7 @@ def get_box_items_recursive(
     item_ids = [item.id for item in items]
     stocks = _stock_map(db, item_ids)
     favorites = _favorite_set(db, current_user.id, item_ids)
+    next_expiries = next_expiry_by_item(db, item_ids)
 
     response = [
         BoxItemResponse(
@@ -401,6 +415,8 @@ def get_box_items_recursive(
             updated_at=item.updated_at,
             deleted_at=item.deleted_at,
             stock=stocks.get(item.id, 0),
+            box_kind=boxes[item.box_id].kind,
+            next_expiry=next_expiries.get(item.id),
             is_favorite=item.id in favorites,
             box_path=_box_path(boxes, item.box_id),
             box_path_ids=_box_path_ids(boxes, item.box_id),
@@ -491,10 +507,28 @@ def move_box(
     if payload.new_parent_box_id:
         _get_box(db, warehouse_id, payload.new_parent_box_id)
 
-    _boxes, children = _build_box_maps(db, warehouse_id)
+    boxes, children = _build_box_maps(db, warehouse_id)
     descendants = _collect_descendant_ids(box_id, children)
     if payload.new_parent_box_id and payload.new_parent_box_id in descendants:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot move box into a descendant")
+
+    new_parent = boxes.get(payload.new_parent_box_id) if payload.new_parent_box_id else None
+    subtree_kinds = {boxes[descendant_id].kind for descendant_id in descendants}
+    if new_parent is not None and new_parent.kind == "medication" and subtree_kinds != {"medication"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Medication boxes can only contain medication boxes",
+        )
+    for parent_id in descendants:
+        if boxes[parent_id].kind == "medication" and any(
+            boxes[child_id].kind != "medication"
+            for child_id in children.get(parent_id, [])
+            if child_id in descendants
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication boxes can only contain medication boxes",
+            )
 
     box.parent_box_id = payload.new_parent_box_id
     box.version += 1

@@ -213,10 +213,26 @@ test.describe('Configuración', () => {
     await visit(page, testInfo, '/app/settings', 'Correo SMTP');
     await expect(page.getByRole('tab', { name: /Correo\s*:\s*Sin configurar/ })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tab', { name: /IA\s*:\s*Falta la clave/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Avisos de medicamentos\s*:\s*SMTP pendiente/ })).toBeVisible();
     await expect(page.getByRole('tab', { name: /Sincronización\s*:/ })).toBeVisible();
+    await page.getByRole('tab', { name: /Avisos de medicamentos/ }).click();
+    await expect(page).toHaveURL(/#medicamentos$/);
+    await expect(page.getByText('Los avisos requieren configurar SMTP para este almacén.')).toBeVisible();
     await page.getByRole('tab', { name: /IA/ }).click();
     await expect(page).toHaveURL(/#ia$/);
     await expect(page.getByText('Falta la clave: sin ella no hay sugerencias automáticas.')).toBeVisible();
+  });
+
+  test('guardar el horario mensual conserva el aviso de SMTP pendiente', async ({ page, api }, testInfo) => {
+    await visit(page, testInfo, '/app/settings#medicamentos', 'Avisos de medicamentos');
+    await expect(page.getByText('Los avisos requieren configurar SMTP para este almacén.')).toBeVisible();
+    await page.getByRole('spinbutton', { name: 'Día del mes' }).fill('12');
+    await page.getByRole('spinbutton', { name: 'Hora local' }).fill('19');
+    await page.getByRole('button', { name: 'Guardar horario' }).click();
+
+    await expectToast(page, 'Horario guardado.');
+    expect(api.medicationExpiry[CASA]).toMatchObject({ day_of_month: 12, hour_of_day: 19, smtp_configured: false });
+    await expect(page.getByRole('tab', { name: /Avisos de medicamentos\s*:\s*SMTP pendiente/ })).toBeVisible();
   });
 
   test('guardar y probar el correo; la contraseña guardada no se vuelve a mostrar', async ({ page, api }, testInfo) => {
@@ -230,9 +246,13 @@ test.describe('Configuración', () => {
     await expectToast(page, 'Correo guardado.');
     expect(api.smtp[CASA]).toMatchObject({ host: 'smtp.example.com', encryption_mode: 'ssl', has_password: true });
     await expect(page.getByRole('tab', { name: /Correo\s*:\s*Configurado/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Avisos de medicamentos\s*:\s*Día 1 · 02:00/ })).toBeVisible();
     await expect(page.getByRole('textbox', { name: /Nueva contraseña \(vacío para mantener/ })).toHaveValue('');
     await expect(page.getByText(/Contraseña guardada:/)).toBeVisible();
     await expect(page.getByText('secreto')).toHaveCount(0);
+    await page.getByRole('tab', { name: /Avisos de medicamentos/ }).click();
+    await expect(page.getByText('Los avisos requieren configurar SMTP para este almacén.')).toHaveCount(0);
+    await page.getByRole('tab', { name: /Correo/ }).click();
     await page.getByRole('textbox', { name: 'Enviar un correo de prueba a' }).fill('ana@example.com');
     await page.getByRole('button', { name: 'Enviar prueba' }).click();
     await expectToast(page, 'Email de prueba enviado a ana@example.com');
@@ -294,7 +314,7 @@ test.describe('Configuración', () => {
     await page.getByLabel('Elegir archivo JSON').setInputFiles(file);
     await page.getByRole('alertdialog').getByRole('button', { name: 'Importar' }).click();
     await expectToast(page, 'Importación completada correctamente');
-    await expect(page.getByText('Importado: 2 cajas, 1 artículos y 0 movimientos.')).toBeVisible();
+    await expect(page.getByText('Importado: 2 cajas, 1 artículos, 0 cajas físicas y 0 movimientos.')).toBeVisible();
     expectNoNativeDialogs(nativeDialogs);
     await expectNoHorizontalOverflow(page, testInfo);
   });

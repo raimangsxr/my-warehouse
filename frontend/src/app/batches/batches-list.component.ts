@@ -257,6 +257,10 @@ export class BatchesListComponent implements OnInit {
   createBatch(): void {
     const targetBoxId = this.targetBoxId();
     if (!this.warehouseId || !targetBoxId || this.creating()) return;
+    if (!this.boxes().some((box) => box.id === targetBoxId)) {
+      this.setError('El lote debe guardarse en una caja normal.');
+      return;
+    }
     this.creating.set(true);
     this.errorMessage.set('');
     this.intakeService
@@ -310,14 +314,23 @@ export class BatchesListComponent implements OnInit {
     this.boxService.tree(this.warehouseId).subscribe({
       next: (nodes) => {
         const names: string[] = [];
-        this.boxes.set(
-          nodes.map((node) => {
-            names[node.level] = node.box.name;
-            names.length = node.level + 1;
-            return { id: node.box.id, label: names.join(' > ') };
-          }),
-        );
-        if (!this.targetBoxId() && nodes.length > 0) this.targetBoxId.set(nodes[0].box.id);
+        const normalBoxes = nodes.filter((node) => node.box.kind === 'normal');
+        const choices = normalBoxes.map((node) => {
+          names[node.level] = node.box.name;
+          names.length = node.level + 1;
+          return { id: node.box.id, label: names.join(' > ') };
+        });
+        this.boxes.set(choices);
+        const target = this.targetBoxId();
+        const targetIsAllowed = target !== null && choices.some((box) => box.id === target);
+        if (target && !targetIsAllowed && this.boxLocked()) {
+          this.targetBoxId.set(null);
+          this.errorMessage.set('No se pueden crear lotes en una caja de medicamentos.');
+        } else if (target && !targetIsAllowed) {
+          this.targetBoxId.set(choices[0]?.id ?? null);
+        } else if (!target && choices.length > 0 && !this.boxLocked()) {
+          this.targetBoxId.set(choices[0].id);
+        }
       },
       error: () => this.setError('No se pudieron cargar las cajas del warehouse.'),
     });

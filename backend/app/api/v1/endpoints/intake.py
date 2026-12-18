@@ -80,6 +80,16 @@ def _get_active_box(db: Session, warehouse_id: str, box_id: str) -> Box:
     return box
 
 
+def _get_intake_target_box(db: Session, warehouse_id: str, box_id: str) -> Box:
+    box = _get_active_box(db, warehouse_id, box_id)
+    if box.kind == "medication":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Intake batches cannot target medication boxes",
+        )
+    return box
+
+
 def _get_batch(db: Session, warehouse_id: str, batch_id: str) -> IntakeBatch:
     batch = db.scalar(
         select(IntakeBatch).where(
@@ -374,7 +384,7 @@ def create_batch(
         payload.target_box_id,
         payload.name,
     )
-    _get_active_box(db, warehouse_id, payload.target_box_id)
+    _get_intake_target_box(db, warehouse_id, payload.target_box_id)
 
     batch = IntakeBatch(
         warehouse_id=warehouse_id,
@@ -859,7 +869,7 @@ def commit_batch(
         payload.include_review,
     )
     batch = _get_batch(db, warehouse_id, batch_id)
-    _get_active_box(db, warehouse_id, batch.target_box_id)
+    _get_intake_target_box(db, warehouse_id, batch.target_box_id)
 
     candidates = db.scalars(
         select(IntakeDraft)
