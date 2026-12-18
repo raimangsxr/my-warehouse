@@ -49,6 +49,46 @@ async function expectSections(page: Page, testInfo: TestInfo, admin: boolean): P
 }
 
 test.describe('Shell y navegación', () => {
+  test('la marca y versión del shell se muestran sin cubrir los controles del teléfono', async ({ page, loginAs }, testInfo) => {
+    await loginAs('ana');
+    await visit(page, testInfo, '/app/home', 'Taladro percutor');
+
+    const brand = page.locator(isMobileProject(testInfo) ? '.mw-topbar .mw-brand' : '.mw-sidebar .mw-brand');
+    const logo = brand.locator('img.mw-brand__logo');
+    await expect(logo).toBeVisible();
+    await expect(logo).toHaveAttribute('src', '/icons/icon-192x192.png');
+    await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(192);
+    const version = brand.locator('.mw-brand__version');
+    await expect(version).toBeVisible();
+    await expect(version).toContainText(/^Versión \S+$/);
+
+    if (!isMobileProject(testInfo)) return;
+
+    const warehouse = page.locator('.mw-topbar mw-warehouse-switcher');
+    const sync = page.locator('.mw-topbar mw-sync-indicator');
+    await expect(warehouse).toBeVisible();
+    await expect(sync).toBeVisible();
+    const bounds = await page.evaluate(() => {
+      const read = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) return null;
+        const { left, right } = element.getBoundingClientRect();
+        return { left, right };
+      };
+      return {
+        warehouse: read('.mw-topbar mw-warehouse-switcher'),
+        brand: read('.mw-topbar .mw-brand--compact'),
+        sync: read('.mw-topbar mw-sync-indicator'),
+      };
+    });
+    expect(bounds.warehouse).not.toBeNull();
+    expect(bounds.brand).not.toBeNull();
+    expect(bounds.sync).not.toBeNull();
+    if (!bounds.warehouse || !bounds.brand || !bounds.sync) throw new Error('Falta un control del toolbar móvil.');
+    expect(bounds.warehouse.right).toBeLessThanOrEqual(bounds.brand.left);
+    expect(bounds.brand.right).toBeLessThanOrEqual(bounds.sync.left);
+  });
+
   test('un Administrador ve inventario, historial y administración, con la entrada activa marcada', async ({ page, api, loginAs }, testInfo) => {
     void api;
     await loginAs('ana');

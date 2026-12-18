@@ -75,8 +75,11 @@ export function isEditableTarget(target: EventTarget | null): boolean {
           (keydown.escape)="drawerOpen.set(false)"
         >
           <div class="mw-brand">
-            <span class="mw-brand__logo" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"></path></svg></span>
-            <span class="mw-brand__name">my-warehouse</span>
+            <img class="mw-brand__logo" src="/icons/icon-192x192.png" width="32" height="32" alt="" />
+            <span class="mw-brand__copy">
+              <span class="mw-brand__name">my-warehouse</span>
+              <span class="mw-brand__version">Versión {{ pwaService.currentVersionLabel() }}</span>
+            </span>
           </div>
 
           <mw-warehouse-switcher />
@@ -129,6 +132,10 @@ export function isEditableTarget(target: EventTarget | null): boolean {
           }
           @if (layout() === 'phone') {
             <mw-warehouse-switcher class="mw-topbar__warehouse" [useSheet]="true" [compact]="true" />
+            <div class="mw-brand mw-brand--compact">
+              <img class="mw-brand__logo" src="/icons/icon-192x192.png" width="28" height="28" alt="my-warehouse" />
+              <span class="mw-brand__version">Versión {{ pwaService.currentVersionLabel() }}</span>
+            </div>
           } @else if (selectedWarehouseId()) {
             <form class="mw-search" role="search" (submit)="$event.preventDefault(); search()">
               <mat-icon class="mw-search__icon" aria-hidden="true">search</mat-icon>
@@ -225,7 +232,12 @@ export function isEditableTarget(target: EventTarget | null): boolean {
       .mw-backdrop { position: fixed; inset: 0; z-index: 19; background: var(--mw-color-scrim); }
 
       .mw-brand { display: flex; align-items: center; gap: var(--mw-space-3); padding: 0 var(--mw-space-2); }
-      .mw-brand__logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--mw-radius-md); background: var(--mw-color-accent); color: var(--mw-color-on-accent); }
+      .mw-brand__logo { display: block; flex: none; width: 32px; height: 32px; border-radius: var(--mw-radius-md); object-fit: contain; }
+      .mw-brand__copy { display: flex; flex-direction: column; min-width: 0; }
+      .mw-brand__version { color: var(--mw-color-muted); font-size: 10px; line-height: 1.2; }
+      .mw-brand--compact { flex: none; flex-direction: column; align-items: center; gap: 1px; padding: 0; }
+      .mw-brand--compact .mw-brand__logo { width: 28px; height: 28px; }
+      .mw-brand--compact .mw-brand__version { max-width: 40px; font-size: 9px; line-height: 1.1; text-align: center; }
       .mw-brand__name { font-size: var(--mw-font-size-lg); font-weight: var(--mw-font-weight-bold); }
 
       .mw-nav { display: flex; flex-direction: column; gap: var(--mw-space-4); }
@@ -324,6 +336,7 @@ export class ShellComponent {
   private readonly router = inject(Router);
   private readonly navCounts = inject(NavCountsService);
   private readonly session = inject(ShellSessionService);
+  readonly pwaService = inject(PwaService);
   private readonly host = inject(ElementRef<HTMLElement>);
 
   readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
@@ -353,7 +366,7 @@ export class ShellComponent {
 
   constructor() {
     const notificationService = inject(NotificationService);
-    const updatedVersion = inject(PwaService).consumePendingReloadSuccess();
+    const updatedVersion = this.pwaService.consumePendingReloadSuccess();
     if (updatedVersion) {
       notificationService.success(`App actualizada correctamente a la versión ${updatedVersion}.`);
     }
