@@ -53,6 +53,7 @@ describe('SettingsService', () => {
   it('loads medication expiry settings for one warehouse', () => {
     service.getMedicationExpirySettings('wh-1').subscribe((settings) => {
       expect(settings.day_of_month).toBe(1);
+      expect(settings.max_attempts).toBe(3);
       expect(settings.smtp_configured).toBe(false);
     });
 
@@ -64,13 +65,16 @@ describe('SettingsService', () => {
       warehouse_id: 'wh-1',
       day_of_month: 1,
       hour_of_day: 2,
+      max_attempts: 3,
+      exhausted_deliveries: 0,
+      exhausted_failure_categories: [],
       smtp_configured: false,
       updated_by: null
     });
   });
 
   it('updates a medication expiry schedule', () => {
-    const payload = { day_of_month: 12, hour_of_day: 19 };
+    const payload = { day_of_month: 12, hour_of_day: 19, max_attempts: 8 };
     service.updateMedicationExpirySettings('wh-1', payload).subscribe((settings) => {
       expect(settings.hour_of_day).toBe(19);
     });
@@ -84,6 +88,8 @@ describe('SettingsService', () => {
     req.flush({
       warehouse_id: 'wh-1',
       ...payload,
+      exhausted_deliveries: 1,
+      exhausted_failure_categories: ['timeout'],
       smtp_configured: true,
       updated_by: 'user-1'
     });

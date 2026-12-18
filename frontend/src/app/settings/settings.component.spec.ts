@@ -38,6 +38,9 @@ const medicationExpirySettings = {
   warehouse_id: 'wh-test',
   day_of_month: 1,
   hour_of_day: 2,
+  max_attempts: 3,
+  exhausted_deliveries: 0,
+  exhausted_failure_categories: [] as string[],
   smtp_configured: false,
   updated_by: null
 };
@@ -320,36 +323,65 @@ describe('SettingsComponent', () => {
     component.selectSection('medicamentos');
     fixture.detectChanges();
 
-    expect(component.medicationExpiryForm.getRawValue()).toEqual({ dayOfMonth: 1, hourOfDay: 2 });
+    expect(component.medicationExpiryForm.getRawValue()).toEqual({ dayOfMonth: 1, hourOfDay: 2, maxAttempts: 3 });
     expect(fixture.nativeElement.textContent).toContain('Los avisos requieren configurar SMTP');
     expect(fixture.nativeElement.textContent).toContain('Europe/Madrid');
   });
 
-  it('saves a validated medication schedule and updates its section status', async () => {
+  it('saves the retry limit and schedule and displays server exhaustion state', async () => {
     const fixture = await createSettings();
     const component = fixture.componentInstance;
-    component.medicationExpiryForm.setValue({ dayOfMonth: 12, hourOfDay: 19 });
+    component.selectSection('medicamentos');
+    component.medicationExpiryForm.setValue({ dayOfMonth: 12, hourOfDay: 19, maxAttempts: 8 });
     component.saveMedicationExpiry();
 
     const request = httpMock.expectOne((req) => req.url.endsWith('/settings/medication-expiry'));
     expect(request.request.method).toBe('PUT');
     expect(request.request.params.get('warehouse_id')).toBe('wh-test');
-    expect(request.request.body).toEqual({ day_of_month: 12, hour_of_day: 19 });
-    request.flush({ ...medicationExpirySettings, day_of_month: 12, hour_of_day: 19, smtp_configured: true });
+    expect(request.request.body).toEqual({ day_of_month: 12, hour_of_day: 19, max_attempts: 8 });
+    request.flush({
+      ...medicationExpirySettings,
+      day_of_month: 12,
+      hour_of_day: 19,
+      max_attempts: 6,
+      exhausted_deliveries: 2,
+      exhausted_failure_categories: ['timeout'],
+      smtp_configured: true
+    });
+    fixture.detectChanges();
 
-    expect(component.medicationExpiryMessage).toBe('Horario guardado.');
+    expect(component.medicationExpiryMessage).toBe('Configuración de avisos guardada.');
+    expect(component.medicationExpiryForm.controls.maxAttempts.value).toBe(6);
+    expect(component.medicationExpiryExhaustedDeliveries).toBe(2);
+    expect(component.medicationExpiryFailureCategoryLabels).toBe('tiempo de espera');
+    expect(fixture.nativeElement.textContent).toContain('2 entregas agotaron el límite');
     expect(component.status('medicamentos')).toEqual({ tone: 'success', label: 'Día 12 · 19:00' });
   });
 
-  it('prevents saving an invalid medication schedule', async () => {
+  it('prevents saving an invalid retry limit', async () => {
     const fixture = await createSettings();
     const component = fixture.componentInstance;
-    component.medicationExpiryForm.setValue({ dayOfMonth: 29, hourOfDay: 24 });
+    component.medicationExpiryForm.setValue({ dayOfMonth: 1, hourOfDay: 2, maxAttempts: 1.5 });
 
     component.saveMedicationExpiry();
 
     expect(component.medicationExpiryForm.invalid).toBe(true);
     httpMock.expectNone((req) => req.url.endsWith('/settings/medication-expiry') && req.method === 'PUT');
+  });
+
+  it('shows an error when saving medication expiry settings fails', async () => {
+    const fixture = await createSettings();
+    const component = fixture.componentInstance;
+    component.medicationExpiryForm.setValue({ dayOfMonth: 12, hourOfDay: 19, maxAttempts: 4 });
+
+    component.saveMedicationExpiry();
+
+    const request = httpMock.expectOne((req) => req.url.endsWith('/settings/medication-expiry'));
+    request.flush({ detail: 'Validation failed' }, { status: 422, statusText: 'Unprocessable Entity' });
+
+    expect(component.medicationExpiryLoading).toBe(false);
+    expect(component.medicationExpiryError).toBe('No se pudo guardar la configuración de avisos.');
+    expect(component.medicationExpiryForm.controls.maxAttempts.value).toBe(4);
   });
 
   it('points each tab at its panel and moves between tabs with the arrow keys', async () => {

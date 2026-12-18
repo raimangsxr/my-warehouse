@@ -5,6 +5,15 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.core.llm import DEFAULT_GEMINI_MODEL_PRIORITY, SUPPORTED_GEMINI_MODELS, GeminiModelId
 
 LLMOutputLanguage = Literal["es", "en"]
+MedicationExpiryFailureCategory = Literal[
+    "authentication",
+    "configuration",
+    "connection",
+    "delivery",
+    "timeout",
+    "uncertain",
+    "unexpected",
+]
 
 
 class SMTPSettingsResponse(BaseModel):
@@ -37,6 +46,9 @@ class MedicationExpirySettingsResponse(BaseModel):
     warehouse_id: str
     day_of_month: int = Field(ge=1, le=28)
     hour_of_day: int = Field(ge=0, le=23)
+    max_attempts: int = Field(ge=1, le=10)
+    exhausted_deliveries: int = Field(default=0, ge=0)
+    exhausted_failure_categories: list[MedicationExpiryFailureCategory] = Field(default_factory=list)
     smtp_configured: bool
     updated_by: str | None = None
 
@@ -44,6 +56,7 @@ class MedicationExpirySettingsResponse(BaseModel):
 class MedicationExpirySettingsUpdateRequest(BaseModel):
     day_of_month: int = Field(ge=1, le=28)
     hour_of_day: int = Field(ge=0, le=23)
+    max_attempts: int | None = Field(default=None, ge=1, le=10)
 
 
 class LLMSettingsResponse(BaseModel):

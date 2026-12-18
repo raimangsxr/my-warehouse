@@ -19,6 +19,12 @@ from app.services.smtp_mailer import SMTPConfigurationError, SMTPDeliveryError, 
 
 logger = logging.getLogger(__name__)
 APPLICATION_TIMEZONE = ZoneInfo("Europe/Madrid")
+SMTP_FAILURE_CATEGORIES = {
+    "authentication": "smtp:authentication",
+    "connection": "smtp:connection",
+    "timeout": "smtp:timeout",
+    "delivery": "smtp:delivery",
+}
 
 
 @dataclass(frozen=True)
@@ -224,6 +230,7 @@ def process_due_warehouses(
             if not _warehouse_is_due(local_now, setting):
                 db.rollback()
                 continue
+            max_attempts = setting.max_attempts if setting else 3
 
             processed += 1
             period = f"{local_now.year:04d}-{local_now.month:02d}"
@@ -276,8 +283,7 @@ def process_due_warehouses(
                 if delivery is not None and delivery.status == "delivered":
                     skipped += 1
                     continue
-                if delivery is not None and delivery.last_error == "smtp:uncertain":
-                    # A second send could duplicate a message that SMTP may already have accepted.
+                if delivery is not None and delivery.attempt_count >= max_attempts:
                     skipped += 1
                     continue
                 if delivery is None:
@@ -313,8 +319,7 @@ def process_due_warehouses(
                     )
                 except SMTPDeliveryError as exc:
                     delivery.status = "failed"
-                    confirmed = exc.code in {"authentication", "delivery"}
-                    delivery.last_error = f"smtp:{exc.code}" if confirmed else "smtp:uncertain"
+                    delivery.last_error = SMTP_FAILURE_CATEGORIES.get(exc.code, "smtp:delivery")
                     failed += 1
                     logger.warning(
                         "Medication expiry email failed warehouse_id=%s recipient_user_id=%s failure=%s",
@@ -324,10 +329,10 @@ def process_due_warehouses(
                     )
                 except Exception:  # noqa: BLE001
                     delivery.status = "failed"
-                    delivery.last_error = "smtp:uncertain"
+                    delivery.last_error = "smtp:unexpected"
                     failed += 1
                     logger.error(
-                        "Medication expiry email failed warehouse_id=%s recipient_user_id=%s failure=smtp:uncertain",
+                        "Medication expiry email failed warehouse_id=%s recipient_user_id=%s failure=smtp:unexpected",
                         warehouse_id,
                         user_id,
                     )
