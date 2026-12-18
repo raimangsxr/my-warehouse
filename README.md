@@ -86,6 +86,8 @@ pytest -q
 uvicorn app.main:app --reload --port 8000
 ```
 
+Las pruebas de concurrencia e integración con PostgreSQL requieren `TEST_POSTGRES_URL` apuntando a una base de pruebas accesible. Sin esa variable, algunas pruebas se omiten en local; comprueba el resumen de `pytest` y no interpretes esos skips como validación realizada. Si el entorno de pruebas no arranca, identifica el error y la dependencia o configuración que falta antes de continuar. Cuando necesites ayuda para resolverlo, comunica el síntoma y un paso concreto de diagnóstico o reparación; una vez resuelto, vuelve a ejecutar las pruebas pendientes.
+
 **Frontend**:
 
 ```bash
