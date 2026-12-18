@@ -4,7 +4,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { finalize } from 'rxjs/operators';
 
-import { BoxService } from '../services/box.service';
+import { BoxKind, BoxService } from '../services/box.service';
 import { IntakeBatch, IntakeService } from '../services/intake.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
@@ -25,6 +25,7 @@ const STATUS: Record<IntakeBatch['status'], { label: string; tone: MwTone }> = {
 interface BoxChoice {
   id: string;
   label: string;
+  kind: BoxKind;
 }
 
 /**
@@ -258,7 +259,7 @@ export class BatchesListComponent implements OnInit {
     const targetBoxId = this.targetBoxId();
     if (!this.warehouseId || !targetBoxId || this.creating()) return;
     if (!this.boxes().some((box) => box.id === targetBoxId)) {
-      this.setError('El lote debe guardarse en una caja normal.');
+      this.setError('Elige una caja activa del almacén para crear el lote.');
       return;
     }
     this.creating.set(true);
@@ -314,18 +315,22 @@ export class BatchesListComponent implements OnInit {
     this.boxService.tree(this.warehouseId).subscribe({
       next: (nodes) => {
         const names: string[] = [];
-        const normalBoxes = nodes.filter((node) => node.box.kind === 'normal');
-        const choices = normalBoxes.map((node) => {
+        const choices = nodes.map((node) => {
           names[node.level] = node.box.name;
           names.length = node.level + 1;
-          return { id: node.box.id, label: names.join(' > ') };
+          const label = names.join(' > ');
+          return {
+            id: node.box.id,
+            label: node.box.kind === 'medication' ? `${label} · Medicamentos` : label,
+            kind: node.box.kind,
+          };
         });
         this.boxes.set(choices);
         const target = this.targetBoxId();
         const targetIsAllowed = target !== null && choices.some((box) => box.id === target);
         if (target && !targetIsAllowed && this.boxLocked()) {
           this.targetBoxId.set(null);
-          this.errorMessage.set('No se pueden crear lotes en una caja de medicamentos.');
+          this.errorMessage.set('La caja seleccionada ya no está disponible.');
         } else if (target && !targetIsAllowed) {
           this.targetBoxId.set(choices[0]?.id ?? null);
         } else if (!target && choices.length > 0 && !this.boxLocked()) {

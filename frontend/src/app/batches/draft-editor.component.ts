@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, booleanAttribute, computed, input, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
+import { RouterLink } from '@angular/router';
 
 import { PrivateMediaDirective } from '../core/private-media.directive';
-import { IntakeDraft } from '../services/intake.service';
+import { IntakeDraft, IntakeDraftMedicationBoxInput } from '../services/intake.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { MwChipInputComponent } from '../ui/chip-input.component';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
@@ -18,6 +19,8 @@ export interface DraftEditorState {
   description: string;
   tags: string[];
   aliases: string[];
+  medicationBoxes: IntakeDraftMedicationBoxInput[];
+  dirtyMedicationBoxes: boolean;
   dirty: Record<DraftField, boolean>;
 }
 
@@ -45,8 +48,31 @@ export function editorStateFor(draft: IntakeDraft): DraftEditorState {
     description: draft.description || '',
     tags: [...(draft.tags || [])],
     aliases: [...(draft.aliases || [])],
+    medicationBoxes: (draft.medication_boxes || []).map((box) => ({
+      id: box.id,
+      expiry_month: box.expiry_month,
+      expiry_year: box.expiry_year,
+      content_level: box.content_level,
+    })),
+    dirtyMedicationBoxes: false,
     dirty: { name: false, description: false, tags: false, aliases: false },
   };
+}
+
+function sameMedicationBox(a: IntakeDraftMedicationBoxInput, b: IntakeDraftMedicationBoxInput): boolean {
+  return (
+    (!a.id || a.id === b.id) &&
+    a.expiry_month === b.expiry_month &&
+    a.expiry_year === b.expiry_year &&
+    a.content_level === b.content_level
+  );
+}
+
+function sameMedicationBoxes(
+  a: IntakeDraftMedicationBoxInput[],
+  b: IntakeDraftMedicationBoxInput[]
+): boolean {
+  return a.length === b.length && a.every((box, index) => sameMedicationBox(box, b[index]));
 }
 
 /** Takes the server values, except for fields the person changed and has not saved. */
@@ -59,12 +85,33 @@ export function mergeEditorState(draft: IntakeDraft, existing?: DraftEditorState
     (merged as unknown as Record<DraftField, string | string[]>)[field] = keep ? existing[field] : server[field];
     merged.dirty[field] = keep;
   }
+  const medicationBoxesMatch = sameMedicationBoxes(existing.medicationBoxes, server.medicationBoxes);
+  merged.medicationBoxes = medicationBoxesMatch
+    ? server.medicationBoxes
+    : existing.medicationBoxes.map((box, index) => {
+        const serverBox = server.medicationBoxes[index];
+        return serverBox && sameMedicationBox(box, serverBox) ? { ...box, id: serverBox.id } : box;
+      });
+  merged.dirtyMedicationBoxes = existing.dirtyMedicationBoxes && !medicationBoxesMatch;
   return merged;
 }
 
 /** Applies one edit and recomputes whether that field differs from the server. */
 export function editField(state: DraftEditorState, draft: IntakeDraft, field: DraftField, value: string | string[]): DraftEditorState {
   return { ...state, [field]: value, dirty: { ...state.dirty, [field]: !same(value, serverValue(draft, field)) } };
+}
+
+export function editMedicationBoxes(
+  state: DraftEditorState,
+  draft: IntakeDraft,
+  medicationBoxes: IntakeDraftMedicationBoxInput[]
+): DraftEditorState {
+  const server = editorStateFor(draft).medicationBoxes;
+  return {
+    ...state,
+    medicationBoxes,
+    dirtyMedicationBoxes: !sameMedicationBoxes(medicationBoxes, server),
+  };
 }
 
 /**
@@ -75,7 +122,7 @@ export function editField(state: DraftEditorState, draft: IntakeDraft, field: Dr
 @Component({
   selector: 'app-draft-editor',
   standalone: true,
-  imports: [FormsModule, MatIconModule, PrivateMediaDirective, MwButtonDirective, MwChipInputComponent, MwQuantityStepperComponent, MwStatusBadgeComponent],
+  imports: [FormsModule, RouterLink, MatIconModule, PrivateMediaDirective, MwButtonDirective, MwChipInputComponent, MwQuantityStepperComponent, MwStatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="de" aria-label="Editar borrador">
@@ -135,19 +182,98 @@ export function editField(state: DraftEditorState, draft: IntakeDraft, field: Dr
         (ngModelChange)="changed.emit({ field: 'aliases', value: $event })"
       />
 
-      <div class="de__quantity">
-        <span class="de__label">{{ draft().status === 'committed' ? 'Stock' : 'Unidades' }}</span>
-        <mw-quantity-stepper
-          [label]="draft().status === 'committed' ? 'Stock' : 'Unidades'"
-          [itemName]="title()"
-          [value]="draft().quantity"
-          [min]="1"
-          [max]="9999"
-          [disabled]="committing() || !quantityEditable()"
-          (changed)="quantity.emit($event)"
-        />
-        <span class="de__quantity-hint">{{ draft().status === 'committed' ? 'Edita el stock del artículo guardado.' : 'Cantidad que se guardará.' }}</span>
-      </div>
+      @if (medicationTarget()) {
+        <section class="de__medication-boxes" aria-label="Cajas físicas">
+          <div class="de__boxes-heading">
+            <span class="de__label">Cajas físicas ({{ state().medicationBoxes.length }})</span>
+            <button type="button" mwButton="secondary" size="sm" [disabled]="readOnly()" (click)="addMedicationBox()">
+              <mat-icon aria-hidden="true">add</mat-icon>Añadir caja
+            </button>
+          </div>
+          @for (box of state().medicationBoxes; track box.id || $index; let index = $index) {
+            <fieldset class="de__box-row" [attr.aria-label]="'Caja física ' + (index + 1)">
+              <legend>Caja {{ index + 1 }}</legend>
+              <label class="de__field">
+                <span class="de__label">Caducidad · mes</span>
+                <select
+                  class="de__control"
+                  [attr.aria-label]="'Mes de caducidad de la caja ' + (index + 1)"
+                  [disabled]="readOnly()"
+                  [value]="box.expiry_month ?? ''"
+                  (change)="setMedicationBoxMonth(index, $any($event.target).value)"
+                >
+                  <option value="">Mes</option>
+                  @for (month of expiryMonths; track month.value) {
+                    <option [value]="month.value">{{ month.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="de__field">
+                <span class="de__label">Caducidad · año</span>
+                <input
+                  class="de__control"
+                  type="number"
+                  min="1"
+                  max="9999"
+                  step="1"
+                  inputmode="numeric"
+                  [attr.aria-label]="'Año de caducidad de la caja ' + (index + 1)"
+                  [disabled]="readOnly()"
+                  [value]="box.expiry_year ?? ''"
+                  (change)="setMedicationBoxYear(index, $any($event.target).value)"
+                />
+              </label>
+              <label class="de__field">
+                <span class="de__label">Contenido</span>
+                <select
+                  class="de__control"
+                  [attr.aria-label]="'Contenido de la caja ' + (index + 1)"
+                  [disabled]="readOnly()"
+                  [value]="box.content_level ?? ''"
+                  (change)="setMedicationBoxContent(index, $any($event.target).value)"
+                >
+                  <option value="">Selecciona</option>
+                  <option value="mucho">Mucho</option>
+                  <option value="poco">Poco</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                mwButton="ghost"
+                size="sm"
+                class="de__remove-box"
+                [disabled]="readOnly()"
+                [attr.aria-label]="'Quitar caja ' + (index + 1)"
+                (click)="removeMedicationBox(index)"
+              >
+                <mat-icon aria-hidden="true">delete</mat-icon>Quitar
+              </button>
+            </fieldset>
+          } @empty {
+            <p class="de__quantity-hint">Añade al menos una caja física para continuar.</p>
+          }
+          @if (!draft().is_complete) {
+            <p class="de__quantity-hint">Completa mes, año y contenido de cada caja.</p>
+          }
+          @if (draft().status === 'committed' && draft().created_item_id) {
+            <a class="de__item-link" [routerLink]="['/app/items', draft().created_item_id, 'view']">Ver artículo guardado</a>
+          }
+        </section>
+      } @else {
+        <div class="de__quantity">
+          <span class="de__label">{{ draft().status === 'committed' ? 'Stock' : 'Unidades' }}</span>
+          <mw-quantity-stepper
+            [label]="draft().status === 'committed' ? 'Stock' : 'Unidades'"
+            [itemName]="title()"
+            [value]="draft().quantity"
+            [min]="1"
+            [max]="9999"
+            [disabled]="committing() || !quantityEditable()"
+            (changed)="quantity.emit($event)"
+          />
+          <span class="de__quantity-hint">{{ draft().status === 'committed' ? 'Edita el stock del artículo guardado.' : 'Cantidad que se guardará.' }}</span>
+        </div>
+      }
 
       <div class="de__actions">
         @if (markable()) {
@@ -202,12 +328,21 @@ export function editField(state: DraftEditorState, draft: IntakeDraft, field: Dr
       .de__textarea { resize: vertical; }
       .de__quantity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mw-space-2) var(--mw-space-3); }
       .de__quantity-hint { color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); }
+      .de__item-link { width: fit-content; color: var(--mw-color-accent-strong); font-weight: var(--mw-font-weight-medium); }
+      .de__medication-boxes { display: grid; gap: var(--mw-space-2); }
+      .de__boxes-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--mw-space-2); }
+      .de__box-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: var(--mw-space-2); min-width: 0; margin: 0; padding: var(--mw-space-3); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-md); }
+      .de__box-row legend { padding: 0 var(--mw-space-1); color: var(--mw-color-ink); font-size: var(--mw-font-size-sm); font-weight: var(--mw-font-weight-semibold); }
+      .de__remove-box { white-space: nowrap; }
+      .de__remove-box .mat-icon { width: 18px; height: 18px; font-size: 18px; }
       .de__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
       .de__actions .mat-icon { width: 18px; height: 18px; font-size: 18px; }
       @media (max-width: 599.98px) {
         .de__photo { width: 72px; height: 72px; }
         .de__actions { display: grid; grid-template-columns: minmax(0, 1fr); }
         .de__actions .mw-btn { justify-content: center; white-space: normal; }
+        .de__box-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .de__remove-box { justify-self: start; }
       }
     `,
   ],
@@ -218,6 +353,11 @@ export class DraftEditorComponent {
   /** While the batch is being saved nothing can change. */
   readonly committing = input(false, { transform: booleanAttribute });
   readonly closable = input(true, { transform: booleanAttribute });
+  readonly medicationTarget = input(false, { transform: booleanAttribute });
+  readonly expiryMonths = Array.from({ length: 12 }, (_, index) => ({
+    value: index + 1,
+    label: `${String(index + 1).padStart(2, '0')}`,
+  }));
 
   readonly changed = output<{ field: DraftField; value: string | string[] }>();
   readonly save = output<void>();
@@ -225,6 +365,7 @@ export class DraftEditorComponent {
   readonly markReady = output<void>();
   readonly remove = output<void>();
   readonly quantity = output<1 | -1>();
+  readonly medicationBoxesChanged = output<IntakeDraftMedicationBoxInput[]>();
   readonly closed = output<void>();
 
   readonly title = computed(() => draftTitle(this.draft()));
@@ -242,4 +383,46 @@ export class DraftEditorComponent {
     if (draft.confidence > 0) return `Confianza IA ${Math.round(draft.confidence * 100)} %`;
     return draft.llm_used ? 'Identificado por la IA' : 'Completado a mano';
   });
+
+  addMedicationBox(): void {
+    if (this.readOnly()) return;
+    this.medicationBoxesChanged.emit([
+      ...this.state().medicationBoxes,
+      { expiry_month: null, expiry_year: null, content_level: null },
+    ]);
+  }
+
+  removeMedicationBox(index: number): void {
+    if (this.readOnly()) return;
+    this.medicationBoxesChanged.emit(this.state().medicationBoxes.filter((_, position) => position !== index));
+  }
+
+  setMedicationBoxMonth(index: number, rawValue: string): void {
+    const value = rawValue ? Number(rawValue) : null;
+    if (value !== null && (!Number.isInteger(value) || value < 1 || value > 12)) return;
+    this.updateMedicationBox(index, { expiry_month: value });
+  }
+
+  setMedicationBoxYear(index: number, rawValue: string): void {
+    const value = rawValue ? Number(rawValue) : null;
+    if (value !== null && (!Number.isInteger(value) || value < 1 || value > 9999)) return;
+    this.updateMedicationBox(index, { expiry_year: value });
+  }
+
+  setMedicationBoxContent(index: number, rawValue: string): void {
+    const value = rawValue === 'mucho' || rawValue === 'poco' ? rawValue : null;
+    this.updateMedicationBox(index, { content_level: value });
+  }
+
+  private updateMedicationBox(
+    index: number,
+    patch: Partial<IntakeDraftMedicationBoxInput>
+  ): void {
+    if (this.readOnly()) return;
+    this.medicationBoxesChanged.emit(
+      this.state().medicationBoxes.map((box, position) =>
+        position === index ? { ...box, ...patch } : box
+      )
+    );
+  }
 }

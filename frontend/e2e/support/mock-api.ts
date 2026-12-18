@@ -577,10 +577,12 @@ export class MockApi {
           if (this.aiUnconfigured && entry.status === 'uploaded') {
             entry.status = 'error';
             entry.error_message = 'No hay API key de IA configurada para procesar el lote.';
+            entry.can_save = false;
           } else if (entry.status === 'uploaded' || (body?.retry_errors && entry.status === 'error')) {
             entry.status = 'ready';
             entry.name = entry.name ?? 'Objeto detectado';
             entry.error_message = null;
+            entry.can_save = entry.is_complete;
           }
         }
         this.refreshBatch(target);
@@ -597,6 +599,7 @@ export class MockApi {
             });
             this.items.push(newItem);
             entry.status = 'committed';
+            entry.can_save = false;
             entry.committed_quantity = entry.quantity;
             entry.created_item_id = newItem.id;
             created += 1;
@@ -615,11 +618,19 @@ export class MockApi {
         target.status = 'ready';
         target.name = target.name ?? 'Objeto detectado';
         target.error_message = null;
+        target.can_save = target.is_complete;
         this.refreshBatch(parent);
         return { body: { message: 'Reprocessing', batch: parent } satisfies IntakeBatchStartResponse };
       }
       if (method === 'PATCH') {
-        Object.assign(target, pick(body, ['name', 'description', 'tags', 'aliases', 'quantity', 'status']));
+        Object.assign(target, pick(body, ['name', 'description', 'tags', 'aliases', 'quantity', 'medication_boxes', 'status']));
+        if (Array.isArray(body?.medication_boxes)) {
+          target.quantity = body.medication_boxes.length;
+          target.is_complete = body.medication_boxes.length > 0 && body.medication_boxes.every(
+            (box: any) => box.expiry_month >= 1 && box.expiry_month <= 12 && box.expiry_year >= 1 && !!box.content_level,
+          );
+        }
+        target.can_save = target.status === 'ready' && target.is_complete;
         this.refreshBatch(parent);
         return { body: target };
       }
@@ -1099,6 +1110,7 @@ function batch(
     warehouse_id: warehouseId,
     target_box_id: boxId,
     target_box_name: boxName,
+    target_box_kind: 'normal',
     created_by: 'u-ana',
     name,
     status,
@@ -1132,6 +1144,9 @@ function draft(id: string, batchId: string, position: number, status: IntakeDraf
     error_message: null,
     processing_attempts: 1,
     quantity: 1,
+    medication_boxes: [],
+    is_complete: true,
+    can_save: status === 'ready',
     committed_quantity: 0,
     created_item_id: null,
     created_at: daysAgo(2),

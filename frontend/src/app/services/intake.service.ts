@@ -14,12 +14,29 @@ export type IntakeDraftStatus =
   | 'committed';
 
 export type IntakeBatchStatus = 'drafting' | 'processing' | 'review' | 'committed';
+export type IntakeTargetBoxKind = 'normal' | 'medication';
+
+export interface IntakeDraftMedicationBox {
+  id: string;
+  position: number;
+  expiry_month: number | null;
+  expiry_year: number | null;
+  content_level: 'mucho' | 'poco' | null;
+}
+
+export interface IntakeDraftMedicationBoxInput {
+  id?: string;
+  expiry_month: number | null;
+  expiry_year: number | null;
+  content_level: 'mucho' | 'poco' | null;
+}
 
 export interface IntakeBatch {
   id: string;
   warehouse_id: string;
   target_box_id: string;
   target_box_name: string | null;
+  target_box_kind: IntakeTargetBoxKind;
   created_by: string;
   name: string | null;
   status: IntakeBatchStatus;
@@ -50,6 +67,9 @@ export interface IntakeDraft {
   error_message: string | null;
   processing_attempts: number;
   quantity: number;
+  medication_boxes: IntakeDraftMedicationBox[];
+  is_complete: boolean;
+  can_save: boolean;
   committed_quantity: number;
   created_item_id: string | null;
   created_at: string;
@@ -133,6 +153,7 @@ export class IntakeService {
       tags?: string[];
       aliases?: string[];
       quantity?: number;
+      medication_boxes?: IntakeDraftMedicationBoxInput[];
       status?: IntakeDraftStatus;
     }
   ): Observable<IntakeDraft> {

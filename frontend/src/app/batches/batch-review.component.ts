@@ -8,7 +8,7 @@ import { Subscription } from 'rxjs';
 import { finalize, switchMap } from 'rxjs/operators';
 
 import { PrivateMediaDirective } from '../core/private-media.directive';
-import { IntakeBatch, IntakeBatchUploadResponse, IntakeDraft, IntakeService } from '../services/intake.service';
+import { IntakeBatch, IntakeBatchUploadResponse, IntakeDraft, IntakeDraftMedicationBoxInput, IntakeService } from '../services/intake.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { MwBottomSheetComponent } from '../ui/bottom-sheet.component';
@@ -34,7 +34,7 @@ import {
   saveSummary,
   uiStatusOf,
 } from './batch-model';
-import { DraftEditorComponent, DraftEditorState, DraftField, STATUS_TONE, editField, mergeEditorState } from './draft-editor.component';
+import { DraftEditorComponent, DraftEditorState, DraftField, STATUS_TONE, editField, editMedicationBoxes, mergeEditorState } from './draft-editor.component';
 
 export const AUTO_REFRESH_INTERVAL_MS = 5000;
 /** Below this width the editor opens in a bottom sheet instead of an aside. */
@@ -184,8 +184,10 @@ type Step = 'capture' | 'review' | 'save';
                 <app-draft-editor
                   [draft]="draft"
                   [state]="editorOf(draft)"
-                  [committing]="committing()"
+                  [committing]="committing() || isMedicationSaving(draft.id)"
+                  [medicationTarget]="batch.target_box_kind === 'medication'"
                   (changed)="onFieldChange(draft, $event.field, $event.value)"
+                  (medicationBoxesChanged)="onMedicationBoxesChange(draft, $event)"
                   (save)="saveDraft(draft)"
                   (reprocess)="reprocessDraft(draft, $event)"
                   (markReady)="markReady(draft)"
@@ -205,8 +207,10 @@ type Step = 'capture' | 'review' | 'save';
                 [closable]="false"
                 [draft]="draft"
                 [state]="editorOf(draft)"
-                [committing]="committing()"
+                [committing]="committing() || isMedicationSaving(draft.id)"
+                [medicationTarget]="batch.target_box_kind === 'medication'"
                 (changed)="onFieldChange(draft, $event.field, $event.value)"
+                (medicationBoxesChanged)="onMedicationBoxesChange(draft, $event)"
                 (save)="saveDraft(draft)"
                 (reprocess)="reprocessDraft(draft, $event)"
                 (markReady)="markReady(draft)"
@@ -230,7 +234,7 @@ type Step = 'capture' | 'review' | 'save';
               class="br__save"
               [class.br__save--complete]="save().mode === 'complete'"
               [class.br__save--partial]="save().mode === 'partial'"
-              [disabled]="save().mode === 'none' || committing() || isProcessing()"
+              [disabled]="save().mode === 'none' || committing() || isProcessing() || medicationSyncPending()"
               [attr.aria-busy]="committing() ? 'true' : null"
               (click)="commit()"
             >
@@ -394,6 +398,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   readonly filter = signal<DraftFilter>('all');
   readonly committing = signal(false);
   readonly errorMessage = signal('');
+  private readonly medicationSaveErrorIds = signal<ReadonlySet<string>>(new Set());
   readonly loadFailed = signal(false);
   readonly sheetMode = signal(false);
   readonly sheetOpen = signal(false);
@@ -401,8 +406,21 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
 
   readonly counts = computed(() => countByStatus(this.drafts()));
   readonly save = computed(() => saveSummary(this.drafts()));
+  readonly medicationSavingIds = signal<ReadonlySet<string>>(new Set());
+  readonly medicationSyncError = computed(() => this.medicationSaveErrorIds().size > 0);
+  readonly medicationSyncPending = computed(() => {
+    if (this.batch()?.target_box_kind !== 'medication') return false;
+    return this.medicationSavingIds().size > 0 || this.drafts().some((draft) => this.editors().get(draft.id)?.dirtyMedicationBoxes);
+  });
   readonly label = computed(() => saveLabel(this.save(), this.batch()?.target_box_name ?? null));
-  readonly hint = computed(() => saveHint(this.save()));
+  readonly hint = computed(() => {
+    if (this.medicationSyncPending()) {
+      return this.medicationSyncError()
+        ? 'No se pudieron guardar las cajas. Pulsa «Guardar cambios» para reintentar.'
+        : 'Guardando caducidades y contenido…';
+    }
+    return saveHint(this.save());
+  });
   readonly readyPercent = computed(() => {
     const { ready, pending } = this.save();
     return pending ? Math.round((ready / pending) * 100) : 0;
@@ -435,6 +453,8 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   private loadInFlight = false;
   private pendingLoad: { batchId: string; silent: boolean } | null = null;
   private refreshBatchId: string | null = null;
+  private readonly medicationSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly medicationSaveRequests = new Map<string, Subscription>();
   private readonly onVisibility = () => {
     if (this.document.visibilityState === 'visible' && this.refreshBatchId) {
       this.stopTimer();
@@ -463,6 +483,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
         return;
       }
       if (this.batch()?.id !== batchId) {
+        this.clearMedicationSaves();
         this.stopRefresh();
         this.cancelLoad();
         this.closedManually = false;
@@ -480,6 +501,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.clearMedicationSaves();
     this.document.removeEventListener('visibilitychange', this.onVisibility);
     this.stopRefresh();
     this.cancelLoad();
@@ -498,14 +520,22 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   }
 
   canAdjust(draft: IntakeDraft): boolean {
-    return canAdjustQuantity(draft);
+    return this.batch()?.target_box_kind !== 'medication' && canAdjustQuantity(draft);
   }
 
   cardSub(draft: IntakeDraft): string {
     const status = uiStatusOf(draft);
     if (status === 'processing') return 'Analizando la foto…';
     if (status === 'unidentified') return draft.status === 'rejected' ? draft.error_message || 'Descartado' : 'Complétalo a mano o reprocesa';
+    if (this.batch()?.target_box_kind === 'medication') {
+      const count = plural(draft.medication_boxes?.length ?? draft.quantity, 'caja física', 'cajas físicas');
+      return status === 'review' && draft.status === 'ready' ? `${count} · Completa caducidad y contenido` : count;
+    }
     return plural(draft.quantity, 'unidad', 'unidades');
+  }
+
+  isMedicationSaving(draftId: string): boolean {
+    return this.medicationSavingIds().has(draftId);
   }
 
   cardLabel(draft: IntakeDraft): string {
@@ -534,6 +564,16 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
     this.editors.update((current) => new Map(current).set(draft.id, editField(this.editorOf(draft), draft, field, value)));
   }
 
+  onMedicationBoxesChange(draft: IntakeDraft, medicationBoxes: IntakeDraftMedicationBoxInput[]): void {
+    if (this.batch()?.target_box_kind !== 'medication' || this.isReadOnly(draft)) return;
+    this.editors.update((current) => new Map(current).set(
+      draft.id,
+      editMedicationBoxes(this.editorOf(draft), draft, medicationBoxes),
+    ));
+    this.setMedicationSaveError(draft.id, false);
+    this.scheduleMedicationSave(draft.id);
+  }
+
   onUploaded(response: IntakeBatchUploadResponse): void {
     this.autoStarted = null;
     const byId = new Map(this.drafts().map((draft) => [draft.id, draft] as const));
@@ -544,7 +584,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
 
   adjustQuantity(draft: IntakeDraft, delta: 1 | -1): void {
     const next = draft.quantity + delta;
-    if (next < 1 || next > 9999 || this.committing() || !canAdjustQuantity(draft)) return;
+    if (next < 1 || next > 9999 || this.committing() || this.batch()?.target_box_kind === 'medication' || !canAdjustQuantity(draft)) return;
     this.intakeService.updateDraft(this.warehouseId, draft.id, { quantity: next }).subscribe({
       next: (updated) => this.replaceDraft(updated),
       error: () => this.setError(`No se pudo actualizar ${draft.status === 'committed' ? 'el stock' : 'la cantidad'} del artículo.`),
@@ -553,18 +593,38 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
 
   saveDraft(draft: IntakeDraft): void {
     if (this.isReadOnly(draft)) return;
-    this.intakeService.updateDraft(this.warehouseId, draft.id, this.fieldsOf(draft)).subscribe({
+    this.clearMedicationSaveTimer(draft.id);
+    if (this.isMedicationSaving(draft.id)) return;
+    const medicationTarget = this.batch()?.target_box_kind === 'medication';
+    const request = this.intakeService.updateDraft(this.warehouseId, draft.id, this.fieldsOf(draft)).pipe(finalize(() => {
+      if (!medicationTarget) return;
+      this.medicationSaveRequests.delete(draft.id);
+      this.medicationSavingIds.update((ids) => {
+        const next = new Set(ids);
+        next.delete(draft.id);
+        return next;
+      });
+    })).subscribe({
       next: (updated) => {
         this.replaceDraft(updated, true);
+        this.setMedicationSaveError(draft.id, false);
         this.notificationService.success('Artículo actualizado.');
       },
-      error: () => this.setError('No se pudieron guardar los cambios del artículo.'),
+      error: () => {
+        if (this.batch()?.target_box_kind === 'medication') this.setMedicationSaveError(draft.id, true);
+        this.setError('No se pudieron guardar los cambios del artículo.');
+      },
     });
+    if (medicationTarget) {
+      this.medicationSaveRequests.set(draft.id, request);
+      this.medicationSavingIds.update((ids) => new Set(ids).add(draft.id));
+    }
   }
 
   /** Completes a draft in Revisar or Sin identificar by hand; it needs a name. */
   markReady(draft: IntakeDraft): void {
     if (this.isReadOnly(draft) || (draft.status !== 'review' && draft.status !== 'error')) return;
+    this.clearMedicationSaveTimer(draft.id);
     const fields = this.fieldsOf(draft);
     if (!fields.name) {
       this.setError('El nombre es obligatorio para marcar el artículo como listo.');
@@ -573,14 +633,19 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
     this.intakeService.updateDraft(this.warehouseId, draft.id, { ...fields, status: 'ready' }).subscribe({
       next: (updated) => {
         this.replaceDraft(updated, true);
+        this.setMedicationSaveError(draft.id, false);
         this.notificationService.success('Artículo marcado como listo.');
       },
-      error: () => this.setError('No se pudo marcar el artículo como listo.'),
+      error: () => {
+        if (this.batch()?.target_box_kind === 'medication') this.setMedicationSaveError(draft.id, true);
+        this.setError('No se pudo marcar el artículo como listo.');
+      },
     });
   }
 
   reprocessDraft(draft: IntakeDraft, mode: 'photo' | 'name'): void {
     if (this.isReadOnly(draft)) return;
+    this.clearMedicationSaveTimer(draft.id);
     const fields = this.fieldsOf(draft);
     if (mode === 'name' && !fields.name) {
       this.setError('El artículo necesita un título para reprocesar por nombre.');
@@ -597,7 +662,10 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
           this.load(response.batch.id, true);
           this.startRefresh(response.batch.id);
         },
-        error: () => this.setError('No se pudo iniciar el reprocesado del artículo.'),
+        error: () => {
+          if (this.batch()?.target_box_kind === 'medication') this.setMedicationSaveError(draft.id, true);
+          this.setError('No se pudo iniciar el reprocesado del artículo.');
+        },
       });
   }
 
@@ -610,6 +678,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
       confirmLabel: 'Eliminar',
     });
     if (!confirmed) return;
+    this.clearMedicationSaveTimer(draft.id);
     this.intakeService.deleteDraft(this.warehouseId, draft.id).subscribe({
       next: () => {
         this.notificationService.success('Artículo eliminado del lote.');
@@ -623,7 +692,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   /** Saves the ready drafts, as before: `commitBatch({})` commits only `ready` ones. */
   commit(): void {
     const batch = this.batch();
-    if (!batch || this.committing() || this.save().mode === 'none') return;
+    if (!batch || this.committing() || this.medicationSyncPending() || this.save().mode === 'none') return;
     this.committing.set(true);
     this.intakeService
       .commitBatch(this.warehouseId, batch.id, {})
@@ -698,7 +767,73 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
       description: editor.description.trim() || null,
       tags: editor.tags.map((tag) => tag.trim().toLowerCase()).filter((tag, index, all) => !!tag && all.indexOf(tag) === index),
       aliases: editor.aliases.map((alias) => alias.trim().toLowerCase()).filter((alias, index, all) => !!alias && all.indexOf(alias) === index),
+      ...(this.batch()?.target_box_kind === 'medication'
+        ? { medication_boxes: editor.medicationBoxes.map((box) => ({ ...box })) }
+        : {}),
     };
+  }
+
+  private persistMedicationBoxes(draftId: string): void {
+    this.medicationSaveTimers.delete(draftId);
+    if (this.isMedicationSaving(draftId)) return;
+    const draft = this.drafts().find((candidate) => candidate.id === draftId);
+    if (!draft || this.isReadOnly(draft) || this.batch()?.target_box_kind !== 'medication') return;
+    const state = this.editorOf(draft);
+    if (!state.dirtyMedicationBoxes) return;
+    const request = this.intakeService
+      .updateDraft(this.warehouseId, draftId, {
+        medication_boxes: state.medicationBoxes.map((box) => ({ ...box })),
+      })
+      .pipe(finalize(() => {
+        this.medicationSaveRequests.delete(draftId);
+        this.medicationSavingIds.update((ids) => {
+          const next = new Set(ids);
+          next.delete(draftId);
+          return next;
+        });
+      }))
+      .subscribe({
+        next: (updated) => {
+          this.replaceDraft(updated);
+          this.setMedicationSaveError(draftId, false);
+          if (this.editorOf(updated).dirtyMedicationBoxes) this.scheduleMedicationSave(draftId, 0);
+        },
+        error: () => {
+          this.setMedicationSaveError(draftId, true);
+          this.setError('No se pudieron guardar las caducidades y el contenido de las cajas.');
+        },
+      });
+    this.medicationSaveRequests.set(draftId, request);
+    this.medicationSavingIds.update((ids) => new Set(ids).add(draftId));
+  }
+
+  private scheduleMedicationSave(draftId: string, delayMs = 300): void {
+    this.clearMedicationSaveTimer(draftId);
+    this.medicationSaveTimers.set(draftId, setTimeout(() => this.persistMedicationBoxes(draftId), delayMs));
+  }
+
+  private clearMedicationSaveTimer(draftId: string): void {
+    const timer = this.medicationSaveTimers.get(draftId);
+    if (timer) clearTimeout(timer);
+    this.medicationSaveTimers.delete(draftId);
+  }
+
+  private clearMedicationSaves(): void {
+    for (const timer of this.medicationSaveTimers.values()) clearTimeout(timer);
+    this.medicationSaveTimers.clear();
+    for (const request of this.medicationSaveRequests.values()) request.unsubscribe();
+    this.medicationSaveRequests.clear();
+    this.medicationSavingIds.set(new Set());
+    this.medicationSaveErrorIds.set(new Set());
+  }
+
+  private setMedicationSaveError(draftId: string, failed: boolean): void {
+    this.medicationSaveErrorIds.update((ids) => {
+      const next = new Set(ids);
+      if (failed) next.add(draftId);
+      else next.delete(draftId);
+      return next;
+    });
   }
 
   private clearDirty(draftId: string): void {

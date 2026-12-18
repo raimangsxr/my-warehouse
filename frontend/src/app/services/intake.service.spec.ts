@@ -94,6 +94,18 @@ describe('IntakeService', () => {
     req.flush({ id: 'draft-1', name: 'Hammer' });
   });
 
+  it('updates proposed medication boxes for an intake draft', () => {
+    const medication_boxes = [{ id: 'proposal-1', expiry_month: 9, expiry_year: 2027, content_level: 'poco' as const }];
+    service.updateDraft('wh-1', 'draft-1', { medication_boxes }).subscribe((draft) => {
+      expect(draft.medication_boxes).toEqual(medication_boxes);
+    });
+
+    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/intake/drafts/draft-1`);
+    expect(req.request.method).toBe('PATCH');
+    expect(req.request.body).toEqual({ medication_boxes });
+    req.flush({ id: 'draft-1', medication_boxes });
+  });
+
   it('reprocesses intake draft', () => {
     service.reprocessDraft('wh-1', 'draft-1', 'photo').subscribe((response) => {
       expect(response.message).toBe('reprocessing');

@@ -1,9 +1,10 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { testIntakeDraft } from '../../testing/fixtures';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
-import { IntakeDraft } from '../services/intake.service';
+import { IntakeDraft, IntakeDraftMedicationBoxInput } from '../services/intake.service';
 import { DraftEditorComponent, editField, editorStateFor, mergeEditorState } from './draft-editor.component';
 
 function buttonLabels(el: HTMLElement): string[] {
@@ -26,15 +27,40 @@ describe('draft editor state', () => {
     expect(saved.dirty.name).toBe(false);
     expect(editField(edited, draft, 'name', 'Taladro').dirty.name).toBe(false);
   });
+
+  it('keeps unsaved medication rows across refresh and accepts server row ids after save', () => {
+    const box: IntakeDraftMedicationBoxInput = { id: 'box-1', expiry_month: null, expiry_year: null, content_level: null };
+    const serverBox = { id: 'box-1', position: 0, expiry_month: null, expiry_year: null, content_level: null };
+    const draft = testIntakeDraft({ medication_boxes: [serverBox], is_complete: false, can_save: false });
+    const edited = { ...box, expiry_month: 9, expiry_year: 2027, content_level: 'poco' as const };
+    const local = {
+      ...editorStateFor(draft),
+      medicationBoxes: [edited],
+      dirtyMedicationBoxes: true,
+    };
+
+    const refreshed = mergeEditorState(testIntakeDraft({ medication_boxes: [serverBox], is_complete: false, can_save: false }), local);
+    expect(refreshed.medicationBoxes).toEqual([edited]);
+    expect(refreshed.dirtyMedicationBoxes).toBe(true);
+
+    const saved = mergeEditorState(testIntakeDraft({
+      medication_boxes: [{ ...edited, id: 'box-1', position: 0 }],
+      is_complete: true,
+      can_save: true,
+    }), refreshed);
+    expect(saved.medicationBoxes).toEqual([{ ...edited, id: 'box-1' }]);
+    expect(saved.dirtyMedicationBoxes).toBe(false);
+  });
 });
 
 describe('DraftEditorComponent', () => {
-  async function setup(draft: IntakeDraft, committing = false) {
-    await TestBed.configureTestingModule({ imports: [DraftEditorComponent], providers: provideCommonTestProviders() }).compileComponents();
+  async function setup(draft: IntakeDraft, committing = false, medicationTarget = false) {
+    await TestBed.configureTestingModule({ imports: [DraftEditorComponent], providers: [provideRouter([]), ...provideCommonTestProviders()] }).compileComponents();
     const fixture = TestBed.createComponent(DraftEditorComponent);
     fixture.componentRef.setInput('draft', draft);
     fixture.componentRef.setInput('state', editorStateFor(draft));
     fixture.componentRef.setInput('committing', committing);
+    fixture.componentRef.setInput('medicationTarget', medicationTarget);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -74,5 +100,43 @@ describe('DraftEditorComponent', () => {
     const saving = await setup(testIntakeDraft({ status: 'ready' }), true);
     const save = Array.from(saving.nativeElement.querySelectorAll('button')).find((button) => (button as HTMLElement).textContent?.includes('Guardar cambios')) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
+  });
+
+  it('edits variable medication box rows without showing a numeric quantity control', async () => {
+    const draft = testIntakeDraft({
+      medication_boxes: [{ id: 'box-1', position: 0, expiry_month: null, expiry_year: null, content_level: null }],
+      is_complete: false,
+      can_save: false,
+    });
+    const fixture = await setup(draft, false, true);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('mw-quantity-stepper')).toBeNull();
+    expect(el.querySelectorAll('fieldset.de__box-row')).toHaveLength(1);
+    expect(Array.from(el.querySelectorAll('select[aria-label*="Mes de caducidad"] option')).map((option) => (option as HTMLOptionElement).value)).toEqual([
+      '', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12',
+    ]);
+
+    const changed = vi.fn();
+    fixture.componentInstance.medicationBoxesChanged.subscribe(changed);
+    fixture.componentInstance.setMedicationBoxMonth(0, '13');
+    expect(changed).not.toHaveBeenCalled();
+    fixture.componentInstance.setMedicationBoxYear(0, '2027');
+    expect(changed).toHaveBeenCalledWith([{ id: 'box-1', expiry_month: null, expiry_year: 2027, content_level: null }]);
+    fixture.componentInstance.addMedicationBox();
+    expect(changed).toHaveBeenLastCalledWith([
+      { id: 'box-1', expiry_month: null, expiry_year: null, content_level: null },
+      { expiry_month: null, expiry_year: null, content_level: null },
+    ]);
+  });
+
+  it('links a saved medication draft to its item and has no stock stepper', async () => {
+    const fixture = await setup(testIntakeDraft({
+      status: 'committed',
+      created_item_id: 'med-item-1',
+      medication_boxes: [{ id: 'box-1', position: 0, expiry_month: 9, expiry_year: 2027, content_level: 'mucho' }],
+    }), false, true);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('mw-quantity-stepper')).toBeNull();
+    expect(el.querySelector('.de__item-link')?.getAttribute('href')).toBe('/app/items/med-item-1/view');
   });
 });

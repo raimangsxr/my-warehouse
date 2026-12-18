@@ -57,7 +57,12 @@ describe('BatchesListComponent', () => {
     expect(Array.from(row.querySelectorAll('.bl__count-chip')).map((chip) => chip.textContent?.trim())).toEqual(['Listos: 2', 'Sin identificar: 1']);
     expect(el.textContent).toContain('1 lote cargado');
     const select = el.querySelector('select') as HTMLSelectElement;
-    expect(Array.from(select.options).map((option) => option.textContent?.trim())).toEqual(['Garaje', 'Garaje > Herramientas']);
+    expect(Array.from(select.options).map((option) => option.textContent?.trim())).toEqual([
+      'Garaje',
+      'Garaje > Herramientas',
+      'Botiquín · Medicamentos',
+      'Botiquín > Medicamentos · Medicamentos',
+    ]);
     expect(select.disabled).toBe(false);
     expect(el.querySelector('header a')?.textContent).toContain('Volver a Inicio');
   });
@@ -75,20 +80,25 @@ describe('BatchesListComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/app/batches', 'nuevo']);
   });
 
-  it('excludes medication boxes and refuses a locked medication destination', async () => {
+  it('allows a locked medication destination and creates the batch there', async () => {
     const fixture = await setup({ boxId: 'med-root', lockBox: '1' });
-    const component = fixture.componentInstance;
     const el = fixture.nativeElement as HTMLElement;
     const select = el.querySelector('select') as HTMLSelectElement;
 
-    expect(component.boxes().map((box) => box.id)).toEqual(['garaje', 'herr']);
-    expect(component.targetBoxId()).toBeNull();
+    expect(fixture.componentInstance.boxes().map((box) => box.id)).toEqual([
+      'garaje',
+      'herr',
+      'med-root',
+      'med-shelf',
+    ]);
+    expect(fixture.componentInstance.targetBoxId()).toBe('med-root');
     expect(select.disabled).toBe(true);
-    expect((el.querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBe(true);
-    expect(el.textContent).toContain('No se pueden crear lotes en una caja de medicamentos.');
-
-    component.createBatch();
-    httpMock.expectNone(`${API}/intake/batches`);
+    expect(el.textContent).toContain('Botiquín · Medicamentos');
+    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    const create = httpMock.expectOne(`${API}/intake/batches`);
+    expect(create.request.body).toEqual({ target_box_id: 'med-root', name: null });
+    create.flush({ batch: testIntakeBatch({ id: 'nuevo', target_box_kind: 'medication' }), drafts: [] });
+    expect(router.navigate).toHaveBeenCalledWith(['/app/batches', 'nuevo']);
   });
 
   it('cannot delete a batch while it is processing, and confirms otherwise', async () => {

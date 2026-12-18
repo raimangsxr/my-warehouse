@@ -50,6 +50,19 @@ describe('batch model', () => {
     expect(saveHint(saveSummary(drafts('review')))).toBe('Revisa algún borrador o márcalo como listo.');
     expect(saveHint(saveSummary([]))).toBe('Añade fotos para empezar.');
     expect(saveHint(saveSummary(drafts('committed')))).toBe('Añade fotos para empezar.');
+    expect(saveSummary([testIntakeDraft({ status: 'committed', can_save: true })]).mode).toBe('none');
+  });
+
+  it('treats a ready medication draft without complete box metadata as needing review', () => {
+    const incomplete = testIntakeDraft({ status: 'ready', is_complete: false, can_save: false });
+    expect(uiStatusOf(incomplete)).toBe('review');
+    expect(countByStatus([incomplete])).toMatchObject({ ready: 0, review: 1 });
+    expect(saveSummary([testIntakeDraft({ id: 'complete' }), incomplete])).toEqual({
+      pending: 2,
+      ready: 1,
+      attention: 1,
+      mode: 'partial',
+    });
   });
 
   it('gathers AI failures into one notice and tells a missing key apart', () => {

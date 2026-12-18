@@ -35,13 +35,18 @@ export const FILTERS: ReadonlyArray<{ id: DraftFilter; label: string }> = [
   { id: 'saved', label: 'Guardados' },
 ];
 
-export function uiStatusOf(draft: Pick<IntakeDraft, 'status'>): DraftUiStatus {
+export function uiStatusOf(
+  draft: Pick<IntakeDraft, 'status'> & Partial<Pick<IntakeDraft, 'can_save'>>
+): DraftUiStatus {
+  if (draft.status === 'ready' && draft.can_save === false) return 'review';
   return UI_STATUS[draft.status] ?? 'unidentified';
 }
 
 export type StatusCounts = Record<DraftFilter, number>;
 
-export function countByStatus(drafts: ReadonlyArray<Pick<IntakeDraft, 'status'>>): StatusCounts {
+export function countByStatus(
+  drafts: ReadonlyArray<Pick<IntakeDraft, 'status'> & Partial<Pick<IntakeDraft, 'can_save'>>>
+): StatusCounts {
   const counts: StatusCounts = { all: drafts.length, processing: 0, ready: 0, review: 0, unidentified: 0, saved: 0 };
   for (const draft of drafts) counts[uiStatusOf(draft)] += 1;
   return counts;
@@ -57,17 +62,17 @@ export function countBatchSummary(batch: Pick<IntakeBatch, 'status_counts'>): St
 export interface SaveSummary {
   /** Drafts not yet saved and not rejected. */
   pending: number;
-  /** Drafts that saving would commit now (status `ready`). */
+  /** Drafts the API currently considers saveable. */
   ready: number;
   /** Pending drafts that stay in the batch: processing, to review or unidentified. */
   attention: number;
   mode: SaveMode;
 }
 
-/** What «Guardar» would do now: only `ready` drafts are committed, as the API does. */
-export function saveSummary(drafts: ReadonlyArray<Pick<IntakeDraft, 'status'>>): SaveSummary {
+/** What «Guardar» would do now: only drafts marked saveable by the API are committed. */
+export function saveSummary(drafts: ReadonlyArray<Pick<IntakeDraft, 'status' | 'can_save'>>): SaveSummary {
   const pending = drafts.filter((draft) => draft.status !== 'committed' && draft.status !== 'rejected').length;
-  const ready = drafts.filter((draft) => draft.status === 'ready').length;
+  const ready = drafts.filter((draft) => draft.status !== 'committed' && draft.status !== 'rejected' && draft.can_save).length;
   const mode: SaveMode = ready === 0 ? 'none' : ready === pending ? 'complete' : 'partial';
   return { pending, ready, attention: pending - ready, mode };
 }

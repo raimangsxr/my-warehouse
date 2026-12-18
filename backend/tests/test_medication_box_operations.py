@@ -194,14 +194,14 @@ def test_record_failure_rolls_back_medication_box_and_stock(client, monkeypatch)
     before = item_counts(item_id)
     command_id = str(uuid4())
 
-    original = medication_boxes._record_box_change
+    original = medication_boxes.create_medication_box_records
 
     def fail_after_recording(db, **kwargs):
         original(db, **kwargs)
         db.flush()
         raise RuntimeError("injected record failure")
 
-    monkeypatch.setattr(medication_boxes, "_record_box_change", fail_after_recording)
+    monkeypatch.setattr(medication_boxes, "create_medication_box_records", fail_after_recording)
     with pytest.raises(RuntimeError, match="injected record failure"):
         client.post(
             f"/api/warehouses/{warehouse['id']}/items/{item_id}/medication-boxes",
@@ -210,7 +210,7 @@ def test_record_failure_rolls_back_medication_box_and_stock(client, monkeypatch)
         )
 
     assert item_counts(item_id) == before
-    monkeypatch.setattr(medication_boxes, "_record_box_change", original)
+    monkeypatch.setattr(medication_boxes, "create_medication_box_records", original)
     retried = client.post(
         f"/api/warehouses/{warehouse['id']}/items/{item_id}/medication-boxes",
         headers=headers,
