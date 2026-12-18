@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { Observable, firstValueFrom, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
@@ -30,6 +30,7 @@ export class MedicationBoxActionsService {
   private readonly dialogs = inject(MedicationBoxDialogService);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly notifications = inject(NotificationService);
+  readonly contentErrors = signal<Record<string, string>>({});
 
   /** Prompts for physical-box details, then sends one confirmed operation without offline queuing. */
   async adjustStock(
@@ -44,17 +45,7 @@ export class MedicationBoxActionsService {
       return this.add(warehouseId, item, details);
     }
 
-    const listed = await settle(this.api.list(warehouseId, item.id));
-    if (!listed.ok) {
-      this.reportFailure(listed.error, 'No se pudieron consultar las cajas físicas.');
-      return false;
-    }
-    const boxes = listed.value.filter((box) => box.removed_at === null);
-    if (boxes.length === 0) {
-      this.notifications.info('Este medicamento no tiene cajas físicas disponibles.');
-      return false;
-    }
-    const selectedId = await this.dialogs.remove(item.name, boxes);
+    const selectedId = await this.dialogs.remove(item.name, () => firstValueFrom(this.api.list(warehouseId, item.id)));
     if (!selectedId) return false;
     return this.remove(warehouseId, item, selectedId);
   }
@@ -83,8 +74,10 @@ export class MedicationBoxActionsService {
     contentLevel: MedicationContentLevel,
   ): Promise<boolean> {
     if (box.content_level === contentLevel) return false;
+    this.contentErrors.update((errors) => ({ ...errors, [box.id]: '' }));
     const result = await settle(this.api.updateContent(warehouseId, item.id, box.id, contentLevel));
     if (!result.ok) {
+      this.contentErrors.update((errors) => ({ ...errors, [box.id]: isConnectivityFailure(result.error) ? 'Sin conexión: no se pudo guardar el contenido.' : 'No se pudo guardar el contenido.' }));
       this.reportFailure(result.error, 'No se pudo actualizar el contenido de la caja física.');
       return false;
     }

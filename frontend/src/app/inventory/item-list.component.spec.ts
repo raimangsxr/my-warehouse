@@ -37,6 +37,12 @@ describe('ItemListComponent', () => {
     return fixture;
   }
 
+  it('shows medication expiry in list view beside the name', async () => {
+    const fixture = await createList(testItem({ box_kind: 'medication', stock: 1, next_expiry: '03/2026' }));
+    expect(fixture.nativeElement.querySelector('mw-medication-expiry-badge')?.textContent).toContain('Caducado · 03/2026');
+    expect(fixture.nativeElement.querySelector('mw-quantity-stepper')).not.toBeNull();
+  });
+
   it('loads historical item photos through the authenticated private media API', async () => {
     localStorage.setItem('mw_access_token', 'media-test-token');
     vi.stubGlobal('IntersectionObserver', undefined);

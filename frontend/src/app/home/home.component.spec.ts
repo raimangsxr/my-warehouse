@@ -300,7 +300,7 @@ describe('HomeComponent', () => {
     const panel = fixture.nativeElement.querySelector('aside[aria-label="Detalle del artículo"]') as HTMLElement;
     expect(panel.textContent).toContain('Caja 1');
     expect(panel.textContent).toContain('03/2028');
-    expect((panel.querySelector('[aria-label="Contenido de Caja 1"]') as HTMLSelectElement).value).toBe('poco');
+    expect(panel.querySelector('mw-content-level-toggle [role="radio"]:last-child')?.getAttribute('aria-checked')).toBe('true');
   });
 
   it('reports an offline queued action as info without an error message', async () => {

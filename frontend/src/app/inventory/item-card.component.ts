@@ -6,6 +6,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
 import { MwSwipeDirective } from '../ui/swipe.directive';
 
 /**
@@ -16,7 +17,7 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
 @Component({
   selector: 'app-item-card',
   standalone: true,
-  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent, MwSwipeDirective],
+  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent, MwMedicationExpiryBadgeComponent, MwSwipeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <article class="mw-card" mwSwipe [class.mw-card--selected]="isSelected()" [class.mw-card--active]="active()">
@@ -61,6 +62,9 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
           <button type="button" class="mw-card__name mw-card__open" [attr.aria-label]="openLabel()" (click)="onOpen()">{{ item().name }}</button>
         } @else {
           <p class="mw-card__name">{{ item().name }}</p>
+        }
+        @if (item().box_kind === 'medication' && item().stock > 0 && item().next_expiry) {
+          <mw-medication-expiry-badge [nextExpiry]="item().next_expiry" />
         }
         @if (item().description) {
           <p class="mw-card__description">{{ item().description }}</p>

@@ -27,6 +27,12 @@ describe('ItemRowComponent', () => {
     return { fixture, el, row, events, button };
   }
 
+  it('shows expiry beside the name while keeping the stock stepper', () => {
+    const { el } = render(testItem({ box_kind: 'medication', stock: 1, next_expiry: '03/2026' }));
+    expect(el.querySelector('mw-medication-expiry-badge')?.textContent).toContain('Caducado · 03/2026');
+    expect(el.querySelector('mw-quantity-stepper')).not.toBeNull();
+  });
+
   it('shows the name, the box path and a stepper, and opens the item', () => {
     const { el, events, button } = render();
     expect(el.querySelector('.mw-row__name-text')?.textContent?.trim()).toBe('Martillo');

@@ -61,7 +61,7 @@ describe('MedicationBoxActionsService', () => {
 
   it('loads physical boxes, asks which one to remove, and confirms only that id', async () => {
     configure();
-    dialogs.remove.mockResolvedValue('box-selected');
+    dialogs.remove.mockImplementation(async (_name: string, loadBoxes: () => Promise<{ id: string }[]>) => (await loadBoxes())[0].id);
     const notifications = TestBed.inject(NotificationService);
     const success = vi.spyOn(notifications, 'success');
 
@@ -73,7 +73,9 @@ describe('MedicationBoxActionsService', () => {
       medicationBox('box-retired', 1, 2027, '2026-03-01T00:00:00Z'),
     ]);
     await vi.waitFor(() => expect(dialogs.remove).toHaveBeenCalled());
-    expect(dialogs.remove).toHaveBeenCalledWith('Analgésico', [medicationBox('box-selected', 3, 2028)]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(dialogs.remove).toHaveBeenCalledWith('Analgésico', expect.any(Function));
     const remove = http.expectOne(`${BOXES_URL}/box-selected/remove`);
     expect(remove.request.method).toBe('POST');
     expect(remove.request.body.command_id).toMatch(/^[0-9a-f-]{36}$/i);

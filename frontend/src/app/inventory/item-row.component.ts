@@ -4,6 +4,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
 import { MwSwipeDirective, prefersReducedMotion } from '../ui/swipe.directive';
 
 /** Swiping left past this reveals the actions. */
@@ -21,7 +22,7 @@ export const FAVORITE_THRESHOLD_PX = 80;
 @Component({
   selector: 'app-item-row',
   standalone: true,
-  imports: [PrivateMediaDirective, MatIconModule, MwQuantityStepperComponent, MwSwipeDirective],
+  imports: [PrivateMediaDirective, MatIconModule, MwQuantityStepperComponent, MwMedicationExpiryBadgeComponent, MwSwipeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mw-row" [class.mw-row--selected]="isSelected()" [class.mw-row--dragging]="dragging()">
@@ -65,6 +66,9 @@ export const FAVORITE_THRESHOLD_PX = 80;
             }
             <span class="mw-row__name-text">{{ item().name }}</span>
           </span>
+          @if (item().box_kind === 'medication' && item().stock > 0 && item().next_expiry) {
+            <mw-medication-expiry-badge [nextExpiry]="item().next_expiry" />
+          }
           @if (showDescription()) {
             <span class="mw-row__description" [class.mw-row__description--empty]="!item().description">{{ item().description || 'Sin descripción' }}</span>
           }

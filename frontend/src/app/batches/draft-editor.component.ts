@@ -7,6 +7,9 @@ import { PrivateMediaDirective } from '../core/private-media.directive';
 import { IntakeDraft, IntakeDraftMedicationBoxInput } from '../services/intake.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { MwChipInputComponent } from '../ui/chip-input.component';
+import { MwExpiryInputComponent } from '../ui/expiry-input.component';
+import { MwContentLevelToggleComponent } from '../ui/content-level-toggle.component';
+import { ExpiryMonthYear } from '../ui/medication-expiry';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
 import { MwStatusBadgeComponent, MwTone } from '../ui/status-badge.component';
 import { DraftUiStatus, UI_STATUS_LABEL, canAdjustQuantity, canMarkReady, draftTitle, uiStatusOf } from './batch-model';
@@ -122,7 +125,7 @@ export function editMedicationBoxes(
 @Component({
   selector: 'app-draft-editor',
   standalone: true,
-  imports: [FormsModule, RouterLink, MatIconModule, PrivateMediaDirective, MwButtonDirective, MwChipInputComponent, MwQuantityStepperComponent, MwStatusBadgeComponent],
+  imports: [FormsModule, RouterLink, MatIconModule, PrivateMediaDirective, MwButtonDirective, MwChipInputComponent, MwQuantityStepperComponent, MwStatusBadgeComponent, MwExpiryInputComponent, MwContentLevelToggleComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="de" aria-label="Editar borrador">
@@ -193,50 +196,13 @@ export function editMedicationBoxes(
           @for (box of state().medicationBoxes; track box.id || $index; let index = $index) {
             <fieldset class="de__box-row" [attr.aria-label]="'Caja física ' + (index + 1)">
               <legend>Caja {{ index + 1 }}</legend>
-              <label class="de__field">
-                <span class="de__label">Caducidad · mes</span>
-                <select
-                  class="de__control"
-                  [attr.aria-label]="'Mes de caducidad de la caja ' + (index + 1)"
-                  [disabled]="readOnly()"
-                  [value]="box.expiry_month ?? ''"
-                  (change)="setMedicationBoxMonth(index, $any($event.target).value)"
-                >
-                  <option value="">Mes</option>
-                  @for (month of expiryMonths; track month.value) {
-                    <option [value]="month.value">{{ month.label }}</option>
-                  }
-                </select>
-              </label>
-              <label class="de__field">
-                <span class="de__label">Caducidad · año</span>
-                <input
-                  class="de__control"
-                  type="number"
-                  min="1"
-                  max="9999"
-                  step="1"
-                  inputmode="numeric"
-                  [attr.aria-label]="'Año de caducidad de la caja ' + (index + 1)"
-                  [disabled]="readOnly()"
-                  [value]="box.expiry_year ?? ''"
-                  (change)="setMedicationBoxYear(index, $any($event.target).value)"
-                />
-              </label>
-              <label class="de__field">
+              <mw-expiry-input [ngModel]="expiryValue(box)" [ngModelOptions]="{standalone: true}"
+                [disabled]="readOnly()" (ngModelChange)="setMedicationBoxExpiry(index, $event)" />
+              <div class="de__field">
                 <span class="de__label">Contenido</span>
-                <select
-                  class="de__control"
-                  [attr.aria-label]="'Contenido de la caja ' + (index + 1)"
-                  [disabled]="readOnly()"
-                  [value]="box.content_level ?? ''"
-                  (change)="setMedicationBoxContent(index, $any($event.target).value)"
-                >
-                  <option value="">Selecciona</option>
-                  <option value="mucho">Mucho</option>
-                  <option value="poco">Poco</option>
-                </select>
-              </label>
+                <mw-content-level-toggle [ngModel]="box.content_level" [ngModelOptions]="{standalone: true}"
+                  [disabled]="readOnly()" (ngModelChange)="setMedicationBoxContent(index, $event)" />
+              </div>
               <button
                 type="button"
                 mwButton="ghost"
@@ -348,17 +314,13 @@ export function editMedicationBoxes(
   ],
 })
 export class DraftEditorComponent {
+  private readonly expiryValues = new Map<string, ExpiryMonthYear>();
   readonly draft = input.required<IntakeDraft>();
   readonly state = input.required<DraftEditorState>();
   /** While the batch is being saved nothing can change. */
   readonly committing = input(false, { transform: booleanAttribute });
   readonly closable = input(true, { transform: booleanAttribute });
   readonly medicationTarget = input(false, { transform: booleanAttribute });
-  readonly expiryMonths = Array.from({ length: 12 }, (_, index) => ({
-    value: index + 1,
-    label: `${String(index + 1).padStart(2, '0')}`,
-  }));
-
   readonly changed = output<{ field: DraftField; value: string | string[] }>();
   readonly save = output<void>();
   readonly reprocess = output<'photo' | 'name'>();
@@ -397,16 +359,15 @@ export class DraftEditorComponent {
     this.medicationBoxesChanged.emit(this.state().medicationBoxes.filter((_, position) => position !== index));
   }
 
-  setMedicationBoxMonth(index: number, rawValue: string): void {
-    const value = rawValue ? Number(rawValue) : null;
-    if (value !== null && (!Number.isInteger(value) || value < 1 || value > 12)) return;
-    this.updateMedicationBox(index, { expiry_month: value });
+  expiryValue(box: IntakeDraftMedicationBoxInput): ExpiryMonthYear | null {
+    if (!box.expiry_month || !box.expiry_year) return null;
+    const key = `${box.id}:${box.expiry_month}:${box.expiry_year}`;
+    if (!this.expiryValues.has(key)) this.expiryValues.set(key, { month: box.expiry_month, year: box.expiry_year });
+    return this.expiryValues.get(key)!;
   }
 
-  setMedicationBoxYear(index: number, rawValue: string): void {
-    const value = rawValue ? Number(rawValue) : null;
-    if (value !== null && (!Number.isInteger(value) || value < 1 || value > 9999)) return;
-    this.updateMedicationBox(index, { expiry_year: value });
+  setMedicationBoxExpiry(index: number, value: ExpiryMonthYear | null): void {
+    this.updateMedicationBox(index, { expiry_month: value?.month ?? null, expiry_year: value?.year ?? null });
   }
 
   setMedicationBoxContent(index: number, rawValue: string): void {

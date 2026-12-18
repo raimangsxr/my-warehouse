@@ -6,10 +6,14 @@ import { MatIconModule } from '@angular/material/icon';
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
+import { isConnectivityFailure } from '../services/offline-error';
 import { MedicationBox, MedicationBoxService, MedicationContentLevel } from '../services/medication-box.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
+import { compareMedicationBoxes } from '../ui/medication-expiry';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwContentLevelToggleComponent } from '../ui/content-level-toggle.component';
+import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
 import { ItemRecentActivityComponent } from '../activity/item-recent-activity.component';
 
 /**
@@ -20,7 +24,7 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
 @Component({
   selector: 'app-item-detail-panel',
   standalone: true,
-  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MwButtonDirective, MwQuantityStepperComponent, ItemRecentActivityComponent],
+  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MwButtonDirective, MwQuantityStepperComponent, MwContentLevelToggleComponent, MwMedicationExpiryBadgeComponent, ItemRecentActivityComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="mw-detail" [attr.aria-labelledby]="headingId()">
@@ -78,23 +82,31 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
         <p class="mw-detail__description">{{ item().description }}</p>
       }
 
+      @if (item().box_kind !== 'medication') {
       <div class="mw-detail__stock">
         <span class="mw-detail__label">Stock</span>
         <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
       </div>
+
+      }
 
       @if (item().box_kind === 'medication') {
         <section class="mw-detail__medication" [attr.aria-labelledby]="'medication-boxes-title-' + item().id">
           <div class="mw-detail__medication-heading">
             <div>
               <h3 [id]="'medication-boxes-title-' + item().id">Cajas físicas</h3>
-              <p>Caducidad próxima: <strong>{{ item().next_expiry || '—' }}</strong></p>
+              <p>{{ medicationBoxes().length }} {{ medicationBoxes().length === 1 ? 'caja' : 'cajas' }}</p>
+              <p>Caducidad próxima: <strong>{{ item().next_expiry || '—' }}</strong>
+                @if (item().next_expiry && item().stock > 0) { <mw-medication-expiry-badge [nextExpiry]="item().next_expiry" /> }
+              </p>
             </div>
+            <button type="button" mwButton="primary" size="sm" (click)="addMedicationBox()">Añadir caja</button>
           </div>
           @if (medicationBoxesLoading()) {
             <p role="status">Cargando cajas físicas…</p>
           } @else if (medicationBoxesError()) {
             <p class="mw-detail__medication-error" role="alert">{{ medicationBoxesError() }}</p>
+            <button type="button" mwButton="secondary" size="sm" (click)="loadMedicationBoxes()">Reintentar</button>
           } @else if (medicationBoxes().length === 0) {
             <p>Sin cajas físicas disponibles. El artículo sigue en el inventario.</p>
           } @else {
@@ -104,19 +116,16 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
                   <div class="mw-detail__medication-box-title">
                     <strong>Caja {{ index + 1 }}</strong>
                     <span>&nbsp;·&nbsp;{{ expiryLabel(box) }}</span>
+                    <mw-medication-expiry-badge [nextExpiry]="expiryLabel(box)" />
                   </div>
-                  <label class="mw-detail__content-control">
+                  <div class="mw-detail__content-control">
                     <span>Contenido</span>
-                    <select
-                      [value]="box.content_level"
-                      [disabled]="savingMedicationBoxes().has(box.id)"
-                      [attr.aria-label]="'Contenido de Caja ' + (index + 1)"
-                      (change)="changeMedicationBoxContent(box, $any($event.target).value, $event.target)"
-                    >
-                      <option value="mucho">Mucho</option>
-                      <option value="poco">Poco</option>
-                    </select>
-                  </label>
+                    <mw-content-level-toggle [selected]="box.content_level" #level
+                      [busy]="savingMedicationBoxes().has(box.id)"
+                      (selectionChange)="changeMedicationBoxContent(box, $event, level)" />
+                    @if (savingMedicationBoxes().has(box.id)) { <span role="status">Guardando…</span> }
+                    @if (medicationBoxErrors()[box.id]) { <span role="alert" class="mw-detail__medication-error">{{ medicationBoxErrors()[box.id] }}</span> }
+                  </div>
                   <button
                     type="button"
                     mwButton="danger"
@@ -254,6 +263,7 @@ export class ItemDetailPanelComponent implements OnChanges {
   readonly medicationBoxesLoading = signal(false);
   readonly medicationBoxesError = signal('');
   readonly savingMedicationBoxes = signal<ReadonlySet<string>>(new Set());
+  readonly medicationBoxErrors = signal<Record<string, string>>({});
 
   readonly headingId = computed(() => `mw-detail-${this.item().id}`);
 
@@ -261,27 +271,28 @@ export class ItemDetailPanelComponent implements OnChanges {
     if (changes['item']) this.loadMedicationBoxes();
   }
 
-  async changeMedicationBoxContent(box: MedicationBox, value: string, select?: HTMLSelectElement): Promise<void> {
-    if (value !== 'mucho' && value !== 'poco') {
-      if (select) select.value = box.content_level;
-      return;
-    }
-    const contentLevel = value as MedicationContentLevel;
-    if (box.content_level === contentLevel || this.savingMedicationBoxes().has(box.id)) {
-      if (select) select.value = box.content_level;
-      return;
-    }
+  async addMedicationBox(): Promise<void> {
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
+    if (await this.medicationBoxActions.adjustStock(warehouseId, this.item(), 1)) this.medicationStockChanged.emit();
+  }
+
+  async changeMedicationBoxContent(box: MedicationBox, value: string, control?: MwContentLevelToggleComponent): Promise<void> {
+    if (value !== 'mucho' && value !== 'poco') return;
+    const contentLevel = value as MedicationContentLevel;
+    if (box.content_level === contentLevel || this.savingMedicationBoxes().has(box.id)) return;
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    this.medicationBoxErrors.update((errors) => ({ ...errors, [box.id]: '' }));
     this.setMedicationBoxSaving(box.id, true);
     try {
       const saved = await this.medicationBoxActions.updateContent(warehouseId, this.item(), box, contentLevel);
       if (saved) {
-        this.medicationBoxes.update((boxes) =>
-          boxes.map((candidate) => candidate.id === box.id ? { ...candidate, content_level: contentLevel } : candidate),
-        );
-      } else if (select) {
-        select.value = box.content_level;
+        this.medicationBoxes.update((boxes) => boxes.map((candidate) =>
+          candidate.id === box.id ? { ...candidate, content_level: contentLevel } : candidate));
+      } else {
+        control?.writeValue(box.content_level);
+        this.medicationBoxErrors.update((errors) => ({ ...errors, [box.id]: this.medicationBoxActions.contentErrors()[box.id] }));
       }
     } finally {
       this.setMedicationBoxSaving(box.id, false);
@@ -313,10 +324,11 @@ export class ItemDetailPanelComponent implements OnChanges {
     this.host.nativeElement.querySelector<HTMLElement>('.mw-detail__name')?.focus();
   }
 
-  private loadMedicationBoxes(): void {
+  loadMedicationBoxes(): void {
     const version = ++this.medicationBoxLoadVersion;
     const item = this.item();
     this.medicationBoxesError.set('');
+    this.medicationBoxErrors.set({});
     if (item.box_kind !== 'medication') {
       this.medicationBoxes.set([]);
       this.medicationBoxesLoading.set(false);
@@ -337,12 +349,12 @@ export class ItemDetailPanelComponent implements OnChanges {
           if (version !== this.medicationBoxLoadVersion) return;
           this.medicationBoxes.set(boxes
             .filter((box) => box.removed_at === null)
-            .sort((a, b) => a.expiry_year - b.expiry_year || a.expiry_month - b.expiry_month || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)));
+            .sort(compareMedicationBoxes));
           this.medicationBoxesLoading.set(false);
         },
-        error: () => {
+        error: (error: unknown) => {
           if (version !== this.medicationBoxLoadVersion) return;
-          this.medicationBoxesError.set('No se pudieron cargar las cajas físicas.');
+          this.medicationBoxesError.set(isConnectivityFailure(error) ? 'Sin conexión: no se pudieron cargar las cajas físicas.' : 'No se pudieron cargar las cajas físicas.');
           this.medicationBoxesLoading.set(false);
         },
       });

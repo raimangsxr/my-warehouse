@@ -77,15 +77,16 @@ describe('ItemDetailPageComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Caja 1');
     expect(fixture.nativeElement.textContent).toContain('08/2028');
     const actions = TestBed.inject(MedicationBoxActionsService);
-    const adjust = vi.spyOn(actions, 'adjustStock').mockResolvedValue(true);
+    const remove = vi.spyOn(actions, 'removeFromDetail').mockResolvedValue(true);
 
-    (fixture.nativeElement.querySelector('[aria-label="Restar una unidad de Analgésico"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(adjust).toHaveBeenCalledWith('wh-test', medication, -1));
+    (fixture.nativeElement.querySelector('[aria-label="Retirar Caja 1"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith('wh-test', medication, expect.objectContaining({ id: 'med-box' }), 1));
     httpMock.expectOne(ITEM_URL).flush({ ...medication, stock: 0, next_expiry: null });
     fixture.detectChanges();
     httpMock.expectOne(`${ITEM_URL}/medication-boxes`).flush([]);
 
-    expect(fixture.nativeElement.textContent).toContain('Stock');
+    expect(fixture.nativeElement.textContent).toContain('Cajas físicas');
+    expect(fixture.nativeElement.querySelector('mw-quantity-stepper')).toBeNull();
     httpMock.expectNone(`${ITEM_URL}/stock/adjust`);
   });
 

@@ -35,6 +35,19 @@ describe('ItemCardComponent', () => {
 
   const query = (fixture: { nativeElement: HTMLElement }, selector: string) => fixture.nativeElement.querySelector(selector) as HTMLElement | null;
 
+  it('shows medication expiry with stock but not for empty or normal items', async () => {
+    const fixture = await createCard(testItem({ box_kind: 'medication', stock: 1, next_expiry: '03/2026' }));
+    const badge = () => fixture.nativeElement.querySelector('mw-medication-expiry-badge');
+    expect(badge()?.textContent).toContain('Caducado · 03/2026');
+    expect(fixture.nativeElement.querySelector('mw-quantity-stepper')).not.toBeNull();
+    fixture.componentRef.setInput('item', testItem({ box_kind: 'medication', stock: 0, next_expiry: '03/2026' }));
+    fixture.detectChanges();
+    expect(badge()).toBeNull();
+    fixture.componentRef.setInput('item', testItem({ box_kind: 'normal', stock: 1, next_expiry: '03/2026' }));
+    fixture.detectChanges();
+    expect(badge()).toBeNull();
+  });
+
   it('loads historical item photos through the authenticated private media API', async () => {
     localStorage.setItem('mw_access_token', 'media-test-token');
     URL.createObjectURL = vi.fn(() => 'blob:card-photo');
