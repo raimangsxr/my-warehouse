@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStandaloneComponent } from '../../testing/component-test-helpers';
 import { environment } from '../core/environment';
 import { AuthService } from '../services/auth.service';
+import { PwaService } from '../services/pwa.service';
 import { WarehouseOverview, WarehouseService } from '../services/warehouse.service';
 import { NavCountsService } from './nav-counts.service';
 import { ShellComponent, isEditableTarget } from './shell.component';
@@ -70,6 +71,65 @@ describe('ShellComponent', () => {
     expect(block.textContent).toContain('Casa');
     expect(block.textContent).toContain('Administrador');
     expect(block.textContent).not.toContain('wh-test');
+  });
+
+  it('uses the PWA icon on desktop, tablet and phone while keeping phone controls visible', async () => {
+    const fixture = await createShell();
+    const sidebarBrand = fixture.nativeElement.querySelector('.mw-sidebar .mw-brand') as HTMLElement;
+    expect(sidebarBrand.querySelector('img')?.getAttribute('src')).toBe('/icons/icon-192x192.png');
+    expect(sidebarBrand.textContent).toContain('my-warehouse');
+
+    fixture.componentInstance.layout.set('tablet');
+    fixture.componentInstance.drawerOpen.set(true);
+    fixture.detectChanges();
+    const tabletBrand = fixture.nativeElement.querySelector('.mw-sidebar--open .mw-brand') as HTMLElement;
+    expect(tabletBrand.querySelector('img')?.getAttribute('src')).toBe('/icons/icon-192x192.png');
+    expect(tabletBrand.textContent).toContain('my-warehouse');
+
+    fixture.componentInstance.layout.set('phone');
+    fixture.detectChanges();
+    const phoneBrand = fixture.nativeElement.querySelector('.mw-topbar .mw-brand--compact') as HTMLElement;
+    expect(phoneBrand.querySelector('img')?.getAttribute('src')).toBe('/icons/icon-192x192.png');
+    expect(fixture.nativeElement.querySelector('.mw-topbar mw-warehouse-switcher')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.mw-topbar mw-sync-indicator')).not.toBeNull();
+  });
+
+  it('shows development and release version labels across desktop, tablet and phone', async () => {
+    const fixture = await createShell();
+    const pwaService = TestBed.inject(PwaService);
+
+    for (const version of ['dev', '1.2.3']) {
+      pwaService.currentVersionLabel.set(version);
+      for (const layout of ['desktop', 'tablet', 'phone'] as const) {
+        fixture.componentInstance.layout.set(layout);
+        fixture.componentInstance.drawerOpen.set(layout === 'tablet');
+        fixture.detectChanges();
+        const label = fixture.nativeElement.querySelector('.mw-brand__version') as HTMLElement | null;
+        expect(label?.textContent?.trim()).toBe(`Versión ${version}`);
+      }
+    }
+  });
+
+  it('keeps showing the running version while a newer PWA update waits to be applied', async () => {
+    const fixture = await createShell();
+    const pwaService = TestBed.inject(PwaService);
+    pwaService.currentVersionLabel.set('1.2.3');
+    pwaService.latestVersionLabel.set('1.2.4');
+    pwaService.updateAvailable.set(true);
+
+    for (const layout of ['desktop', 'tablet', 'phone'] as const) {
+      fixture.componentInstance.layout.set(layout);
+      fixture.componentInstance.drawerOpen.set(layout === 'tablet');
+      fixture.detectChanges();
+      const label = fixture.nativeElement.querySelector('.mw-brand__version') as HTMLElement | null;
+      expect(label?.textContent?.trim()).toBe('Versión 1.2.3');
+    }
+
+    sessionStorage.setItem('my-warehouse:pwa-updated-version', '1.2.4');
+    expect(pwaService.consumePendingReloadSuccess()).toBe('1.2.4');
+    fixture.detectChanges();
+    const updatedLabel = fixture.nativeElement.querySelector('.mw-brand__version') as HTMLElement | null;
+    expect(updatedLabel?.textContent?.trim()).toBe('Versión 1.2.4');
   });
 
   it('offers only warehouse selection without an active warehouse', async () => {
