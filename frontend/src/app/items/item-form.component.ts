@@ -11,7 +11,8 @@ import { MatSelectModule } from '@angular/material/select';
 import { Observable } from 'rxjs';
 
 import { PrivateMediaDirective } from '../core/private-media.directive';
-import { Box, BoxService, BoxTreeNode } from '../services/box.service';
+import { generateUuid } from '../core/uuid';
+import { Box, BoxService, BoxTreeNode, type BoxKind } from '../services/box.service';
 import { Item, ItemPhotoDraft, ItemService } from '../services/item.service';
 import { NotificationService } from '../services/notification.service';
 import { WarehouseService } from '../services/warehouse.service';
@@ -114,22 +115,67 @@ const INTERNAL_PHOTO = /^\/media\//;
 
               <mat-form-field class="full-width">
                 <mat-label>{{ createEntityType === 'box' && !itemId ? 'Caja padre' : 'Caja' }}</mat-label>
-                <mat-select formControlName="boxId" [placeholder]="createEntityType === 'box' && !itemId ? 'Raíz' : 'Elige una caja'">
+                <mat-select
+                  formControlName="boxId"
+                  [placeholder]="createEntityType === 'box' && !itemId ? 'Raíz' : 'Elige una caja'"
+                  (selectionChange)="onBoxParentChange($event.value)"
+                >
                   <mat-option *ngIf="createEntityType === 'box' && !itemId" [value]="null">Raíz</mat-option>
-                  <mat-option *ngFor="let node of boxes" [value]="node.box.id">
+                  <mat-option *ngFor="let node of selectableBoxes" [value]="node.box.id">
                     <span class="tree-option-label">
                       <span class="tree-option-level">N{{ node.level }}</span>
-                      {{ boxPathLabel(node) }}
+                      {{ boxPathLabel(node) }} · {{ node.box.kind === 'medication' ? 'Medicamentos' : 'Normal' }}
                     </span>
                   </mat-option>
                 </mat-select>
                 <mat-hint *ngIf="needsBoxChoice">Elige en qué caja se guarda.</mat-hint>
               </mat-form-field>
 
+              <mat-form-field class="full-width" *ngIf="createEntityType === 'box' && !itemId">
+                <mat-label>Tipo de caja</mat-label>
+                <mat-select [value]="boxKind" [disabled]="isMedicationBoxParent" (selectionChange)="setBoxKind($event.value)">
+                  <mat-option value="normal" [disabled]="isMedicationBoxParent">Caja normal</mat-option>
+                  <mat-option value="medication">Caja de medicamentos</mat-option>
+                </mat-select>
+                <mat-hint *ngIf="isMedicationBoxParent">Las subcajas de una caja de medicamentos también deben ser de medicamentos.</mat-hint>
+              </mat-form-field>
+
               <mat-form-field class="full-width">
                 <mat-label>{{ createEntityType === 'box' && !itemId ? 'Descripción de la caja' : 'Descripción' }}</mat-label>
                 <textarea matInput rows="3" formControlName="description"></textarea>
               </mat-form-field>
+
+              <section
+                *ngIf="requiresInitialMedicationBox"
+                class="mw-form__medication"
+                [formGroup]="medicationBoxForm"
+                aria-labelledby="initial-medication-box-title"
+              >
+                <h2 id="initial-medication-box-title">Primera caja física</h2>
+                <p>Indica la caducidad y el contenido de la caja que se añade con este artículo.</p>
+                <div class="mw-form__medication-grid">
+                  <mat-form-field>
+                    <mat-label>Mes de caducidad</mat-label>
+                    <input matInput type="number" min="1" max="12" step="1" formControlName="expiryMonth" />
+                    <mat-error *ngIf="medicationBoxForm.controls.expiryMonth.hasError('required')">Indica el mes.</mat-error>
+                    <mat-error *ngIf="medicationBoxForm.controls.expiryMonth.hasError('min') || medicationBoxForm.controls.expiryMonth.hasError('max')">Usa un mes entre 1 y 12.</mat-error>
+                  </mat-form-field>
+                  <mat-form-field>
+                    <mat-label>Año de caducidad</mat-label>
+                    <input matInput type="number" min="1" max="9999" step="1" formControlName="expiryYear" />
+                    <mat-error *ngIf="medicationBoxForm.controls.expiryYear.hasError('required')">Indica el año.</mat-error>
+                    <mat-error *ngIf="medicationBoxForm.controls.expiryYear.hasError('min') || medicationBoxForm.controls.expiryYear.hasError('max')">Indica un año válido.</mat-error>
+                  </mat-form-field>
+                  <mat-form-field>
+                    <mat-label>Contenido</mat-label>
+                    <mat-select formControlName="contentLevel">
+                      <mat-option value="mucho">Mucho</mat-option>
+                      <mat-option value="poco">Poco</mat-option>
+                    </mat-select>
+                    <mat-error *ngIf="medicationBoxForm.controls.contentLevel.hasError('required')">Elige el contenido.</mat-error>
+                  </mat-form-field>
+                </div>
+              </section>
 
               <mat-form-field class="full-width">
                 <mat-label>Ubicación física</mat-label>
@@ -144,7 +190,7 @@ const INTERNAL_PHOTO = /^\/media\//;
           </div>
 
           <div class="mw-form__actions">
-            <button type="submit" mwButton="primary" [loading]="loading" [disabled]="form.invalid || isDeleted || uploadingPhoto">
+            <button type="submit" mwButton="primary" [loading]="loading" [disabled]="!canSave || isDeleted || uploadingPhoto">
               {{ loading ? 'Guardando…' : primaryActionLabel }}
             </button>
             <a mwButton="secondary" [routerLink]="backLink">Volver</a>
@@ -173,6 +219,10 @@ const INTERNAL_PHOTO = /^\/media\//;
       .mw-form__grid { display: grid; gap: var(--mw-space-5); }
       .mw-form__grid--photo { grid-template-columns: 260px minmax(0, 1fr); align-items: start; }
       .mw-form__fields { display: grid; gap: var(--mw-space-2); min-width: 0; }
+      .mw-form__medication { display: grid; gap: var(--mw-space-1); padding: var(--mw-space-3); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface-muted); }
+      .mw-form__medication h2 { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-md); }
+      .mw-form__medication p { margin: 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .mw-form__medication-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mw-space-2); }
       .mw-photo { display: grid; gap: var(--mw-space-2); min-width: 0; }
       .mw-photo__label { color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); font-weight: var(--mw-font-weight-medium); }
       .mw-photo__tile {
@@ -194,6 +244,7 @@ const INTERNAL_PHOTO = /^\/media\//;
         .mw-form-page { gap: var(--mw-space-3); padding: var(--mw-space-3) var(--mw-space-4) var(--mw-space-8); }
         .mw-form-page__title { font-size: var(--mw-font-size-xl); }
         .mw-form-card { padding: var(--mw-space-4); }
+        .mw-form__medication-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
       }
     `
   ]
@@ -203,6 +254,8 @@ export class ItemFormComponent implements OnInit {
   readonly photoAccept = ITEM_PHOTO_ACCEPT;
   itemId: string | null = null;
   createEntityType: CreateEntityType = 'item';
+  boxKind: BoxKind = 'normal';
+  itemBoxKind: BoxKind | null = null;
   loading = false;
   errorMessage = '';
   boxes: BoxTreeNode[] = [];
@@ -230,7 +283,19 @@ export class ItemFormComponent implements OnInit {
     aliases: [[] as string[]]
   });
 
+  readonly medicationBoxForm = this.fb.group({
+    expiryMonth: [null as number | null, [Validators.required, Validators.min(1), Validators.max(12), Validators.pattern(/^\d+$/)]],
+    expiryYear: [null as number | null, [Validators.required, Validators.min(1), Validators.max(9999), Validators.pattern(/^\d+$/)]],
+    contentLevel: [null as 'mucho' | 'poco' | null, [Validators.required]]
+  });
+
   private readonly confirmDialog = inject(ConfirmDialogService);
+
+  get selectableBoxes(): BoxTreeNode[] {
+    return this.itemId && this.itemBoxKind
+      ? this.boxes.filter((node) => node.box.kind === this.itemBoxKind)
+      : this.boxes;
+  }
 
   constructor(
     private readonly fb: FormBuilder,
@@ -299,6 +364,16 @@ export class ItemFormComponent implements OnInit {
     return (this.createEntityType === 'item' || !!this.itemId) && !this.form.controls.boxId.value;
   }
 
+  get requiresInitialMedicationBox(): boolean {
+    const boxId = this.form.controls.boxId.value;
+    return !this.itemId && this.createEntityType === 'item' &&
+      this.boxes.some((node) => node.box.id === boxId && node.box.kind === 'medication');
+  }
+
+  get canSave(): boolean {
+    return !this.form.invalid && (!this.requiresInitialMedicationBox || this.medicationBoxForm.valid);
+  }
+
   readonly backLink = '/app/home';
 
   get fillFromPhotoParams(): Record<string, string | number> | null {
@@ -352,7 +427,8 @@ export class ItemFormComponent implements OnInit {
   }
 
   save(): void {
-    if (!this.selectedWarehouseId || this.form.invalid || this.loading || this.isDeleted) {
+    if (!this.selectedWarehouseId || !this.canSave || this.loading || this.isDeleted) {
+      if (this.requiresInitialMedicationBox) this.medicationBoxForm.markAllAsTouched();
       return;
     }
 
@@ -377,10 +453,23 @@ export class ItemFormComponent implements OnInit {
         parent_box_id: raw.boxId || null,
         name: raw.name?.trim() || null,
         description: raw.description || null,
-        physical_location: raw.physicalLocation || null
+        physical_location: raw.physicalLocation || null,
+        kind: this.boxKind
       });
     } else {
-      request$ = this.itemService.create(this.selectedWarehouseId, itemPayload);
+      const medicationValues = this.medicationBoxForm.getRawValue();
+      const medicationBox = this.requiresInitialMedicationBox
+        ? {
+            expiry_month: Number(medicationValues.expiryMonth),
+            expiry_year: Number(medicationValues.expiryYear),
+            content_level: medicationValues.contentLevel!,
+            command_id: generateUuid()
+          }
+        : undefined;
+      request$ = this.itemService.create(this.selectedWarehouseId, {
+        ...itemPayload,
+        ...(medicationBox ? { medication_box: medicationBox } : {})
+      });
     }
 
     request$.subscribe({
@@ -461,6 +550,25 @@ export class ItemFormComponent implements OnInit {
       if (!this.route.snapshot.queryParamMap.get('boxId')) {
         this.form.controls.boxId.setValue(null);
       }
+      this.onBoxParentChange(this.form.controls.boxId.value);
+    }
+  }
+
+  setBoxKind(kind: BoxKind): void {
+    this.boxKind = this.isMedicationBoxParent ? 'medication' : kind;
+  }
+
+  get isMedicationBoxParent(): boolean {
+    const parentId = this.form.controls.boxId.value;
+    return !!parentId && this.boxes.some(
+      (node) => node.box.id === parentId && node.box.kind === 'medication'
+    );
+  }
+
+  onBoxParentChange(parentId: string | null): void {
+    if (this.createEntityType !== 'box' || !parentId) return;
+    if (this.boxes.some((node) => node.box.id === parentId && node.box.kind === 'medication')) {
+      this.boxKind = 'medication';
     }
   }
 
@@ -517,6 +625,7 @@ export class ItemFormComponent implements OnInit {
   }
 
   private applyItem(item: Item): void {
+    this.itemBoxKind = item.box_kind;
     this.form.patchValue({
       name: item.name,
       boxId: item.box_id,
@@ -558,6 +667,7 @@ export class ItemFormComponent implements OnInit {
           this.form.controls.boxId.setValue(this.lockedBoxId);
           this.applyBoxLockControlState();
         }
+        this.onBoxParentChange(this.form.controls.boxId.value);
       },
       error: () => {
         this.setActionError('No se pudieron cargar las cajas.');

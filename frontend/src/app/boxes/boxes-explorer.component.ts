@@ -238,7 +238,11 @@ export class BoxesExplorerComponent {
     if (!warehouseId) return;
     const result = await this.parentDialog.open({ forest: this.forest(), mode: 'create', parentId: this.boxId() ?? null });
     if (!result) return;
-    this.boxService.create(warehouseId, { name: result.name, parent_box_id: result.parentId }).subscribe({
+    this.boxService.create(warehouseId, {
+      name: result.name,
+      parent_box_id: result.parentId,
+      kind: result.kind ?? 'normal',
+    }).subscribe({
       next: () => {
         this.notificationService.success('Caja creada correctamente.');
         this.loadTree();

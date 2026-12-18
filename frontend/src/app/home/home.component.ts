@@ -25,6 +25,7 @@ import { ItemListComponent } from '../inventory/item-list.component';
 import { ItemRowComponent } from '../inventory/item-row.component';
 import { PhotoPreviewComponent, PhotoPreviewController } from '../inventory/photo-preview';
 import { ItemActionsService } from '../services/item-actions.service';
+import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
 import { Item, ItemService, TagCloudEntry } from '../services/item.service';
 import { ManualSyncService } from '../services/manual-sync.service';
 import { NotificationService } from '../services/notification.service';
@@ -242,6 +243,7 @@ function plural(count: number, one: string, many: string): string {
                 (closed)="closePanel()"
                 (favoriteToggle)="toggleFavorite(item)"
                 (stockAdjust)="adjustStock(item, $event)"
+                (medicationStockChanged)="reload()"
                 (move)="moveItems([item])"
                 (trash)="trashItems([item])"
                 (reprocess)="reprocessTags(item)"
@@ -388,6 +390,7 @@ function plural(count: number, one: string, many: string): string {
 export class HomeComponent implements OnInit {
   private readonly itemService = inject(ItemService);
   private readonly itemActions = inject(ItemActionsService);
+  private readonly medicationBoxActions = inject(MedicationBoxActionsService);
   private readonly settingsService = inject(SettingsService);
   private readonly syncService = inject(SyncService);
   private readonly warehouseService = inject(WarehouseService);
@@ -670,6 +673,10 @@ export class HomeComponent implements OnInit {
 
   async adjustStock(item: Item, delta: 1 | -1): Promise<void> {
     if (!this.selectedWarehouseId) return;
+    if (item.box_kind === 'medication') {
+      if (await this.medicationBoxActions.adjustStock(this.selectedWarehouseId, item, delta)) this.reload();
+      return;
+    }
     const updated = await this.itemActions.adjustStock(this.selectedWarehouseId, item, delta);
     if (updated) this.upsertItem(updated);
   }
@@ -678,11 +685,17 @@ export class HomeComponent implements OnInit {
   async moveItems(items: Item[]): Promise<boolean> {
     const warehouseId = this.selectedWarehouseId;
     if (!warehouseId || items.length === 0) return false;
+    const kinds = new Set(items.map((item) => item.box_kind));
+    if (kinds.size > 1) {
+      this.notificationService.error('Selecciona artículos del mismo tipo para moverlos juntos.');
+      return false;
+    }
     const boxIds = new Set(items.map((item) => item.box_id));
     const target = await this.boxPicker.pick({
       boxes: this.boxes(),
       title: items.length === 1 ? `Mover ${items[0].name}` : `Mover ${items.length} artículos`,
       currentBoxId: boxIds.size === 1 ? items[0].box_id : null,
+      boxKind: items[0].box_kind
     });
     if (!target) return false;
     this.batchBusy.set(true);

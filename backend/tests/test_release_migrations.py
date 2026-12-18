@@ -158,6 +158,9 @@ def test_item_search_migration_backfills_and_invalidates_legacy_write(
             text("SELECT search_document FROM items WHERE id = 'item-1'")
         ).scalar_one()
         assert document == "cafe n\u0303andu vitrina vasija decoracion estante 4"
+        assert connection.execute(
+            text("SELECT kind FROM boxes WHERE id = 'box-1'")
+        ).scalar_one() == "normal"
 
         connection.execute(
             text("UPDATE items SET description = 'Cambio heredado' WHERE id = 'item-1'")
@@ -259,7 +262,7 @@ def test_item_tombstone_migration_enforces_warehouse_item_pair_and_downgrades(
         assert columns == {"warehouse_id", "item_id", "purged_at"}
 
     engine.dispose()
-    assert_succeeded(run_alembic(migration_checkout, migration_database, "downgrade", "-1"))
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "downgrade", "20261216_0016"))
     engine = create_engine(migration_database)
     try:
         with engine.connect() as connection:

@@ -19,6 +19,8 @@ export interface Item {
   updated_at: string;
   deleted_at: string | null;
   stock: number;
+  box_kind: 'normal' | 'medication';
+  next_expiry: string | null;
   is_favorite: boolean;
   box_path: string[];
   box_is_inbound: boolean;
@@ -103,6 +105,12 @@ export class ItemService {
       physical_location?: string | null;
       tags?: string[];
       aliases?: string[];
+      medication_box?: {
+        expiry_month: number;
+        expiry_year: number;
+        content_level: 'mucho' | 'poco';
+        command_id: string;
+      };
     }
   ): Observable<Item> {
     return this.http.post<Item>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/items`, payload);

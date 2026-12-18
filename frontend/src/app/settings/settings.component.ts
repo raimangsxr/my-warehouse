@@ -19,11 +19,12 @@ import { MwButtonDirective } from '../ui/button.directive';
 import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { MwTone } from '../ui/status-badge.component';
 
-export type SettingsSection = 'correo' | 'ia' | 'sync' | 'copias';
+export type SettingsSection = 'correo' | 'ia' | 'medicamentos' | 'sync' | 'copias';
 
 const SECTIONS: ReadonlyArray<{ id: SettingsSection; label: string }> = [
   { id: 'correo', label: 'Correo' },
   { id: 'ia', label: 'IA' },
+  { id: 'medicamentos', label: 'Avisos de medicamentos' },
   { id: 'sync', label: 'Sincronización' },
   { id: 'copias', label: 'Copias' },
 ];
@@ -53,7 +54,7 @@ function sectionFromHash(hash: string): SettingsSection {
     <div class="cfg">
       <header class="cfg__header">
         <h1 class="cfg__title">Configuración</h1>
-        <p class="cfg__subtitle">Correo, IA, sincronización y copias del almacén activo.</p>
+        <p class="cfg__subtitle">Correo, IA, avisos de medicamentos, sincronización y copias del almacén activo.</p>
       </header>
 
       <nav class="cfg__tabs" role="tablist" aria-label="Secciones de configuración">
@@ -267,6 +268,57 @@ function sectionFromHash(hash: string): SettingsSection {
         </section>
       }
 
+      @if (section === 'medicamentos') {
+        <section class="cfg__panel" id="cfg-panel-medicamentos" role="tabpanel" aria-labelledby="cfg-tab-medicamentos">
+          @if (medicationExpiryLoading) {
+            <mat-progress-bar mode="indeterminate" />
+          }
+          <div class="cfg__intro">
+            <h2 class="cfg__panel-title">Avisos de medicamentos</h2>
+            <p class="cfg__panel-text">Resumen mensual de cajas disponibles que caducan este mes, el siguiente o ya han caducado.</p>
+          </div>
+
+          @if (!medicationExpirySmtpConfigured) {
+            <p class="cfg__warning" role="status">
+              Los avisos requieren configurar SMTP para este almacén.
+              <button type="button" mwButton="ghost" size="sm" (click)="selectSection('correo')">Configurar correo</button>
+            </p>
+          }
+
+          <form [formGroup]="medicationExpiryForm" (ngSubmit)="saveMedicationExpiry()" class="cfg__form">
+            <div class="cfg__grid">
+              <mat-form-field>
+                <mat-label>Día del mes</mat-label>
+                <input matInput type="number" min="1" max="28" formControlName="dayOfMonth" />
+                <mat-hint>Entre 1 y 28.</mat-hint>
+                @if (medicationExpiryForm.controls.dayOfMonth.invalid && medicationExpiryForm.controls.dayOfMonth.touched) {
+                  <mat-error>El día debe estar entre 1 y 28.</mat-error>
+                }
+              </mat-form-field>
+              <mat-form-field>
+                <mat-label>Hora local</mat-label>
+                <input matInput type="number" min="0" max="23" formControlName="hourOfDay" />
+                <mat-hint>Hora completa, entre 0 y 23.</mat-hint>
+                @if (medicationExpiryForm.controls.hourOfDay.invalid && medicationExpiryForm.controls.hourOfDay.touched) {
+                  <mat-error>La hora debe estar entre 0 y 23.</mat-error>
+                }
+              </mat-form-field>
+            </div>
+            <p class="cfg__panel-text">Zona horaria: Europe/Madrid.</p>
+            <div class="cfg__actions">
+              <button type="submit" mwButton="primary" [loading]="medicationExpiryLoading" [disabled]="medicationExpiryLoading || medicationExpiryForm.invalid">Guardar horario</button>
+            </div>
+          </form>
+
+          @if (medicationExpiryError) {
+            <p class="cfg__error" role="alert">{{ medicationExpiryError }}</p>
+          }
+          @if (medicationExpiryMessage) {
+            <p class="cfg__message" role="status">{{ medicationExpiryMessage }}</p>
+          }
+        </section>
+      }
+
       @if (section === 'copias') {
         <section class="cfg__panel" id="cfg-panel-copias" role="tabpanel" aria-labelledby="cfg-tab-copias">
           <div class="cfg__intro">
@@ -307,7 +359,7 @@ function sectionFromHash(hash: string): SettingsSection {
       }
       .cfg__title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-2xl); line-height: var(--mw-line-height-tight); }
       .cfg__subtitle { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); }
-      .cfg__tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--mw-space-2); }
+      .cfg__tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--mw-space-2); }
       .cfg__tab {
         display: grid; gap: 2px; min-width: 0; padding: var(--mw-space-3); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg);
         background: var(--mw-color-surface); color: var(--mw-color-ink); text-decoration: none;
@@ -355,6 +407,7 @@ function sectionFromHash(hash: string): SettingsSection {
       .cfg__file-input { max-width: 100%; font: inherit; font-size: var(--mw-font-size-sm); }
       .cfg__error { margin: 0; color: var(--mw-color-danger); }
       .cfg__message { margin: 0; color: var(--mw-color-success); }
+      .cfg__warning { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mw-space-2); margin: 0; padding: var(--mw-space-3); border-radius: var(--mw-radius-md); background: var(--mw-color-warning-tint); color: var(--mw-color-ink); }
       @media (max-width: 719.98px) {
         .cfg { gap: var(--mw-space-4); padding: var(--mw-space-4) var(--mw-space-4) var(--mw-space-8); }
         .cfg__tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -402,6 +455,13 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
   syncConflictsCount = 0;
   syncLastSeq = 0;
 
+  medicationExpiryLoading = false;
+  medicationExpiryError = '';
+  medicationExpiryMessage = '';
+  medicationExpirySmtpConfigured = false;
+  medicationExpiryDay = 1;
+  medicationExpiryHour = 2;
+
   transferMessage = '';
   transferError = '';
 
@@ -424,6 +484,11 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
     intakeParallelism: [4, [Validators.required, Validators.min(1), Validators.max(8)]],
     autoTagsEnabled: true,
     autoAliasEnabled: true
+  });
+
+  readonly medicationExpiryForm = this.fb.nonNullable.group({
+    dayOfMonth: [1, [Validators.required, Validators.min(1), Validators.max(28)]],
+    hourOfDay: [2, [Validators.required, Validators.min(0), Validators.max(23)]]
   });
 
   constructor(
@@ -479,6 +544,10 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
         return this.smtpConfigured ? { tone: 'success', label: 'Configurado' } : { tone: 'warning', label: 'Sin configurar' };
       case 'ia':
         return this.llmHasApiKey ? { tone: 'success', label: 'Configurada' } : { tone: 'warning', label: 'Falta la clave' };
+      case 'medicamentos':
+        return this.medicationExpirySmtpConfigured
+          ? { tone: 'success', label: `Día ${this.medicationExpiryDay} · ${String(this.medicationExpiryHour).padStart(2, '0')}:00` }
+          : { tone: 'warning', label: 'SMTP pendiente' };
       case 'sync':
         if (!this.syncOnline) return { tone: 'warning', label: 'Sin conexión' };
         if (this.syncConflictsCount) return { tone: 'danger', label: this.syncConflictsCount === 1 ? '1 conflicto' : `${this.syncConflictsCount} conflictos` };
@@ -527,6 +596,11 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
           this.notificationService.success(this.smtpMessage);
           this.smtpPasswordMasked = res.password_masked;
           this.smtpConfigured = !!(res.host && res.from_address);
+          this.medicationExpirySmtpConfigured = !!(
+            res.host?.trim() &&
+            res.from_address?.trim() &&
+            (!res.username || res.has_password)
+          );
           this.smtpForm.patchValue({ password: '' });
         },
         error: () => {
@@ -591,6 +665,36 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
           this.llmLoading = false;
           this.llmError = 'No se pudo guardar la IA.';
           this.notificationService.error(this.llmError);
+        }
+      });
+  }
+
+  saveMedicationExpiry(): void {
+    if (!this.selectedWarehouseId || this.medicationExpiryLoading || this.medicationExpiryForm.invalid) {
+      return;
+    }
+    this.medicationExpiryLoading = true;
+    this.medicationExpiryError = '';
+    this.medicationExpiryMessage = '';
+    const raw = this.medicationExpiryForm.getRawValue();
+    this.settingsService
+      .updateMedicationExpirySettings(this.selectedWarehouseId, {
+        day_of_month: Number(raw.dayOfMonth),
+        hour_of_day: Number(raw.hourOfDay)
+      })
+      .subscribe({
+        next: (res) => {
+          this.medicationExpiryLoading = false;
+          this.medicationExpiryMessage = 'Horario guardado.';
+          this.notificationService.success(this.medicationExpiryMessage);
+          this.medicationExpiryDay = res.day_of_month;
+          this.medicationExpiryHour = res.hour_of_day;
+          this.medicationExpirySmtpConfigured = res.smtp_configured;
+        },
+        error: () => {
+          this.medicationExpiryLoading = false;
+          this.medicationExpiryError = 'No se pudo guardar el horario de avisos.';
+          this.notificationService.error(this.medicationExpiryError);
         }
       });
   }
@@ -709,7 +813,7 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
       }
       this.transferService.importWarehouse(this.selectedWarehouseId, parsed).subscribe({
         next: (res) => {
-          this.transferMessage = `Importado: ${res.boxes_upserted} cajas, ${res.items_upserted} artículos y ${res.stock_movements_upserted} movimientos.`;
+          this.transferMessage = `Importado: ${res.boxes_upserted} cajas, ${res.items_upserted} artículos, ${res.medication_boxes_upserted} cajas físicas y ${res.stock_movements_upserted} movimientos.`;
           this.notificationService.success('Importación completada correctamente.');
         },
         error: () => {
@@ -768,6 +872,20 @@ export class SettingsComponent implements OnInit, AfterViewInit, OnDestroy {
         });
         this.llmModelPriority = this.normalizeModelPriority(llm.model_priority);
         this.llmHasApiKey = llm.has_api_key;
+      }
+    });
+    this.settingsService.getMedicationExpirySettings(this.selectedWarehouseId).subscribe({
+      next: (settings) => {
+        this.medicationExpiryForm.patchValue({
+          dayOfMonth: settings.day_of_month,
+          hourOfDay: settings.hour_of_day
+        });
+        this.medicationExpiryDay = settings.day_of_month;
+        this.medicationExpiryHour = settings.hour_of_day;
+        this.medicationExpirySmtpConfigured = settings.smtp_configured;
+      },
+      error: () => {
+        this.medicationExpiryError = 'No se pudo cargar la configuración de avisos.';
       }
     });
   }

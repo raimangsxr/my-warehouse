@@ -69,6 +69,7 @@ ACTIVITY_EVENT_GROUPS: dict[ActivityEventGroup, tuple[str, ...]] = {
         "warehouse.created",
         "settings.smtp.updated",
         "settings.llm.updated",
+        "settings.medication_expiry.updated",
         "member.role_changed",
         "member.removed",
         "invite.created",
@@ -131,10 +132,13 @@ def resolve_activity_labels(
     if include_emails:
         load("invite", WarehouseInvite, lambda row: row.invitee_email)
     # Warehouse-level events (the warehouse and its settings) all point at this warehouse.
-    if any(ids_by_type.get(kind) for kind in ("warehouse", "smtp_setting", "llm_setting")):
+    if any(
+        ids_by_type.get(kind)
+        for kind in ("warehouse", "smtp_setting", "llm_setting", "medication_expiry_setting")
+    ):
         warehouse = db.get(Warehouse, warehouse_id)
         if warehouse is not None:
-            for kind in ("warehouse", "smtp_setting", "llm_setting"):
+            for kind in ("warehouse", "smtp_setting", "llm_setting", "medication_expiry_setting"):
                 if warehouse_id in ids_by_type.get(kind, set()):
                     names[(kind, warehouse_id)] = warehouse.name
     for user_id in ids_by_type.get("membership", set()):

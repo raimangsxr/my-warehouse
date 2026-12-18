@@ -16,7 +16,7 @@ const base = `${environment.apiBaseUrl}/warehouses/wh-test`;
 function node(id: string, name: string, parent: string | null, level: number, deletedAt: string | null): BoxTreeNode {
   const box: Box = {
     id, warehouse_id: 'wh-test', parent_box_id: parent, name, description: null, physical_location: null, short_code: id,
-    qr_token: id, is_inbound: false, version: 1, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: deletedAt,
+    qr_token: id, is_inbound: false, kind: 'normal', version: 1, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: deletedAt,
   };
   return { box, level, total_items_recursive: 0, total_boxes_recursive: 0 };
 }

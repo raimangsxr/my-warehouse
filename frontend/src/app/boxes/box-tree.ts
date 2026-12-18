@@ -92,6 +92,7 @@ interface TreeRow {
               class="tree__row"
               [attr.data-level]="row.depth + 1"
               [class.tree__row--on]="row.node.box.id === selectedId()"
+              [class.tree__row--medication]="row.node.box.kind === 'medication'"
               [style.--tree-depth]="row.depth"
             >
               @if (row.expandable) {
@@ -113,7 +114,7 @@ interface TreeRow {
                 [attr.aria-current]="row.node.box.id === selectedId() ? 'page' : null"
                 [attr.title]="row.node.path_label"
               >
-                <mat-icon class="tree__icon" aria-hidden="true">inventory_2</mat-icon>
+                <mat-icon class="tree__icon" aria-hidden="true">{{ row.node.box.kind === 'medication' ? 'medication' : 'inventory_2' }}</mat-icon>
                 <span class="tree__name">
                   <span class="tree__name-text">{{ row.node.box.name }}</span>
                   @if (query()) {
@@ -123,6 +124,9 @@ interface TreeRow {
                 @if (row.node.box.is_inbound) {
                   <span class="tree__inbound">Entrada</span>
                 }
+                <span class="tree__kind" [class.tree__kind--medication]="row.node.box.kind === 'medication'">
+                  {{ row.node.box.kind === 'medication' ? 'Medicamentos' : 'Normal' }}
+                </span>
                 <span class="tree__code">{{ row.node.box.short_code }}</span>
                 <span class="tree__count" [attr.aria-label]="row.node.total_items_recursive + ' artículos'">{{ row.node.total_items_recursive }}</span>
               </a>
@@ -180,6 +184,11 @@ interface TreeRow {
         flex: none; padding: 1px var(--mw-space-2); border-radius: var(--mw-radius-pill); background: var(--mw-color-warning-tint);
         color: var(--mw-color-warning); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-semibold);
       }
+      .tree__kind {
+        flex: none; padding: 1px var(--mw-space-2); border-radius: var(--mw-radius-pill); background: var(--mw-color-surface-muted);
+        color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-medium);
+      }
+      .tree__kind--medication { background: var(--mw-color-info-tint); color: var(--mw-color-info); }
       .tree__code { flex: none; color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); font-variant-numeric: tabular-nums; }
       .tree__count {
         flex: none; min-width: 22px; padding: 1px var(--mw-space-1); border-radius: var(--mw-radius-pill); background: var(--mw-color-surface-muted);

@@ -22,6 +22,14 @@ export interface SMTPSettings {
   password_masked: string | null;
 }
 
+export interface MedicationExpirySettings {
+  warehouse_id: string;
+  day_of_month: number;
+  hour_of_day: number;
+  smtp_configured: boolean;
+  updated_by: string | null;
+}
+
 export interface LLMSettings {
   warehouse_id: string;
   provider: string;
@@ -72,6 +80,23 @@ export class SettingsService {
     return this.http.post<{ message: string }>(
       `${environment.apiBaseUrl}/settings/smtp/test`,
       { to_email: toEmail },
+      { params }
+    );
+  }
+
+  getMedicationExpirySettings(warehouseId: string): Observable<MedicationExpirySettings> {
+    const params = new HttpParams().set('warehouse_id', warehouseId);
+    return this.http.get<MedicationExpirySettings>(`${environment.apiBaseUrl}/settings/medication-expiry`, { params });
+  }
+
+  updateMedicationExpirySettings(
+    warehouseId: string,
+    payload: { day_of_month: number; hour_of_day: number }
+  ): Observable<MedicationExpirySettings> {
+    const params = new HttpParams().set('warehouse_id', warehouseId);
+    return this.http.put<MedicationExpirySettings>(
+      `${environment.apiBaseUrl}/settings/medication-expiry`,
+      payload,
       { params }
     );
   }

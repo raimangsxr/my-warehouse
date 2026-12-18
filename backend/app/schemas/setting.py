@@ -33,6 +33,19 @@ class SMTPTestRequest(BaseModel):
     to_email: EmailStr
 
 
+class MedicationExpirySettingsResponse(BaseModel):
+    warehouse_id: str
+    day_of_month: int = Field(ge=1, le=28)
+    hour_of_day: int = Field(ge=0, le=23)
+    smtp_configured: bool
+    updated_by: str | None = None
+
+
+class MedicationExpirySettingsUpdateRequest(BaseModel):
+    day_of_month: int = Field(ge=1, le=28)
+    hour_of_day: int = Field(ge=0, le=23)
+
+
 class LLMSettingsResponse(BaseModel):
     warehouse_id: str
     provider: str

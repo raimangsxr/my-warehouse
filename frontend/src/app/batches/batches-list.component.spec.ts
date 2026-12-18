@@ -15,6 +15,8 @@ const API = `${environment.apiBaseUrl}/warehouses/wh-test`;
 const TREE: BoxTreeNode[] = [
   { box: testBox({ id: 'garaje', name: 'Garaje' }), level: 0, total_items_recursive: 0, total_boxes_recursive: 1 },
   { box: testBox({ id: 'herr', name: 'Herramientas', parent_box_id: 'garaje' }), level: 1, total_items_recursive: 0, total_boxes_recursive: 0 },
+  { box: testBox({ id: 'med-root', name: 'Botiquín', kind: 'medication' }), level: 0, total_items_recursive: 0, total_boxes_recursive: 1 },
+  { box: testBox({ id: 'med-shelf', name: 'Medicamentos', parent_box_id: 'med-root', kind: 'medication' }), level: 1, total_items_recursive: 0, total_boxes_recursive: 0 },
 ];
 
 describe('BatchesListComponent', () => {
@@ -71,6 +73,22 @@ describe('BatchesListComponent', () => {
     expect(create.request.body).toEqual({ target_box_id: 'herr', name: null });
     create.flush({ batch: testIntakeBatch({ id: 'nuevo' }), drafts: [] });
     expect(router.navigate).toHaveBeenCalledWith(['/app/batches', 'nuevo']);
+  });
+
+  it('excludes medication boxes and refuses a locked medication destination', async () => {
+    const fixture = await setup({ boxId: 'med-root', lockBox: '1' });
+    const component = fixture.componentInstance;
+    const el = fixture.nativeElement as HTMLElement;
+    const select = el.querySelector('select') as HTMLSelectElement;
+
+    expect(component.boxes().map((box) => box.id)).toEqual(['garaje', 'herr']);
+    expect(component.targetBoxId()).toBeNull();
+    expect(select.disabled).toBe(true);
+    expect((el.querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(el.textContent).toContain('No se pueden crear lotes en una caja de medicamentos.');
+
+    component.createBatch();
+    httpMock.expectNone(`${API}/intake/batches`);
   });
 
   it('cannot delete a batch while it is processing, and confirms otherwise', async () => {

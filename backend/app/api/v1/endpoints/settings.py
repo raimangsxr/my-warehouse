@@ -9,14 +9,18 @@ from app.core.llm import DEFAULT_GEMINI_MODEL_PRIORITY, normalize_model_priority
 from app.db.session import get_db
 from app.models.item import Item
 from app.models.llm_setting import LLMSetting
+from app.models.medication_expiry_setting import MedicationExpirySetting
 from app.models.smtp_setting import SMTPSetting
 from app.models.user import User
+from app.models.warehouse import Warehouse
 from app.schemas.common import MessageResponse
 from app.schemas.setting import (
     LLMReprocessRequest,
     LLMReprocessResponse,
     LLMSettingsResponse,
     LLMSettingsUpdateRequest,
+    MedicationExpirySettingsResponse,
+    MedicationExpirySettingsUpdateRequest,
     SMTPSettingsResponse,
     SMTPSettingsUpdateRequest,
     SMTPTestRequest,
@@ -28,6 +32,65 @@ from app.services.smtp_mailer import SMTPConfigurationError, SMTPDeliveryError, 
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 logger = logging.getLogger(__name__)
+
+
+def _medication_expiry_settings_response(
+    db: Session, warehouse_id: str, setting: MedicationExpirySetting | None
+) -> MedicationExpirySettingsResponse:
+    smtp = db.scalar(select(SMTPSetting).where(SMTPSetting.warehouse_id == warehouse_id))
+    smtp_configured = bool(
+        smtp
+        and smtp.host.strip()
+        and smtp.from_address.strip()
+        and (not smtp.username or smtp.password_encrypted)
+    )
+    return MedicationExpirySettingsResponse(
+        warehouse_id=warehouse_id,
+        day_of_month=setting.day_of_month if setting else 1,
+        hour_of_day=setting.hour_of_day if setting else 2,
+        smtp_configured=smtp_configured,
+        updated_by=setting.updated_by if setting else None,
+    )
+
+
+@router.get("/medication-expiry", response_model=MedicationExpirySettingsResponse)
+def get_medication_expiry_settings(
+    warehouse_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MedicationExpirySettingsResponse:
+    require_warehouse_administrator(warehouse_id, current_user=current_user, db=db)
+    setting = db.get(MedicationExpirySetting, warehouse_id)
+    return _medication_expiry_settings_response(db, warehouse_id, setting)
+
+
+@router.put("/medication-expiry", response_model=MedicationExpirySettingsResponse)
+def update_medication_expiry_settings(
+    warehouse_id: str,
+    payload: MedicationExpirySettingsUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MedicationExpirySettingsResponse:
+    require_warehouse_administrator(warehouse_id, current_user=current_user, db=db)
+    db.scalar(select(Warehouse).where(Warehouse.id == warehouse_id).with_for_update())
+    setting = db.get(MedicationExpirySetting, warehouse_id)
+    if setting is None:
+        setting = MedicationExpirySetting(warehouse_id=warehouse_id)
+        db.add(setting)
+    setting.day_of_month = payload.day_of_month
+    setting.hour_of_day = payload.hour_of_day
+    setting.updated_by = current_user.id
+    record_activity(
+        db,
+        warehouse_id=warehouse_id,
+        actor_user_id=current_user.id,
+        event_type="settings.medication_expiry.updated",
+        entity_type="medication_expiry_setting",
+        entity_id=warehouse_id,
+        metadata={"day_of_month": payload.day_of_month, "hour_of_day": payload.hour_of_day},
+    )
+    db.commit()
+    return _medication_expiry_settings_response(db, warehouse_id, setting)
 
 SMTP_DELIVERY_DETAILS = {
     "authentication": "El servidor SMTP rechazó las credenciales.",

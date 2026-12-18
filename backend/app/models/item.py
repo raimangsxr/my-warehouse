@@ -26,6 +26,9 @@ class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     box = relationship("Box", back_populates="items")
     favorites = relationship("ItemFavorite", back_populates="item", cascade="all, delete-orphan")
     stock_movements = relationship("StockMovement", back_populates="item", cascade="all, delete-orphan")
+    medication_boxes = relationship(
+        "MedicationBox", back_populates="item", cascade="all, delete-orphan"
+    )
 
 
 @event.listens_for(Item, "before_insert")

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -8,9 +9,12 @@ class BoxCreateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
     physical_location: str | None = Field(default=None, max_length=255)
+    kind: Literal["normal", "medication"] = "normal"
 
 
 class BoxUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
     physical_location: str | None = Field(default=None, max_length=255)
@@ -36,6 +40,7 @@ class BoxResponse(BaseModel):
     short_code: str
     qr_token: str
     is_inbound: bool
+    kind: Literal["normal", "medication"]
     version: int
     created_at: datetime
     updated_at: datetime
@@ -64,6 +69,8 @@ class BoxItemResponse(BaseModel):
     updated_at: datetime
     deleted_at: datetime | None
     stock: int
+    box_kind: Literal["normal", "medication"]
+    next_expiry: str | None
     is_favorite: bool
     box_path: list[str]
     box_path_ids: list[str]
@@ -75,3 +82,4 @@ class BoxByQrResponse(BaseModel):
     warehouse_id: str
     short_code: str
     name: str
+    kind: Literal["normal", "medication"]

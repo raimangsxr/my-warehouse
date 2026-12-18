@@ -2,12 +2,13 @@ import { ChangeDetectionStrategy, Component, Injectable, computed, inject, signa
 import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Observable, firstValueFrom, map } from 'rxjs';
 
-import { BoxService } from '../services/box.service';
+import { BoxService, type BoxKind } from '../services/box.service';
 import { MwButtonDirective } from '../ui/button.directive';
 
 /** A box as the move pickers list it: its level and its full path. */
 export interface BoxOption {
   id: string;
+  kind: BoxKind;
   level: number;
   path_label: string;
   /** Ids from the root box down to this box, for navigable breadcrumbs. */
@@ -20,6 +21,8 @@ export interface BoxPickerOptions {
   title: string;
   /** The box the items are in now, shown as such and not selectable. */
   currentBoxId?: string | null;
+  /** Restricts destinations when moving items of one box kind. */
+  boxKind?: BoxKind;
   confirmLabel?: string;
 }
 
@@ -108,7 +111,10 @@ export class MwBoxPickerDialogComponent {
   readonly selected = signal<string | null>(null);
   readonly visible = computed(() => {
     const query = normalize(this.query().trim());
-    return query ? this.data.boxes.filter((box) => normalize(box.path_label).includes(query)) : this.data.boxes;
+    const compatible = this.data.boxKind
+      ? this.data.boxes.filter((box) => box.kind === this.data.boxKind)
+      : this.data.boxes;
+    return query ? compatible.filter((box) => normalize(box.path_label).includes(query)) : compatible;
   });
 
   /** The chosen box, only while it is still visible under the search. */
@@ -144,7 +150,13 @@ export class BoxPickerService {
           pathByLevel.length = node.level + 1;
           idsByLevel[node.level] = node.box.id;
           idsByLevel.length = node.level + 1;
-          return { id: node.box.id, level: node.level, path_label: pathByLevel.join(' > '), path_ids: [...idsByLevel] };
+          return {
+            id: node.box.id,
+            kind: node.box.kind,
+            level: node.level,
+            path_label: pathByLevel.join(' > '),
+            path_ids: [...idsByLevel]
+          };
         });
       }),
     );

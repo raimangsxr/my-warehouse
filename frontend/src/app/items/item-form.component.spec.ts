@@ -23,7 +23,11 @@ describe('ItemFormComponent', () => {
     httpMock?.verify();
   });
 
-  async function createForm(routeParams: Record<string, string> = {}, queryParams: Record<string, string> = {}) {
+  async function createForm(
+    routeParams: Record<string, string> = {},
+    queryParams: Record<string, string> = {},
+    boxes: BoxTreeNode[] = []
+  ) {
     await TestBed.configureTestingModule({
       imports: [ItemFormComponent],
       providers: [
@@ -38,7 +42,7 @@ describe('ItemFormComponent', () => {
     router = TestBed.inject(Router);
     vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     fixture.detectChanges();
-    httpMock.expectOne((request) => request.url.includes('/boxes/tree')).flush([]);
+    httpMock.expectOne((request) => request.url.includes('/boxes/tree')).flush(boxes);
     return fixture;
   }
 
@@ -56,6 +60,33 @@ describe('ItemFormComponent', () => {
     expect(component.primaryActionLabel).toBe('Crear caja');
   });
 
+  it('creates a medication shelf inside a medication box', async () => {
+    const parent = boxNode('med-root', 'Botiquín', 'medication');
+    const fixture = await createForm({}, { type: 'box', boxId: 'med-root' }, [parent]);
+    const component = fixture.componentInstance;
+    expect(component.boxKind).toBe('medication');
+    expect(component.isMedicationBoxParent).toBe(true);
+
+    component.form.setValue({
+      name: 'Estante',
+      boxId: 'med-root',
+      description: '',
+      physicalLocation: '',
+      photoUrl: '',
+      tags: [],
+      aliases: []
+    });
+    component.save();
+
+    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/boxes`);
+    expect(req.request.body).toMatchObject({
+      parent_box_id: 'med-root',
+      name: 'Estante',
+      kind: 'medication'
+    });
+    req.flush({ id: 'shelf-1', kind: 'medication' });
+  });
+
   it('builds box path label from cached map', async () => {
     const fixture = await createForm();
     const component = fixture.componentInstance;
@@ -70,6 +101,7 @@ describe('ItemFormComponent', () => {
         short_code: 'R1',
         qr_token: 'qr',
         is_inbound: false,
+        kind: 'normal',
         version: 1,
         created_at: '',
         updated_at: '',
@@ -108,10 +140,41 @@ describe('ItemFormComponent', () => {
       name: 'New hammer',
       tags: ['tools']
     });
+    expect(req.request.body.medication_box).toBeUndefined();
     req.flush(testItem({ id: 'item-new', name: 'New hammer' }));
 
     expect(notificationService.success).toHaveBeenCalledWith('Artículo creado correctamente.');
     expect(router.navigateByUrl).toHaveBeenCalledWith('/app/home');
+  });
+
+  it('requires and submits the first physical box when creating a medication item', async () => {
+    const fixture = await createForm({}, {}, [boxNode('med-root', 'Botiquín', 'medication')]);
+    const component = fixture.componentInstance;
+    component.form.patchValue({ name: 'Analgésico', boxId: 'med-root' });
+    fixture.detectChanges();
+
+    expect(component.requiresInitialMedicationBox).toBe(true);
+    expect(component.canSave).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Primera caja física');
+    component.save();
+    httpMock.expectNone(`${environment.apiBaseUrl}/warehouses/wh-test/items`);
+
+    component.medicationBoxForm.setValue({ expiryMonth: 9, expiryYear: 2028, contentLevel: 'poco' });
+    expect(component.canSave).toBe(true);
+    component.save();
+
+    const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items`);
+    expect(req.request.body).toMatchObject({
+      box_id: 'med-root',
+      name: 'Analgésico',
+      medication_box: {
+        expiry_month: 9,
+        expiry_year: 2028,
+        content_level: 'poco'
+      }
+    });
+    expect(req.request.body.medication_box.command_id).toMatch(/^[0-9a-f-]{36}$/i);
+    req.flush(testItem({ id: 'med-item', name: 'Analgésico', box_id: 'med-root', box_kind: 'medication', stock: 1 }));
   });
 
   it('loads item in edit mode from route id', async () => {
@@ -139,6 +202,20 @@ describe('ItemFormComponent', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('button')].map((button) => (button as HTMLButtonElement).textContent?.trim());
     expect(labels).toContain('Borrar');
     expect(labels).not.toContain('Restaurar');
+  });
+
+  it('only offers same-kind boxes when editing a medication item', async () => {
+    const fixture = await createForm(
+      { id: 'item-med' },
+      {},
+      [boxNode('normal', 'Garaje'), boxNode('med-root', 'Botiquín', 'medication'), boxNode('med-shelf', 'Estante', 'medication')]
+    );
+    httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items/item-med`).flush(
+      testItem({ id: 'item-med', box_id: 'med-shelf', box_kind: 'medication' })
+    );
+
+    expect(fixture.componentInstance.selectableBoxes.map((node) => node.box.id)).toEqual(['med-root', 'med-shelf']);
+    expect(fixture.componentInstance.requiresInitialMedicationBox).toBe(false);
   });
 
   it('leaves the box empty by default and blocks saving until one is chosen', async () => {
@@ -250,7 +327,7 @@ describe('ItemFormComponent', () => {
   });
 });
 
-function boxNode(id: string, name: string): BoxTreeNode {
+function boxNode(id: string, name: string, kind: 'normal' | 'medication' = 'normal'): BoxTreeNode {
   return {
     box: {
       id,
@@ -262,6 +339,7 @@ function boxNode(id: string, name: string): BoxTreeNode {
       short_code: id.toUpperCase(),
       qr_token: `qr-${id}`,
       is_inbound: false,
+      kind,
       version: 1,
       created_at: '',
       updated_at: '',

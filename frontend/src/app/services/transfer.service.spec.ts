@@ -24,12 +24,13 @@ describe('TransferService', () => {
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/export`);
     expect(req.request.method).toBe('GET');
     req.flush({
-      schema_version: 1,
+      schema_version: 2,
       exported_at: '2026-01-01',
       warehouse: { id: 'wh-1', name: 'Main' },
       boxes: [],
       items: [],
-      stock_movements: []
+      stock_movements: [],
+      medication_boxes: []
     });
   });
 
@@ -50,6 +51,12 @@ describe('TransferService', () => {
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-1/import`);
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual(payload);
-    req.flush({ message: 'ok', boxes_upserted: 0, items_upserted: 0, stock_movements_upserted: 0 });
+    req.flush({
+      message: 'ok',
+      boxes_upserted: 0,
+      items_upserted: 0,
+      stock_movements_upserted: 0,
+      medication_boxes_upserted: 0
+    });
   });
 });

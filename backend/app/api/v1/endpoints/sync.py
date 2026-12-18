@@ -64,6 +64,56 @@ def _get_box(db: Session, warehouse_id: str, box_id: str, include_deleted: bool 
     return box
 
 
+def _validate_box_move_kind(
+    db: Session,
+    warehouse_id: str,
+    box: Box,
+    new_parent_box_id: str | None,
+) -> None:
+    if new_parent_box_id is not None and not isinstance(new_parent_box_id, str):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid parent box id")
+    active_boxes = db.scalars(
+        select(Box).where(Box.warehouse_id == warehouse_id, Box.deleted_at.is_(None))
+    ).all()
+    boxes_by_id = {node.id: node for node in active_boxes}
+    boxes_by_id.setdefault(box.id, box)
+    children: dict[str, list[str]] = {}
+    for node in active_boxes:
+        if node.parent_box_id:
+            children.setdefault(node.parent_box_id, []).append(node.id)
+
+    subtree_ids: set[str] = set()
+    pending = [box.id]
+    while pending:
+        node_id = pending.pop()
+        if node_id in subtree_ids:
+            continue
+        subtree_ids.add(node_id)
+        pending.extend(children.get(node_id, []))
+
+    if new_parent_box_id in subtree_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot move box into a descendant")
+
+    parent = _get_box(db, warehouse_id, new_parent_box_id) if new_parent_box_id else None
+    if parent is not None and parent.kind == "medication" and any(
+        boxes_by_id[node_id].kind != "medication" for node_id in subtree_ids
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Medication boxes can only contain medication boxes",
+        )
+    for parent_id in subtree_ids:
+        if boxes_by_id[parent_id].kind == "medication" and any(
+            boxes_by_id[child_id].kind != "medication"
+            for child_id in children.get(parent_id, [])
+            if child_id in subtree_ids
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication boxes can only contain medication boxes",
+            )
+
+
 def _get_item(db: Session, warehouse_id: str, item_id: str, include_deleted: bool = False) -> Item:
     query = select(Item).where(Item.id == item_id, Item.warehouse_id == warehouse_id)
     if not include_deleted:
@@ -187,10 +237,27 @@ def _apply_sync_command(
 
     if command_type == "box.create":
         parent_box_id = payload.get("parent_box_id")
-        if parent_box_id:
-            _get_box(db, warehouse_id, parent_box_id)
+        box_kind = payload.get("kind", "normal")
+        if not isinstance(box_kind, str) or box_kind not in {"normal", "medication"}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported box kind")
+        if parent_box_id is not None and not isinstance(parent_box_id, str):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid parent box id")
+        parent_box = _get_box(db, warehouse_id, parent_box_id) if parent_box_id else None
+        if parent_box is not None and parent_box.kind == "medication" and box_kind != "medication":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication boxes can only contain medication boxes",
+            )
         box_id = entity_id or payload.get("id") or str(uuid.uuid4())
-        is_inbound = bool(payload.get("is_inbound", False))
+        raw_is_inbound = payload.get("is_inbound", False)
+        if not isinstance(raw_is_inbound, bool):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid inbound box flag")
+        is_inbound = raw_is_inbound
+        if is_inbound and box_kind != "normal":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The inbound box must be normal",
+            )
         if is_inbound:
             existing_inbound = db.scalar(
                 select(Box.id).where(
@@ -208,6 +275,7 @@ def _apply_sync_command(
                 id=box_id,
                 warehouse_id=warehouse_id,
                 parent_box_id=parent_box_id,
+                kind=box_kind,
                 name=(payload.get("name") or "Caja Sync").strip(),
                 description=payload.get("description"),
                 physical_location=payload.get("physical_location"),
@@ -220,6 +288,8 @@ def _apply_sync_command(
             db.flush()
         else:
             box = existing
+            if box.kind != box_kind or box.parent_box_id != parent_box_id:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Box command does not match stored box")
 
         append_change_log(
             db,
@@ -228,12 +298,23 @@ def _apply_sync_command(
             entity_id=box.id,
             action="create",
             entity_version=box.version,
-            payload={"name": box.name, "parent_box_id": box.parent_box_id, "is_inbound": box.is_inbound},
+            payload={
+                "name": box.name,
+                "parent_box_id": box.parent_box_id,
+                "is_inbound": box.is_inbound,
+                "kind": box.kind,
+            },
         )
         return None
 
     if command_type in {"box.update", "box.move", "box.delete", "box.restore"}:
         box = _get_box(db, warehouse_id, entity_id or "", include_deleted=True)
+        if command_type == "box.update" and "kind" in payload:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Box kind is immutable")
+        new_parent: str | None = None
+        if command_type == "box.move":
+            new_parent = payload.get("new_parent_box_id")
+            _validate_box_move_kind(db, warehouse_id, box, new_parent)
         conflict = _check_version_conflict(
             db,
             warehouse_id=warehouse_id,
@@ -268,9 +349,6 @@ def _apply_sync_command(
             return None
 
         if command_type == "box.move":
-            new_parent = payload.get("new_parent_box_id")
-            if new_parent:
-                _get_box(db, warehouse_id, new_parent)
             box.parent_box_id = new_parent
             box.version += 1
             append_change_log(
@@ -313,9 +391,14 @@ def _apply_sync_command(
 
     if command_type == "item.create":
         box_id = payload.get("box_id")
-        if not box_id:
+        if not isinstance(box_id, str) or not box_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="item.create requires box_id")
-        _get_box(db, warehouse_id, box_id)
+        target_box = _get_box(db, warehouse_id, box_id)
+        if target_box.kind == "medication":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication items require an initial physical box and cannot be created by sync",
+            )
 
         item_pk = entity_id or payload.get("id") or str(uuid.uuid4())
         existing = db.scalar(select(Item).where(Item.id == item_pk, Item.warehouse_id == warehouse_id))
@@ -366,6 +449,17 @@ def _apply_sync_command(
         item = _get_item(
             db, warehouse_id, entity_id or "", include_deleted=command_type not in {"item.favorite", "item.unfavorite"}
         )
+        target_box: Box | None = None
+        if command_type == "item.update" and payload.get("box_id") is not None:
+            if not isinstance(payload["box_id"], str):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid item box id")
+            source_box = _get_box(db, warehouse_id, item.box_id)
+            target_box = _get_box(db, warehouse_id, payload["box_id"])
+            if source_box.kind != target_box.kind:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Items can only be moved between boxes of the same kind",
+                )
 
         if command_type in {"item.update", "item.delete", "item.restore"}:
             conflict = _check_version_conflict(
@@ -383,9 +477,8 @@ def _apply_sync_command(
                 return conflict
 
         if command_type == "item.update":
-            if "box_id" in payload and payload["box_id"] is not None:
-                _get_box(db, warehouse_id, payload["box_id"])
-                item.box_id = payload["box_id"]
+            if target_box is not None:
+                item.box_id = target_box.id
             if "name" in payload and payload["name"] is not None:
                 item.name = str(payload["name"]).strip()
             if "description" in payload:
@@ -459,6 +552,12 @@ def _apply_sync_command(
 
     if command_type == "stock.adjust":
         item = _get_item(db, warehouse_id, entity_id or "")
+        item_box = _get_box(db, warehouse_id, item.box_id)
+        if item_box.kind == "medication":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication stock must be changed with physical box operations",
+            )
         delta = int(payload.get("delta", 0))
         if delta not in (-1, 1):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="stock.adjust delta must be +1/-1")
@@ -762,8 +861,7 @@ def resolve_conflict(
             box.physical_location = source_payload["physical_location"]
         if "new_parent_box_id" in source_payload:
             new_parent = source_payload["new_parent_box_id"]
-            if new_parent:
-                _get_box(db, payload.warehouse_id, new_parent)
+            _validate_box_move_kind(db, payload.warehouse_id, box, new_parent)
             box.parent_box_id = new_parent
         box.version += 1
         append_change_log(
@@ -779,7 +877,13 @@ def resolve_conflict(
     elif conflict.entity_type == "item":
         item = _get_item(db, payload.warehouse_id, conflict.entity_id, include_deleted=True)
         if "box_id" in source_payload and source_payload["box_id"] is not None:
-            _get_box(db, payload.warehouse_id, source_payload["box_id"])
+            source_box = _get_box(db, payload.warehouse_id, item.box_id, include_deleted=True)
+            target_box = _get_box(db, payload.warehouse_id, source_payload["box_id"])
+            if source_box.kind != target_box.kind:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Items can only be moved between boxes of the same kind",
+                )
             item.box_id = source_payload["box_id"]
         if "name" in source_payload and source_payload["name"] is not None:
             item.name = str(source_payload["name"]).strip()

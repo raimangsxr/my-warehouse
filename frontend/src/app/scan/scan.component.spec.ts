@@ -24,6 +24,7 @@ function node(id: string, name: string, parent: string | null, level: number, it
       short_code: id.toUpperCase(),
       qr_token: `qr-${id}`,
       is_inbound: false,
+      kind: 'normal',
       version: 1,
       created_at: '',
       updated_at: '',

@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     boxes,
     intake,
     items,
+    medication_boxes,
     photos,
     private_media,
     settings,
@@ -21,6 +22,7 @@ api_router.include_router(warehouses.invites_router)
 api_router.include_router(boxes.router)
 api_router.include_router(boxes.qr_router)
 api_router.include_router(items.router)
+api_router.include_router(medication_boxes.router)
 api_router.include_router(intake.router)
 api_router.include_router(photos.router)
 api_router.include_router(private_media.router)

@@ -5,13 +5,20 @@ import { firstValueFrom } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { provideCommonTestProviders } from '../../testing/test-helpers';
-import { BoxOption, BoxPickerService, MwBoxPickerDialogComponent } from './box-picker';
+import { BoxOption, BoxPickerOptions, BoxPickerService, MwBoxPickerDialogComponent } from './box-picker';
 
 const BOXES: BoxOption[] = [
-  { id: 'a', level: 0, path_label: 'Garaje', path_ids: ['a'] },
-  { id: 'b', level: 1, path_label: 'Garaje > Herramientas', path_ids: ['a', 'b'] },
-  { id: 'c', level: 0, path_label: 'Cocina', path_ids: ['c'] },
+  { id: 'a', kind: 'normal', level: 0, path_label: 'Garaje', path_ids: ['a'] },
+  { id: 'b', kind: 'normal', level: 1, path_label: 'Garaje > Herramientas', path_ids: ['a', 'b'] },
+  { id: 'c', kind: 'normal', level: 0, path_label: 'Cocina', path_ids: ['c'] },
 ];
+const MEDICATION_BOX: BoxOption = {
+  id: 'med',
+  kind: 'medication',
+  level: 0,
+  path_label: 'Botiquín',
+  path_ids: ['med']
+};
 
 describe('BoxPickerService', () => {
   it('builds every box path and its ids in tree order', async () => {
@@ -20,21 +27,27 @@ describe('BoxPickerService', () => {
     TestBed.inject(HttpTestingController)
       .expectOne((request) => request.url.includes('/warehouses/wh-1/boxes/tree'))
       .flush([
-        { box: { id: 'a', name: 'Garaje' }, level: 0 },
-        { box: { id: 'b', name: 'Herramientas' }, level: 1 },
-        { box: { id: 'c', name: 'Cocina' }, level: 0 },
+        { box: { id: 'a', name: 'Garaje', kind: 'normal' }, level: 0 },
+        { box: { id: 'b', name: 'Herramientas', kind: 'normal' }, level: 1 },
+        { box: { id: 'c', name: 'Cocina', kind: 'normal' }, level: 0 },
       ]);
     expect(await result).toEqual(BOXES);
   });
 });
 
 describe('MwBoxPickerDialogComponent', () => {
-  function render() {
+  function render(overrides: Partial<BoxPickerOptions> = {}) {
     const close = vi.fn();
+    const data: BoxPickerOptions = {
+      boxes: BOXES,
+      title: 'Mover Taladro',
+      currentBoxId: 'b',
+      ...overrides
+    };
     TestBed.configureTestingModule({
       imports: [MwBoxPickerDialogComponent],
       providers: [
-        { provide: MAT_DIALOG_DATA, useValue: { boxes: BOXES, title: 'Mover Taladro', currentBoxId: 'b' } },
+        { provide: MAT_DIALOG_DATA, useValue: data },
         { provide: MatDialogRef, useValue: { close } },
       ],
     });
@@ -84,5 +97,12 @@ describe('MwBoxPickerDialogComponent', () => {
     expect(el.textContent).toContain('No hay cajas que coincidan.');
     (Array.from(el.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Cancelar') as HTMLButtonElement).click();
     expect(close).toHaveBeenCalledWith(undefined);
+  });
+
+  it('only offers boxes matching the item kind', () => {
+    const { el, radios } = render({ boxes: [...BOXES, MEDICATION_BOX], boxKind: 'medication' });
+    expect(radios().map((radio) => radio.value)).toEqual(['med']);
+    expect(el.textContent).toContain('Botiquín');
+    expect(el.textContent).not.toContain('Garaje');
   });
 });

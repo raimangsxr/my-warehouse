@@ -18,3 +18,12 @@ class Warehouse(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     activity_events = relationship("ActivityEvent", cascade="all, delete-orphan")
     smtp_setting = relationship("SMTPSetting", uselist=False, cascade="all, delete-orphan")
     llm_setting = relationship("LLMSetting", uselist=False, cascade="all, delete-orphan")
+    medication_boxes = relationship(
+        "MedicationBox", back_populates="warehouse", cascade="all, delete-orphan"
+    )
+    medication_expiry_setting = relationship(
+        "MedicationExpirySetting", back_populates="warehouse", uselist=False, cascade="all, delete-orphan"
+    )
+    medication_expiry_deliveries = relationship(
+        "MedicationExpiryDelivery", back_populates="warehouse", cascade="all, delete-orphan"
+    )

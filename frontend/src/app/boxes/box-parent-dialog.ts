@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, Injectable, computed, inject, signa
 import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
 
+import type { BoxKind } from '../services/box.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { BoxForest, isSelfOrDescendant } from './box-tree';
 
@@ -23,6 +24,7 @@ export interface BoxParentDialogData {
 export interface BoxParentDialogResult {
   name: string | null;
   parentId: string | null;
+  kind?: BoxKind;
 }
 
 /** Dialog to create a box (optional name, parent) or to move one (new parent). */
@@ -47,10 +49,20 @@ export interface BoxParentDialogResult {
               (input)="name.set($any($event.target).value)"
             />
           </label>
+          <label class="bp__field">
+            <span class="bp__label">Tipo de caja</span>
+            <select class="bp__control bp__kind" [value]="kind()" (change)="setKind($any($event.target).value)">
+              <option value="normal" [disabled]="parentKind() === 'medication'">Caja normal</option>
+              <option value="medication">Caja de medicamentos</option>
+            </select>
+            @if (parentKind() === 'medication') {
+              <span class="bp__hint">Las subcajas de una caja de medicamentos también deben ser de medicamentos.</span>
+            }
+          </label>
         }
         <label class="bp__field">
           <span class="bp__label">{{ data.mode === 'create' ? 'Caja padre' : 'Nueva caja padre' }}</span>
-          <select class="bp__control bp__select" [value]="parent()" (change)="parent.set($any($event.target).value)">
+          <select class="bp__control bp__select" [value]="parent()" (change)="setParent($any($event.target).value)">
             <option [value]="rootValue" [selected]="parent() === rootValue">Raíz (sin caja superior)</option>
             @for (option of options(); track option.id) {
               <option [value]="option.id" [disabled]="option.disabled" [selected]="parent() === option.id">{{ option.label }}</option>
@@ -92,23 +104,59 @@ export class BoxParentDialogComponent {
   readonly nameMax = NAME_MAX;
   readonly name = signal('');
   readonly parent = signal<string>(this.data.parentId ?? ROOT_VALUE);
+  readonly kind = signal<BoxKind>(this.initialKind());
+
+  readonly parentKind = computed(() => {
+    const parentId = this.parent();
+    return parentId ? this.data.forest.byId.get(parentId)?.box.kind ?? null : null;
+  });
 
   readonly options = computed(() =>
     this.data.forest.nodes.map((node) => ({
       id: node.box.id,
       label: `${'· '.repeat(node.level)}${node.path_label}`,
-      disabled: this.data.mode === 'move' && !!this.data.boxId && isSelfOrDescendant(this.data.forest, node.box.id, this.data.boxId),
+      disabled:
+        (this.data.mode === 'move' && !!this.data.boxId && isSelfOrDescendant(this.data.forest, node.box.id, this.data.boxId)) ||
+        (this.data.mode === 'move' && node.box.kind === 'medication' && this.movingKind() !== 'medication'),
     })),
   );
 
   /** A move to the parent the box already has changes nothing. */
   readonly unchanged = computed(() => this.data.mode === 'move' && this.parent() === (this.data.parentId ?? ROOT_VALUE));
 
+  private initialKind(): BoxKind {
+    if (this.data.mode === 'move' && this.data.boxId) {
+      return this.data.forest.byId.get(this.data.boxId)?.box.kind ?? 'normal';
+    }
+    const parentId = this.data.parentId;
+    return parentId && this.data.forest.byId.get(parentId)?.box.kind === 'medication' ? 'medication' : 'normal';
+  }
+
+  private movingKind(): BoxKind {
+    return this.data.boxId ? this.data.forest.byId.get(this.data.boxId)?.box.kind ?? 'normal' : 'normal';
+  }
+
+  setParent(parentId: string): void {
+    this.parent.set(parentId);
+    if (this.data.mode === 'create' && this.parentKind() === 'medication') {
+      this.kind.set('medication');
+    }
+  }
+
+  setKind(kind: BoxKind): void {
+    this.kind.set(this.parentKind() === 'medication' ? 'medication' : kind);
+  }
+
   confirm(): void {
     if (this.unchanged()) return;
     const parentId = this.parent() || null;
     if (parentId && this.options().find((option) => option.id === parentId)?.disabled) return;
-    this.ref.close({ name: this.name().trim().slice(0, NAME_MAX) || null, parentId });
+    if (this.data.mode === 'create' && this.parentKind() === 'medication' && this.kind() !== 'medication') return;
+    this.ref.close({
+      name: this.name().trim().slice(0, NAME_MAX) || null,
+      parentId,
+      ...(this.data.mode === 'create' ? { kind: this.kind() } : {}),
+    });
   }
 
   cancel(): void {

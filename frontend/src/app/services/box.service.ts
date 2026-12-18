@@ -5,6 +5,8 @@ import { Observable } from 'rxjs';
 import { environment } from '../core/environment';
 import type { Item } from './item.service';
 
+export type BoxKind = 'normal' | 'medication';
+
 export interface Box {
   id: string;
   warehouse_id: string;
@@ -15,6 +17,7 @@ export interface Box {
   short_code: string;
   qr_token: string;
   is_inbound: boolean;
+  kind: BoxKind;
   version: number;
   created_at: string;
   updated_at: string;
@@ -37,6 +40,7 @@ export interface BoxByQrLookup {
   warehouse_id: string;
   short_code: string;
   name: string;
+  kind: BoxKind;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -57,6 +61,7 @@ export class BoxService {
       name?: string | null;
       description?: string | null;
       physical_location?: string | null;
+      kind: BoxKind;
     }
   ): Observable<Box> {
     return this.http.post<Box>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/boxes`, payload);
