@@ -1,7 +1,11 @@
+import { TestBed } from '@angular/core/testing';
 import qrcode from 'qrcode-generator';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BoxLabelPrintService, qrSvg } from './box-label-print.service';
+import { provideCommonTestProviders } from '../../testing/test-helpers';
+import { APPLICATION_ORIGIN } from '../core/application-origin';
+import { NotificationService } from './notification.service';
+import { BoxLabelPrintService, labelQrUrl, qrSvg } from './box-label-print.service';
 
 function fakePrintWindow() {
   const write = vi.fn();
@@ -27,9 +31,27 @@ function darkModules(svg: string): Set<string> {
 
 describe('BoxLabelPrintService', () => {
   let service: BoxLabelPrintService;
+  let notification: { error: ReturnType<typeof vi.fn> };
+
+  function configureService(origin = 'https://warehouse.example'): void {
+    notification = { error: vi.fn() };
+    TestBed.configureTestingModule({
+      providers: [
+        ...provideCommonTestProviders(),
+        BoxLabelPrintService,
+        { provide: APPLICATION_ORIGIN, useValue: origin },
+        { provide: NotificationService, useValue: notification },
+      ],
+    });
+    service = TestBed.inject(BoxLabelPrintService);
+  }
 
   beforeEach(() => {
-    service = new BoxLabelPrintService();
+    configureService();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('escapes html in generated label document', () => {
@@ -68,15 +90,32 @@ describe('BoxLabelPrintService', () => {
     expect(html).toContain('token&quot;quote');
   });
 
-  it('draws the QR inline, with no request to a QR service', () => {
+  it('prints an absolute HTTPS QR link inline and keeps the box name and short code', () => {
     const { write } = fakePrintWindow();
     service.printLabel({ name: 'Cocina', short_code: 'COC3', qr_token: 'qr-box-cocina' });
     const html = String(write.mock.calls[0][0]);
     expect(html).toContain('<svg');
     expect(html).toContain('aria-label="QR caja Cocina"');
-    expect(html).not.toMatch(/https?:\/\//i);
-    expect(html).not.toContain('<img');
+    expect(html).toContain('<h1 class="name"><span class="name-text">Cocina</span></h1>');
+    expect(html).toContain('Código: COC3');
+    expect(html).not.toMatch(/<(?:img|script|link)\b/i);
+    expect(html).not.toContain('href=');
     expect(html).toContain('Token QR: qr-box-cocina');
+    const svg = /(<svg class="qr"[\s\S]*?<\/svg>)/.exec(html)?.[1];
+    expect(svg).toBe(qrSvg('https://warehouse.example/app/scan/qr-box-cocina', 'QR caja Cocina'));
+  });
+
+  it('blocks labels from HTTP and explains that HTTPS is required for external camera use', () => {
+    TestBed.resetTestingModule();
+    configureService('http://127.0.0.1:4300');
+    const open = vi.spyOn(window, 'open');
+
+    service.printLabel({ name: 'Cocina', short_code: 'COC3', qr_token: 'qr-box-cocina' });
+
+    expect(open).not.toHaveBeenCalled();
+    expect(notification.error).toHaveBeenCalledWith(
+      'Para imprimir una etiqueta que funcione con la cámara del teléfono, abre la aplicación mediante HTTPS.',
+    );
   });
 
   it('does nothing when popup is blocked', () => {
@@ -88,10 +127,12 @@ describe('BoxLabelPrintService', () => {
 });
 
 describe('qrSvg', () => {
-  it('encodes exactly the QR token, as the labels printed before did', () => {
-    const svg = qrSvg('qr-box-cocina', 'QR');
+  it('encodes the absolute HTTPS box link as its exact QR content', () => {
+    const content = labelQrUrl('qr-box-cocina', 'https://warehouse.example');
+    expect(content).toBe('https://warehouse.example/app/scan/qr-box-cocina');
+    const svg = qrSvg(content!, 'QR');
     const reference = qrcode(0, 'M');
-    reference.addData('qr-box-cocina');
+    reference.addData(content!);
     reference.make();
     const count = reference.getModuleCount();
     const expected = new Set<string>();
@@ -102,6 +143,12 @@ describe('qrSvg', () => {
     }
     expect(darkModules(svg)).toEqual(expected);
     expect(svg).toContain(`viewBox="0 0 ${count + 8} ${count + 8}"`);
+  });
+
+  it('URL-encodes the QR token as one path segment', () => {
+    expect(labelQrUrl('token/with ?#', 'https://warehouse.example')).toBe(
+      'https://warehouse.example/app/scan/token%2Fwith%20%3F%23',
+    );
   });
 
   it('draws the three finder patterns inside a quiet zone', () => {

@@ -1,9 +1,20 @@
-import { Injectable } from '@angular/core';
+import { inject, Injectable } from '@angular/core';
 import qrcode from 'qrcode-generator';
 
+import { APPLICATION_ORIGIN } from '../core/application-origin';
 import { Box } from './box.service';
+import { NotificationService } from './notification.service';
 
 type PrintableBox = Pick<Box, 'name' | 'short_code' | 'qr_token'>;
+
+const HTTPS_REQUIRED_MESSAGE = 'Para imprimir una etiqueta que funcione con la cámara del teléfono, abre la aplicación mediante HTTPS.';
+
+/** Returns the absolute same-origin URL encoded by new labels, or null when the app is on HTTP. */
+export function labelQrUrl(qrToken: string, applicationOrigin: string): string | null {
+  const origin = new URL(applicationOrigin);
+  if (origin.protocol !== 'https:') return null;
+  return new URL(`/app/scan/${encodeURIComponent(qrToken)}`, origin).toString();
+}
 
 /** Quiet zone around the code, in modules, as the QR standard asks. */
 const QR_MARGIN_MODULES = 4;
@@ -32,12 +43,21 @@ export function qrSvg(content: string, label: string): string {
 
 @Injectable({ providedIn: 'root' })
 export class BoxLabelPrintService {
+  private readonly applicationOrigin = inject(APPLICATION_ORIGIN);
+  private readonly notificationService = inject(NotificationService);
+
   private readonly alignedContentWidthPx = 260;
   private readonly baseNameFontSizePx = 22;
   private readonly minNameFontSizePx = 18;
   private readonly maxNameFontSizePx = 96;
 
   printLabel(box: PrintableBox): void {
+    const qrUrl = labelQrUrl(box.qr_token, this.applicationOrigin);
+    if (!qrUrl) {
+      this.notificationService.error(HTTPS_REQUIRED_MESSAGE);
+      return;
+    }
+
     const printWindow = window.open('', '_blank', 'width=420,height=640');
     if (!printWindow) {
       return;
@@ -46,8 +66,7 @@ export class BoxLabelPrintService {
     const title = this.escapeHtml(box.name);
     const shortCode = this.escapeHtml(box.short_code);
     const qrToken = this.escapeHtml(box.qr_token);
-    // Same content as the labels printed before (the QR token), so old and new labels resolve alike.
-    const qr = qrSvg(box.qr_token, `QR caja ${title}`);
+    const qr = qrSvg(qrUrl, `QR caja ${title}`);
     const alignedContentWidth = `${this.alignedContentWidthPx}px`;
 
     printWindow.document.open();

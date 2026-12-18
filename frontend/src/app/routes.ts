@@ -58,7 +58,9 @@ export const routes: Routes = [
       { path: 'items/:id/view', component: ItemDetailPageComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'items/:id', component: ItemFormComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'scan', component: ScanComponent, canActivate: [warehouseSelectedGuard] },
-      { path: 'scan/:qrToken', component: ScanComponent, canActivate: [warehouseSelectedGuard] },
+      // The token lookup authorizes and selects its warehouse, so this deep link must also work
+      // before a warehouse has been selected and after authGuard returns from login.
+      { path: 'scan/:qrToken', component: ScanComponent },
       { path: 'trash', component: TrashComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'activity', component: ActivityComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'conflicts', component: ConflictsComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard] },

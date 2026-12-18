@@ -21,10 +21,10 @@ describe('authGuard', () => {
   });
 
   it('redirects to login with return url when user is logged out', () => {
-    const result = TestBed.runInInjectionContext(() => authGuard({} as never, { url: '/app/home' } as never));
+    const result = TestBed.runInInjectionContext(() => authGuard({} as never, { url: '/app/scan/qr-herr' } as never));
     const router = TestBed.inject(Router);
 
-    expect(result).toEqual(router.parseUrl('/login?redirect=%2Fapp%2Fhome'));
+    expect(result).toEqual(router.parseUrl('/login?redirect=%2Fapp%2Fscan%2Fqr-herr'));
   });
 });
 

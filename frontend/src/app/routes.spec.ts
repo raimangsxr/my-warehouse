@@ -23,6 +23,12 @@ describe('routes', () => {
     }
   });
 
+  it('lets a QR deep link resolve its authorized warehouse while the scan screen stays scoped', () => {
+    const appRoute = routes.find((route) => route.path === 'app');
+    expect(appRoute?.children?.find((child) => child.path === 'scan')?.canActivate?.length).toBe(1);
+    expect(appRoute?.children?.find((child) => child.path === 'scan/:qrToken')?.canActivate).toBeUndefined();
+  });
+
   it('serves the boxes overview and a box from one explorer route', () => {
     const seg = (...paths: string[]) => paths.map((path) => new UrlSegment(path, {}));
     expect(boxesMatcher(seg('boxes'))?.posParams).toBeUndefined();
