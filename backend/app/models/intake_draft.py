@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, CheckConstraint, Float, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -28,3 +28,47 @@ class IntakeDraft(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     batch = relationship("IntakeBatch", back_populates="drafts")
     created_item = relationship("Item")
+    medication_boxes = relationship(
+        "IntakeDraftMedicationBox",
+        back_populates="draft",
+        cascade="all, delete-orphan",
+        order_by="IntakeDraftMedicationBox.position",
+        passive_deletes=True,
+    )
+
+
+class IntakeDraftMedicationBox(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "intake_draft_medication_boxes"
+
+    __table_args__ = (
+        CheckConstraint(
+            "expiry_month IS NULL OR expiry_month BETWEEN 1 AND 12",
+            name="ck_intake_draft_medication_boxes_expiry_month",
+        ),
+        CheckConstraint(
+            "expiry_year IS NULL OR expiry_year BETWEEN 1 AND 9999",
+            name="ck_intake_draft_medication_boxes_expiry_year",
+        ),
+        CheckConstraint(
+            "content_level IS NULL OR content_level IN ('mucho', 'poco')",
+            name="ck_intake_draft_medication_boxes_content",
+        ),
+        Index(
+            "ix_intake_draft_medication_boxes_draft_position",
+            "draft_id",
+            "position",
+        ),
+    )
+
+    warehouse_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("warehouses.id"), nullable=False, index=True
+    )
+    draft_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("intake_drafts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    expiry_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expiry_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_level: Mapped[str | None] = mapped_column(String(8), nullable=True)
+
+    draft = relationship("IntakeDraft", back_populates="medication_boxes")

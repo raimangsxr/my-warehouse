@@ -20,6 +20,7 @@ from app.schemas.medication_box import (
     MedicationBoxUpdateRequest,
 )
 from app.services.activity import record_activity
+from app.services.medication_box_operations import create_medication_box_records
 from app.services.sync_log import append_change_log
 
 router = APIRouter(prefix="/warehouses/{warehouse_id}/items", tags=["medication boxes"])
@@ -198,48 +199,15 @@ def add_medication_box(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Command id was already used")
 
     stock, _available = _stock_and_available_count(db, warehouse_id, item_id)
-    box = MedicationBox(
-        warehouse_id=warehouse_id,
-        item_id=item_id,
-        expiry_month=payload.expiry_month,
-        expiry_year=payload.expiry_year,
-        content_level=payload.content_level,
-        create_command_id=payload.command_id,
-        created_by=current_user.id,
-    )
-    db.add(box)
-    db.flush()
-    note = f"medication-box:add:{box.id}"
-    db.add(
-        StockMovement(
-            warehouse_id=warehouse_id,
-            item_id=item_id,
-            delta=1,
-            command_id=payload.command_id,
-            note=note,
-        )
-    )
-    _record_box_change(
+    box = create_medication_box_records(
         db,
         warehouse_id=warehouse_id,
         actor_user_id=current_user.id,
         item=item,
-        box=box,
-        action="create",
-        payload={
-            "expiry_month": box.expiry_month,
-            "expiry_year": box.expiry_year,
-            "content_level": box.content_level,
-            "removed_at": None,
-        },
-    )
-    append_change_log(
-        db,
-        warehouse_id=warehouse_id,
-        entity_type="stock",
-        entity_id=item.id,
-        action="adjust",
-        payload={"delta": 1, "command_id": payload.command_id, "medication_box_id": box.id},
+        expiry_month=payload.expiry_month,
+        expiry_year=payload.expiry_year,
+        content_level=payload.content_level,
+        command_id=payload.command_id,
     )
     try:
         db.flush()

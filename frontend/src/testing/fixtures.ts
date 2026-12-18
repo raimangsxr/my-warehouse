@@ -58,6 +58,7 @@ export const testIntakeBatch = (overrides: Partial<IntakeBatch> = {}): IntakeBat
   warehouse_id: 'wh-test',
   target_box_id: 'box-test',
   target_box_name: 'Root',
+  target_box_kind: 'normal',
   created_by: 'user-1',
   name: 'Test Batch',
   status: 'drafting',
@@ -80,26 +81,33 @@ export const testIntakeBatch = (overrides: Partial<IntakeBatch> = {}): IntakeBat
   ...overrides
 });
 
-export const testIntakeDraft = (overrides: Partial<IntakeDraft> = {}): IntakeDraft => ({
-  id: 'draft-test',
-  warehouse_id: 'wh-test',
-  batch_id: 'batch-test',
-  photo_url: 'https://example.com/photo.jpg',
-  status: 'ready',
-  position: 0,
-  name: 'Draft Item',
-  description: 'A test draft',
-  tags: ['tools'],
-  aliases: [],
-  confidence: 0.85,
-  warnings: [],
-  llm_used: true,
-  error_message: null,
-  processing_attempts: 1,
-  quantity: 1,
-  committed_quantity: 0,
-  created_item_id: null,
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-01T00:00:00.000Z',
-  ...overrides
-});
+export const testIntakeDraft = (overrides: Partial<IntakeDraft> = {}): IntakeDraft => {
+  const status = overrides.status ?? 'ready';
+  const isComplete = overrides.is_complete ?? true;
+  return {
+    id: 'draft-test',
+    warehouse_id: 'wh-test',
+    batch_id: 'batch-test',
+    photo_url: 'https://example.com/photo.jpg',
+    status: 'ready',
+    position: 0,
+    name: 'Draft Item',
+    description: 'A test draft',
+    tags: ['tools'],
+    aliases: [],
+    confidence: 0.85,
+    warnings: [],
+    llm_used: true,
+    error_message: null,
+    processing_attempts: 1,
+    quantity: 1,
+    medication_boxes: [],
+    is_complete: isComplete,
+    can_save: overrides.can_save ?? (status === 'ready' && isComplete),
+    committed_quantity: 0,
+    created_item_id: null,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+};

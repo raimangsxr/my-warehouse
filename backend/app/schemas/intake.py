@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,6 +27,23 @@ class IntakeDraftReprocessMode(str, Enum):
     name = "name"
 
 
+class IntakeDraftMedicationBoxInput(BaseModel):
+    id: str | None = Field(default=None, min_length=36, max_length=36)
+    expiry_month: int | None = Field(default=None, ge=1, le=12)
+    expiry_year: int | None = Field(default=None, ge=1, le=9999)
+    content_level: Literal["mucho", "poco"] | None = None
+
+
+class IntakeDraftMedicationBoxResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    position: int
+    expiry_month: int | None
+    expiry_year: int | None
+    content_level: Literal["mucho", "poco"] | None
+
+
 class IntakeBatchCreateRequest(BaseModel):
     target_box_id: str
     name: str | None = Field(default=None, min_length=1, max_length=120)
@@ -45,6 +63,7 @@ class IntakeDraftUpdateRequest(BaseModel):
     tags: list[str] | None = None
     aliases: list[str] | None = None
     quantity: int | None = Field(default=None, ge=1, le=9999)
+    medication_boxes: list[IntakeDraftMedicationBoxInput] | None = Field(default=None, max_length=9999)
     status: IntakeDraftStatus | None = None
 
 
@@ -70,7 +89,10 @@ class IntakeDraftResponse(BaseModel):
     llm_used: bool
     error_message: str | None
     processing_attempts: int
-    quantity: int = Field(ge=1, le=9999)
+    quantity: int = Field(ge=0, le=9999)
+    medication_boxes: list[IntakeDraftMedicationBoxResponse] = Field(default_factory=list)
+    is_complete: bool
+    can_save: bool
     committed_quantity: int = Field(ge=0, le=9999)
     created_item_id: str | None
     created_at: datetime
@@ -84,6 +106,7 @@ class IntakeBatchResponse(BaseModel):
     warehouse_id: str
     target_box_id: str
     target_box_name: str | None = None
+    target_box_kind: Literal["normal", "medication"]
     created_by: str
     name: str | None
     status: IntakeBatchStatus

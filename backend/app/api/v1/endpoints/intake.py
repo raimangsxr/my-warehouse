@@ -9,14 +9,14 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user, require_warehouse_membership
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.box import Box
 from app.models.intake_batch import IntakeBatch
-from app.models.intake_draft import IntakeDraft
+from app.models.intake_draft import IntakeDraft, IntakeDraftMedicationBox
 from app.models.item import Item
 from app.models.llm_setting import LLMSetting
 from app.models.stock_movement import StockMovement
@@ -45,6 +45,7 @@ from app.services.intake_processing import (
     resolve_intake_parallelism_for_warehouse,
 )
 from app.services.intake_workers import ensure_batch_worker
+from app.services.medication_box_operations import create_medication_box_records
 from app.services.stock import ensure_initial_stock_movement
 from app.services.sync_log import append_change_log
 
@@ -67,48 +68,69 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def _get_active_box(db: Session, warehouse_id: str, box_id: str) -> Box:
-    box = db.scalar(
-        select(Box).where(
-            Box.id == box_id,
-            Box.warehouse_id == warehouse_id,
-            Box.deleted_at.is_(None),
-        )
+def _get_active_box(
+    db: Session,
+    warehouse_id: str,
+    box_id: str,
+    *,
+    for_update: bool = False,
+) -> Box:
+    query = select(Box).where(
+        Box.id == box_id,
+        Box.warehouse_id == warehouse_id,
+        Box.deleted_at.is_(None),
     )
+    if for_update:
+        query = query.with_for_update()
+    box = db.scalar(query)
     if box is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Box not found")
     return box
 
 
-def _get_intake_target_box(db: Session, warehouse_id: str, box_id: str) -> Box:
-    box = _get_active_box(db, warehouse_id, box_id)
-    if box.kind == "medication":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Intake batches cannot target medication boxes",
-        )
-    return box
+def _get_intake_target_box(
+    db: Session,
+    warehouse_id: str,
+    box_id: str,
+    *,
+    for_update: bool = False,
+) -> Box:
+    return _get_active_box(db, warehouse_id, box_id, for_update=for_update)
 
 
-def _get_batch(db: Session, warehouse_id: str, batch_id: str) -> IntakeBatch:
-    batch = db.scalar(
-        select(IntakeBatch).where(
-            IntakeBatch.id == batch_id,
-            IntakeBatch.warehouse_id == warehouse_id,
-        )
+def _get_batch(
+    db: Session,
+    warehouse_id: str,
+    batch_id: str,
+    *,
+    for_update: bool = False,
+) -> IntakeBatch:
+    query = select(IntakeBatch).where(
+        IntakeBatch.id == batch_id,
+        IntakeBatch.warehouse_id == warehouse_id,
     )
+    if for_update:
+        query = query.with_for_update()
+    batch = db.scalar(query)
     if batch is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intake batch not found")
     return batch
 
 
-def _get_draft(db: Session, warehouse_id: str, draft_id: str) -> IntakeDraft:
-    draft = db.scalar(
-        select(IntakeDraft).where(
-            IntakeDraft.id == draft_id,
-            IntakeDraft.warehouse_id == warehouse_id,
-        )
+def _get_draft(
+    db: Session,
+    warehouse_id: str,
+    draft_id: str,
+    *,
+    for_update: bool = False,
+) -> IntakeDraft:
+    query = select(IntakeDraft).where(
+        IntakeDraft.id == draft_id,
+        IntakeDraft.warehouse_id == warehouse_id,
     )
+    if for_update:
+        query = query.with_for_update()
+    draft = db.scalar(query)
     if draft is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intake draft not found")
     return draft
@@ -139,8 +161,29 @@ def _stock_map(db: Session, item_ids: list[str]) -> dict[str, int]:
     return {str(item_id): int(stock) for item_id, stock in rows}
 
 
+def _medication_draft_is_complete(draft: IntakeDraft) -> bool:
+    boxes = list(draft.medication_boxes or [])
+    return bool(boxes) and all(
+        box.expiry_month is not None
+        and box.expiry_year is not None
+        and box.content_level in {"mucho", "poco"}
+        for box in boxes
+    )
+
+
 def _serialize_draft(draft: IntakeDraft, *, resolved_quantity: int | None = None) -> IntakeDraftResponse:
-    quantity = resolved_quantity if resolved_quantity is not None else int(draft.quantity or 1)
+    target_kind = draft.batch.target_box.kind if draft.batch and draft.batch.target_box else "normal"
+    medication_boxes = list(draft.medication_boxes or []) if target_kind == "medication" else []
+    quantity = resolved_quantity if resolved_quantity is not None else (
+        len(medication_boxes) if target_kind == "medication" else int(draft.quantity or 1)
+    )
+    is_complete = target_kind == "normal" or _medication_draft_is_complete(draft)
+    can_save = (
+        draft.status == IntakeDraftStatus.ready.value
+        and draft.created_item_id is None
+        and is_complete
+        and (target_kind == "normal" or bool((draft.name or "").strip()))
+    )
     return IntakeDraftResponse(
         id=draft.id,
         warehouse_id=draft.warehouse_id,
@@ -157,7 +200,19 @@ def _serialize_draft(draft: IntakeDraft, *, resolved_quantity: int | None = None
         llm_used=bool(draft.llm_used),
         error_message=draft.error_message,
         processing_attempts=draft.processing_attempts,
-        quantity=max(1, quantity),
+        quantity=max(0, quantity),
+        is_complete=is_complete,
+        can_save=can_save,
+        medication_boxes=[
+            {
+                "id": box.id,
+                "position": box.position,
+                "expiry_month": box.expiry_month,
+                "expiry_year": box.expiry_year,
+                "content_level": box.content_level,
+            }
+            for box in medication_boxes
+        ],
         committed_quantity=max(0, int(draft.committed_quantity or 0)),
         created_item_id=draft.created_item_id,
         created_at=draft.created_at,
@@ -171,6 +226,7 @@ def _serialize_batch(batch: IntakeBatch, status_counts: dict[str, int]) -> Intak
         warehouse_id=batch.warehouse_id,
         target_box_id=batch.target_box_id,
         target_box_name=batch.target_box.name if batch.target_box is not None else None,
+        target_box_kind=batch.target_box.kind if batch.target_box is not None else "normal",
         created_by=batch.created_by,
         name=batch.name,
         status=IntakeBatchStatus(batch.status),
@@ -252,7 +308,7 @@ def _resolve_media_file_from_url(photo_url: str, *, warehouse_id: str) -> Path:
     return file_path
 
 
-def _move_draft_photo_to_items_storage(*, warehouse_id: str, photo_url: str) -> str:
+def _copy_draft_photo_to_items_storage(*, warehouse_id: str, photo_url: str) -> tuple[str, Path]:
     src_file = _resolve_media_file_from_url(photo_url, warehouse_id=warehouse_id)
     items_root = Path(settings.media_root) / warehouse_id / "items"
     items_root.mkdir(parents=True, exist_ok=True)
@@ -260,12 +316,27 @@ def _move_draft_photo_to_items_storage(*, warehouse_id: str, photo_url: str) -> 
     suffix = src_file.suffix.lower()
     filename = f"{uuid.uuid4()}{suffix}" if suffix else str(uuid.uuid4())
     target = items_root / filename
-    shutil.move(str(src_file), str(target))
+    try:
+        shutil.copy2(str(src_file), str(target))
+    except OSError as exc:
+        target.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not copy draft photo to item storage",
+        ) from exc
 
     parsed = urlsplit(photo_url)
     new_relative = f"{settings.media_url_path.rstrip('/')}/{warehouse_id}/items/{filename}"
     logger.debug("Moved intake photo to item storage warehouse_id=%s filename=%s", warehouse_id, filename)
-    return urlunsplit((parsed.scheme, parsed.netloc, new_relative, "", ""))
+    return urlunsplit((parsed.scheme, parsed.netloc, new_relative, "", "")), target
+
+
+def _cleanup_uncommitted_item_photos(paths: list[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not clean uncommitted item photo path=%s", path)
 
 
 def _cleanup_batch_media_dir(*, warehouse_id: str, batch_id: str) -> None:
@@ -422,6 +493,7 @@ def get_batch(
     batch = _get_batch(db, warehouse_id, batch_id)
     drafts = db.scalars(
         select(IntakeDraft)
+        .options(selectinload(IntakeDraft.medication_boxes))
         .where(IntakeDraft.batch_id == batch_id, IntakeDraft.warehouse_id == warehouse_id)
         .order_by(IntakeDraft.position.asc(), IntakeDraft.created_at.asc())
     ).all()
@@ -442,9 +514,9 @@ def get_batch(
             _serialize_draft(
                 draft,
                 resolved_quantity=(
-                    stock_by_item.get(draft.created_item_id, int(draft.quantity or 1))
+                    stock_by_item.get(draft.created_item_id, int(draft.committed_quantity or 0))
                     if draft.status == IntakeDraftStatus.committed.value and draft.created_item_id
-                    else int(draft.quantity or 1)
+                    else None
                 ),
             )
             for draft in drafts
@@ -499,6 +571,13 @@ def upload_batch_photos(
         next_position += 1
         db.add(draft)
         created.append(draft)
+        if batch.target_box.kind == "medication":
+            draft.medication_boxes.append(
+                IntakeDraftMedicationBox(
+                    warehouse_id=warehouse_id,
+                    position=0,
+                )
+            )
 
     db.flush()
     status_counts = refresh_batch_rollup(db, batch)
@@ -653,8 +732,34 @@ def update_draft(
         draft_id,
         sorted(payload.model_fields_set),
     )
-    draft = _get_draft(db, warehouse_id, draft_id)
+    draft = _get_draft(db, warehouse_id, draft_id, for_update=True)
+    batch = _get_batch(db, warehouse_id, draft.batch_id)
+    target_kind = batch.target_box.kind
     changed_fields = payload.model_fields_set
+
+    if "quantity" in changed_fields and target_kind == "medication":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Medication draft quantity is derived from its physical boxes",
+        )
+    if "medication_boxes" in changed_fields and target_kind != "medication":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Physical medication boxes are only valid for medication intake drafts",
+        )
+
+    proposed_boxes = payload.medication_boxes
+    existing_boxes_by_id = {box.id: box for box in draft.medication_boxes}
+    if proposed_boxes is not None:
+        proposal_ids = [box.id for box in proposed_boxes if box.id is not None]
+        if len(proposal_ids) != len(set(proposal_ids)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Duplicate physical box id")
+        if any(box_id not in existing_boxes_by_id for box_id in proposal_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Physical box does not belong to this intake draft",
+            )
+
     if draft.status == IntakeDraftStatus.committed.value:
         if not changed_fields:
             return _serialize_draft(draft, resolved_quantity=int(draft.quantity or 1))
@@ -672,6 +777,25 @@ def update_draft(
         draft.tags = _sanitize_list(payload.tags, max_count=10)
     if "aliases" in changed_fields:
         draft.aliases = _sanitize_list(payload.aliases, max_count=5)
+    if proposed_boxes is not None:
+        kept_ids: set[str] = set()
+        for position, proposal in enumerate(proposed_boxes):
+            medication_box = existing_boxes_by_id.get(proposal.id) if proposal.id else None
+            if medication_box is None:
+                medication_box = IntakeDraftMedicationBox(
+                    warehouse_id=warehouse_id,
+                )
+                draft.medication_boxes.append(medication_box)
+            medication_box.position = position
+            medication_box.expiry_month = proposal.expiry_month
+            medication_box.expiry_year = proposal.expiry_year
+            medication_box.content_level = proposal.content_level
+            db.add(medication_box)
+            if proposal.id:
+                kept_ids.add(proposal.id)
+        for existing_box in existing_boxes_by_id.values():
+            if existing_box.id not in kept_ids:
+                db.delete(existing_box)
     if "quantity" in changed_fields and payload.quantity is not None:
         normalized_quantity = max(1, int(payload.quantity))
         if draft.status == IntakeDraftStatus.committed.value:
@@ -725,7 +849,7 @@ def update_draft(
 
     db.commit()
     db.refresh(draft)
-    resolved_quantity = int(draft.quantity or 1)
+    resolved_quantity = None if target_kind == "medication" else int(draft.quantity or 1)
     if draft.status == IntakeDraftStatus.committed.value and draft.created_item_id:
         resolved_quantity = _stock_map(db, [draft.created_item_id]).get(draft.created_item_id, resolved_quantity)
     logger.info(
@@ -868,103 +992,155 @@ def commit_batch(
         current_user.id,
         payload.include_review,
     )
-    batch = _get_batch(db, warehouse_id, batch_id)
-    _get_intake_target_box(db, warehouse_id, batch.target_box_id)
+    batch = _get_batch(db, warehouse_id, batch_id, for_update=True)
+    _get_intake_target_box(db, warehouse_id, batch.target_box_id, for_update=True)
 
     candidates = db.scalars(
         select(IntakeDraft)
+        .options(selectinload(IntakeDraft.medication_boxes))
         .where(
             IntakeDraft.batch_id == batch_id,
             IntakeDraft.warehouse_id == warehouse_id,
             IntakeDraft.status == IntakeDraftStatus.ready.value,
         )
         .order_by(IntakeDraft.position.asc())
+        .with_for_update()
     ).all()
 
     created = 0
     skipped = 0
     errors = 0
+    copied_item_photos: list[Path] = []
+    temporary_photos_to_cleanup: list[str] = []
 
-    for draft in candidates:
-        if draft.created_item_id:
-            skipped += 1
-            draft.committed_quantity = max(1, int(draft.quantity or 1))
-            draft.status = IntakeDraftStatus.committed.value
-            continue
+    try:
+        for draft in candidates:
+            medication_target = batch.target_box.kind == "medication"
+            if medication_target and (
+                not _medication_draft_is_complete(draft) or not (draft.name or "").strip()
+            ):
+                skipped += 1
+                continue
+            if draft.created_item_id:
+                skipped += 1
+                draft.committed_quantity = (
+                    len(draft.medication_boxes)
+                    if medication_target
+                    else max(1, int(draft.quantity or 1))
+                )
+                draft.status = IntakeDraftStatus.committed.value
+                continue
 
-        name = (draft.name or "").strip()[:160] or "Articulo sin identificar"
-        initial_quantity = max(1, int(draft.quantity or 1))
-        try:
-            item_photo_url = _move_draft_photo_to_items_storage(warehouse_id=warehouse_id, photo_url=draft.photo_url)
-        except HTTPException:
-            draft.status = IntakeDraftStatus.error.value
-            draft.error_message = "No se pudo mover la imagen temporal al storage definitivo."
-            errors += 1
-            continue
+            name = (draft.name or "").strip()[:160] or "Articulo sin identificar"
+            medication_boxes = list(draft.medication_boxes or []) if medication_target else []
+            initial_quantity = len(medication_boxes) if medication_target else max(1, int(draft.quantity or 1))
+            temporary_photo_url = draft.photo_url
+            try:
+                item_photo_url, item_photo_path = _copy_draft_photo_to_items_storage(
+                    warehouse_id=warehouse_id,
+                    photo_url=temporary_photo_url,
+                )
+            except HTTPException:
+                draft.status = IntakeDraftStatus.error.value
+                draft.error_message = "No se pudo copiar la imagen temporal al storage definitivo."
+                errors += 1
+                continue
+            copied_item_photos.append(item_photo_path)
+            temporary_photos_to_cleanup.append(temporary_photo_url)
 
-        item = Item(
-            warehouse_id=warehouse_id,
-            box_id=batch.target_box_id,
-            name=name,
-            description=(draft.description or None),
-            photo_url=item_photo_url,
-            physical_location=None,
-            tags=draft.tags or [],
-            aliases=draft.aliases or [],
-        )
-        db.add(item)
-        db.flush()
+            item = Item(
+                warehouse_id=warehouse_id,
+                box_id=batch.target_box_id,
+                name=name,
+                description=(draft.description or None),
+                photo_url=item_photo_url,
+                physical_location=None,
+                tags=draft.tags or [],
+                aliases=draft.aliases or [],
+            )
+            db.add(item)
+            db.flush()
 
-        append_change_log(
-            db,
-            warehouse_id=warehouse_id,
-            entity_type="item",
-            entity_id=item.id,
-            action="create",
-            entity_version=item.version,
-            payload={"name": item.name, "box_id": item.box_id},
-        )
-        initial_stock_command_id, created_initial_stock = ensure_initial_stock_movement(
-            db,
-            warehouse_id=warehouse_id,
-            item_id=item.id,
-            initial_delta=initial_quantity,
-        )
-        if created_initial_stock:
             append_change_log(
                 db,
                 warehouse_id=warehouse_id,
-                entity_type="stock",
+                entity_type="item",
                 entity_id=item.id,
-                action="adjust",
-                payload={"delta": initial_quantity, "command_id": initial_stock_command_id},
+                action="create",
+                entity_version=item.version,
+                payload={"name": item.name, "box_id": item.box_id, "box_kind": batch.target_box.kind},
             )
 
-        draft.created_item_id = item.id
-        draft.photo_url = item_photo_url
-        draft.quantity = initial_quantity
-        draft.committed_quantity = initial_quantity
-        draft.status = IntakeDraftStatus.committed.value
-        draft.error_message = None
-        created += 1
+            if medication_target:
+                for proposal in medication_boxes:
+                    command_id = uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"intake-medication-box:{draft.id}:{proposal.id}",
+                    ).hex
+                    create_medication_box_records(
+                        db,
+                        warehouse_id=warehouse_id,
+                        actor_user_id=current_user.id,
+                        item=item,
+                        expiry_month=proposal.expiry_month,
+                        expiry_year=proposal.expiry_year,
+                        content_level=proposal.content_level,
+                        command_id=command_id,
+                    )
+            else:
+                initial_stock_command_id, created_initial_stock = ensure_initial_stock_movement(
+                    db,
+                    warehouse_id=warehouse_id,
+                    item_id=item.id,
+                    initial_delta=initial_quantity,
+                )
+                if created_initial_stock:
+                    append_change_log(
+                        db,
+                        warehouse_id=warehouse_id,
+                        entity_type="stock",
+                        entity_id=item.id,
+                        action="adjust",
+                        payload={"delta": initial_quantity, "command_id": initial_stock_command_id},
+                    )
 
-    status_counts = refresh_batch_rollup(db, batch)
+            draft.created_item_id = item.id
+            draft.photo_url = item_photo_url
+            draft.quantity = initial_quantity
+            draft.committed_quantity = initial_quantity
+            draft.status = IntakeDraftStatus.committed.value
+            draft.error_message = None
+            created += 1
 
-    if created > 0:
-        record_activity(
-            db,
+        status_counts = refresh_batch_rollup(db, batch)
+
+        if created > 0:
+            record_activity(
+                db,
+                warehouse_id=warehouse_id,
+                actor_user_id=current_user.id,
+                event_type="intake.batch.committed",
+                entity_type="intake_batch",
+                entity_id=batch.id,
+                metadata={
+                    "created": created,
+                    "target_box_id": batch.target_box_id,
+                },
+            )
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        _cleanup_uncommitted_item_photos(copied_item_photos)
+        raise
+
+    for temporary_photo_url in temporary_photos_to_cleanup:
+        _cleanup_draft_temp_photo_file(
             warehouse_id=warehouse_id,
-            actor_user_id=current_user.id,
-            event_type="intake.batch.committed",
-            entity_type="intake_batch",
-            entity_id=batch.id,
-            metadata={
-                "created": created,
-                "target_box_id": batch.target_box_id,
-            },
+            batch_id=batch.id,
+            photo_url=temporary_photo_url,
         )
 
-    db.commit()
     db.refresh(batch)
     if batch.status == IntakeBatchStatus.committed.value:
         _cleanup_batch_media_dir(warehouse_id=warehouse_id, batch_id=batch.id)

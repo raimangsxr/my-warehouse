@@ -33,7 +33,7 @@ describe('BatchReviewComponent', () => {
     httpMock?.verify();
   });
 
-  async function setup(drafts: IntakeDraft[], options: { narrow?: boolean; admin?: boolean; status?: IntakeBatch['status'] } = {}) {
+  async function setup(drafts: IntakeDraft[], options: { narrow?: boolean; admin?: boolean; status?: IntakeBatch['status']; medication?: boolean } = {}) {
     await TestBed.configureTestingModule({
       imports: [BatchReviewComponent],
       providers: [
@@ -48,7 +48,12 @@ describe('BatchReviewComponent', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const fixture = TestBed.createComponent(BatchReviewComponent);
     fixture.detectChanges();
-    httpMock.expectOne(BATCH).flush({ batch: testIntakeBatch({ name: 'Ferretería', target_box_name: 'Garaje', status: options.status ?? 'drafting' }), drafts });
+    httpMock.expectOne(BATCH).flush({ batch: testIntakeBatch({
+      name: options.medication ? 'Botiquín' : 'Ferretería',
+      target_box_name: options.medication ? 'Medicamentos' : 'Garaje',
+      target_box_kind: options.medication ? 'medication' : 'normal',
+      status: options.status ?? 'drafting',
+    }), drafts });
     fixture.detectChanges();
     return fixture;
   }
@@ -58,6 +63,7 @@ describe('BatchReviewComponent', () => {
   it('saves every ready draft into the box in one go', async () => {
     const fixture = await setup([testIntakeDraft({ id: 'a', status: 'ready' }), testIntakeDraft({ id: 'b', status: 'ready' })]);
     const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.br__card-stepper mw-quantity-stepper')).not.toBeNull();
     expect(el.querySelector('footer')?.getAttribute('data-mode')).toBe('complete');
     expect(saveButton(el).textContent).toContain('Guardar los 2 artículos en Garaje');
     const success = vi.spyOn(TestBed.inject(NotificationService), 'success');
@@ -76,6 +82,61 @@ describe('BatchReviewComponent', () => {
     expect(saveButton(el).textContent).toContain('Guardar 1 de 2 (parcial)');
     expect(el.textContent).toContain('1 borrador requiere atención y se quedará en el lote.');
     expect(saveButton(el).disabled).toBe(false);
+  });
+
+  it('autosaves medication box metadata, preserves it on refresh, and only enables save when complete', async () => {
+    const blankBox = { id: 'proposal-1', position: 0, expiry_month: null, expiry_year: null, content_level: null };
+    const initial = testIntakeDraft({
+      id: 'med-1',
+      status: 'ready',
+      medication_boxes: [blankBox],
+      is_complete: false,
+      can_save: false,
+    });
+    const fixture = await setup([initial], { medication: true });
+    const component = fixture.componentInstance;
+    const el = fixture.nativeElement as HTMLElement;
+
+    expect(component.counts().review).toBe(1);
+    expect(component.cardSub(initial)).toContain('Completa caducidad y contenido');
+    expect(el.querySelector('.br__card-stepper')).toBeNull();
+    expect(saveButton(el).disabled).toBe(true);
+
+    vi.useFakeTimers();
+    component.onMedicationBoxesChange(initial, [{
+      id: 'proposal-1', expiry_month: 9, expiry_year: 2027, content_level: 'poco',
+    }]);
+    fixture.detectChanges();
+    expect(component.medicationSyncPending()).toBe(true);
+    expect(saveButton(el).disabled).toBe(true);
+    vi.advanceTimersByTime(300);
+    const patch = httpMock.expectOne(`${API}/drafts/med-1`);
+    expect(patch.request.body).toEqual({ medication_boxes: [{
+      id: 'proposal-1', expiry_month: 9, expiry_year: 2027, content_level: 'poco',
+    }] });
+
+    component.reload();
+    httpMock.expectOne(BATCH).flush({
+      batch: testIntakeBatch({ target_box_kind: 'medication', target_box_name: 'Medicamentos' }),
+      drafts: [initial],
+    });
+    expect(component.editorOf(component.drafts()[0]).medicationBoxes).toEqual([{
+      id: 'proposal-1', expiry_month: 9, expiry_year: 2027, content_level: 'poco',
+    }]);
+
+    const saved = testIntakeDraft({
+      id: 'med-1',
+      status: 'ready',
+      medication_boxes: [{ id: 'proposal-1', position: 0, expiry_month: 9, expiry_year: 2027, content_level: 'poco' }],
+      is_complete: true,
+      can_save: true,
+    });
+    patch.flush(saved);
+    fixture.detectChanges();
+    expect(component.medicationSyncPending()).toBe(false);
+    expect(component.save()).toMatchObject({ ready: 1, mode: 'complete' });
+    expect(saveButton(el).disabled).toBe(false);
+    expect(component.cardSub(saved)).toBe('1 caja física');
   });
 
   it('disables saving when nothing is ready', async () => {
