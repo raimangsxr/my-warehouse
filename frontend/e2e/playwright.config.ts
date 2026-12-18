@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const port = Number(process.env.E2E_PORT ?? 4300);
+const healthPort = Number(process.env.E2E_HEALTH_PORT ?? port + 1);
 
 export default defineConfig({
   testDir: './journeys',
@@ -16,7 +17,8 @@ export default defineConfig({
     ? [['list'], ['html', { outputFolder: './playwright-report', open: 'never' }]]
     : [['list']],
   use: {
-    baseURL: `http://127.0.0.1:${port}`,
+    baseURL: `https://127.0.0.1:${port}`,
+    ignoreHTTPSErrors: true,
     locale: 'es-ES',
     timezoneId: 'Europe/Madrid',
     serviceWorkers: 'block',
@@ -52,7 +54,7 @@ export default defineConfig({
   webServer: {
     command: 'node e2e/serve.mjs',
     cwd: '..',
-    url: `http://127.0.0.1:${port}/`,
+    url: `http://127.0.0.1:${healthPort}/`,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
   },

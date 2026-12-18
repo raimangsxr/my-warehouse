@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, comp
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 
+import { APPLICATION_ORIGIN } from '../core/application-origin';
 import { BoxByQrLookup, BoxService, BoxTreeNode } from '../services/box.service';
 import { NotificationService } from '../services/notification.service';
 import { readRecentScans, recordRecentScan } from '../services/recent-scans';
@@ -18,6 +19,42 @@ type TorchCapabilities = MediaTrackCapabilities & { torch?: boolean };
 
 /** How often the camera frame is checked for a QR code, as before the redesign. */
 export const SCAN_INTERVAL_MS = 700;
+
+/**
+ * Turns a legacy token or a URL copied from a new label into the identifier sent to the API.
+ * URLs must point back to this HTTPS app and to the exact QR route; relative paths and other URL
+ * shapes are rejected instead of being treated as identifiers or followed.
+ */
+export function normalizeQrIdentifier(identifier: string, applicationOrigin: string): string | null {
+  const value = identifier.trim();
+  if (!value) return null;
+
+  // Generated QR tokens and short codes do not contain URL separators. Treat anything that does
+  // as a URL attempt so malformed or foreign destinations never reach the resolver.
+  if (!/[/:?#]/.test(value)) return value;
+
+  try {
+    const url = new URL(value);
+    const appOrigin = new URL(applicationOrigin);
+    if (
+      url.protocol !== 'https:' ||
+      appOrigin.protocol !== 'https:' ||
+      url.origin !== appOrigin.origin ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      return null;
+    }
+    const match = /^\/app\/scan\/([^/]+)$/.exec(url.pathname);
+    if (!match) return null;
+    const token = decodeURIComponent(match[1]);
+    return token || null;
+  } catch {
+    return null;
+  }
+}
 
 /** The box a scan identified, with what the result card shows about it. */
 export interface ScanResult {
@@ -257,6 +294,7 @@ function plural(count: number, one: string, many: string): string {
 export class ScanComponent implements OnInit, OnDestroy {
   private readonly boxService = inject(BoxService);
   private readonly warehouseService = inject(WarehouseService);
+  private readonly applicationOrigin = inject(APPLICATION_ORIGIN);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly notificationService = inject(NotificationService);
@@ -402,10 +440,17 @@ export class ScanComponent implements OnInit, OnDestroy {
 
   /** Looks a code up; QR links (`navigate`) open the box at once, the rest show the result card. */
   private resolveIdentifier(identifier: string, navigate: boolean): void {
-    const normalized = identifier.trim();
-    if (!normalized) return;
+    const rawIdentifier = identifier.trim();
+    if (!rawIdentifier) return;
     const resolution = ++this.resolutionId;
     this.errorMessage.set('');
+    const normalized = normalizeQrIdentifier(rawIdentifier, this.applicationOrigin);
+    if (!normalized) {
+      this.resolving.set(false);
+      this.result.set(null);
+      this.setActionError('El QR no es válido. Usa un token o un enlace de caja de esta aplicación.');
+      return;
+    }
     this.resolving.set(true);
     this.boxService.resolveByIdentifier(normalized).subscribe({
       next: (lookup) => {
@@ -431,7 +476,7 @@ export class ScanComponent implements OnInit, OnDestroy {
         this.resolving.set(false);
         this.result.set(null);
         if (err?.status === 403) {
-          this.setActionError('No tienes acceso al warehouse de esta caja.');
+          this.setActionError('No tienes acceso al almacén de esta caja.');
         } else if (err?.status === 404) {
           this.setActionError('Código o QR no válido, o caja no encontrada.');
         } else if (err?.status === 409) {

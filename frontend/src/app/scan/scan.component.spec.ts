@@ -4,11 +4,12 @@ import { HttpTestingController } from '@angular/common/http/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { environment } from '../core/environment';
+import { APPLICATION_ORIGIN } from '../core/application-origin';
 import { createActivatedRouteMock } from '../../testing/component-test-helpers';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { BoxTreeNode } from '../services/box.service';
 import { readRecentScans } from '../services/recent-scans';
-import { ScanComponent, describeBox } from './scan.component';
+import { ScanComponent, describeBox, normalizeQrIdentifier } from './scan.component';
 
 const API = environment.apiBaseUrl;
 
@@ -45,7 +46,11 @@ describe('ScanComponent', () => {
   async function setup(params: Record<string, string> = {}, query: Record<string, string> = {}) {
     await TestBed.configureTestingModule({
       imports: [ScanComponent],
-      providers: [provideRouter([]), ...provideCommonTestProviders(), { provide: ActivatedRoute, useValue: createActivatedRouteMock(params, query) }],
+      providers: [
+        provideRouter([]),
+        ...provideCommonTestProviders([{ provide: APPLICATION_ORIGIN, useValue: 'https://warehouse.example' }]),
+        { provide: ActivatedRoute, useValue: createActivatedRouteMock(params, query) },
+      ],
     }).compileComponents();
     httpMock = TestBed.inject(HttpTestingController);
     router = TestBed.inject(Router);
@@ -122,13 +127,63 @@ describe('ScanComponent', () => {
     expect(fixture.componentInstance.errorMessage()).toContain('varias cajas');
     fixture.componentInstance.resolveManualIdentifier();
     httpMock.expectOne(`${API}/boxes/resolve/X`).flush('', { status: 403, statusText: 'Forbidden' });
-    expect(fixture.componentInstance.errorMessage()).toContain('No tienes acceso');
+    expect(fixture.componentInstance.errorMessage()).toContain('No tienes acceso al almacén');
+  });
+
+  it('resolves a legacy token and a same-origin HTTPS label URL through the manual form', async () => {
+    const fixture = await setup();
+    submit(fixture, 'qr-box-garaje');
+    httpMock.expectOne(`${API}/boxes/resolve/qr-box-garaje`).flush({ box_id: 'garaje', warehouse_id: 'wh-1', short_code: 'GAR', name: 'Garaje' });
+    httpMock.expectOne((req) => req.url === `${API}/warehouses/wh-1/boxes/tree`).flush(TREE);
+
+    submit(fixture, 'https://warehouse.example/app/scan/qr-box-cocina');
+    httpMock.expectOne(`${API}/boxes/resolve/qr-box-cocina`).flush({ box_id: 'cocina', warehouse_id: 'wh-1', short_code: 'COC3', name: 'Cocina' });
+    httpMock.expectOne((req) => req.url === `${API}/warehouses/wh-1/boxes/tree`).flush(TREE);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.scan__result')?.textContent).toContain('Caja encontrada · COC3');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('rejects a foreign QR URL without sending it to the API or following it', async () => {
+    const fixture = await setup();
+    submit(fixture, 'https://attacker.example/app/scan/qr-box-cocina');
+    fixture.detectChanges();
+
+    httpMock.expectNone(() => true);
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('El QR no es válido');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
   it('opens the box directly from a QR link', async () => {
     await setup({ qrToken: 'qr-herr' });
     httpMock.expectOne(`${API}/boxes/resolve/qr-herr`).flush({ box_id: 'herr', warehouse_id: 'wh-1', short_code: 'HERR', name: 'Herramientas' });
     expect(router.navigateByUrl).toHaveBeenCalledWith('/app/boxes/herr');
+  });
+
+  it('resolves a deep link without a selected warehouse and selects the authorized box warehouse', async () => {
+    localStorage.removeItem('mw_selected_warehouse_id');
+    await setup({ qrToken: 'qr-estanteria' });
+    httpMock.expectOne(`${API}/boxes/resolve/qr-estanteria`).flush({
+      box_id: 'estanteria', warehouse_id: 'wh-2', short_code: 'EST1', name: 'Estantería',
+    });
+
+    expect(localStorage.getItem('mw_selected_warehouse_id')).toBe('wh-2');
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/app/boxes/estanteria');
+  });
+
+  it.each([
+    [403, 'No tienes acceso al almacén de esta caja.'],
+    [404, 'Código o QR no válido, o caja no encontrada.'],
+  ])('shows a safe error for a deep link rejected with HTTP %s', async (status, message) => {
+    const fixture = await setup({ qrToken: 'qr-private-box' });
+    httpMock.expectOne(`${API}/boxes/resolve/qr-private-box`).flush('', { status, statusText: 'Lookup failed' });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain(message);
+    expect(fixture.nativeElement.querySelector('.scan__result')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Caja privada');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
   it('opens the box directly from a ?token= link', async () => {
@@ -159,6 +214,32 @@ describe('ScanComponent', () => {
     await fixture.componentInstance.startCameraScan();
     expect(fixture.componentInstance.errorMessage()).toContain('BarcodeDetector');
     if (original) (window as { BarcodeDetector?: unknown }).BarcodeDetector = original;
+  });
+});
+
+describe('normalizeQrIdentifier', () => {
+  const origin = 'https://warehouse.example';
+
+  it('keeps old tokens and extracts a once-decoded token from a new same-origin URL', () => {
+    expect(normalizeQrIdentifier('  qr-old-token  ', origin)).toBe('qr-old-token');
+    expect(normalizeQrIdentifier('https://warehouse.example/app/scan/qr-new-token', origin)).toBe('qr-new-token');
+    expect(normalizeQrIdentifier('https://warehouse.example/app/scan/qr%252Ftoken', origin)).toBe('qr%2Ftoken');
+  });
+
+  it.each([
+    'http://warehouse.example/app/scan/token',
+    'https://attacker.example/app/scan/token',
+    'https://warehouse.example/app/boxes/token',
+    'https://warehouse.example/app/scan/token?next=/app/boxes',
+    'https://warehouse.example/app/scan/token#fragment',
+    '/app/scan/token',
+    'https://warehouse.example/app/scan/%E0%A4%A',
+  ])('rejects unsupported URL %s', (value) => {
+    expect(normalizeQrIdentifier(value, origin)).toBeNull();
+  });
+
+  it('rejects HTTPS label URLs when the current app origin is HTTP', () => {
+    expect(normalizeQrIdentifier('https://warehouse.example/app/scan/token', 'http://127.0.0.1:4300')).toBeNull();
   });
 });
 

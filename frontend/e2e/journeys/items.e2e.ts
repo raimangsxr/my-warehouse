@@ -1,4 +1,4 @@
-import { accountAction, chooseOption, confirmDestructive, expect, expectNoHorizontalOverflow, expectToast, test, visit } from '../support/fixtures';
+import { accountAction, chooseOption, confirmDestructive, expect, expectNoHorizontalOverflow, expectToast, PASSWORD, test, TRASTERO, visit } from '../support/fixtures';
 import { PHOTO } from '../support/files';
 
 test.describe('Formulario de artículo', () => {
@@ -209,7 +209,7 @@ test.describe('Escanear', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'Ese código coincide con varias cajas accesibles' })).toBeVisible();
     api.fail('GET', /^\/boxes\/resolve\//, 403, 'Forbidden');
     await page.getByRole('button', { name: 'Buscar caja' }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'No tienes acceso al warehouse de esta caja.' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'No tienes acceso al almacén de esta caja.' })).toBeVisible();
     await expect(page).toHaveURL(/\/app\/scan$/);
     await expect(page.getByRole('region', { name: 'Caja encontrada' })).toHaveCount(0);
   });
@@ -235,12 +235,68 @@ test.describe('Escanear', () => {
     expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mw_recent_scans:')))).toEqual([]);
   });
 
-  test('un enlace de QR se resuelve automáticamente', async ({ page, api }) => {
+  test('un enlace externo abre el detalle de la caja y su contenido', async ({ page, api }, testInfo) => {
     void api;
     await page.goto('/app/scan/qr-box-garaje');
     await expect(page).toHaveURL(/\/app\/boxes\/box-garaje$/);
+    await expect(page.getByRole('heading', { name: 'Garaje', level: 1 })).toBeVisible();
+    await expect(page.getByText('Alargador 5 m')).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+
     await page.goto('/app/scan?token=qr-box-cocina');
     await expect(page).toHaveURL(/\/app\/boxes\/box-cocina$/);
+    await expect(page.getByRole('heading', { name: 'Cocina', level: 1 })).toBeVisible();
+    await expect(page.getByText('Sartén 28 cm')).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
+  test('la cámara interna acepta una etiqueta nueva y la entrada manual mantiene el token antiguo', async ({ page, api }, testInfo) => {
+    void api;
+    await page.addInitScript(() => {
+      class TestBarcodeDetector {
+        async detect() {
+          return [{ rawValue: `${window.location.origin}/app/scan/qr-box-cocina` }];
+        }
+      }
+      Object.defineProperty(window, 'BarcodeDetector', { configurable: true, value: TestBarcodeDetector });
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: async () => new MediaStream(), enumerateDevices: async () => [] },
+      });
+    });
+    await visit(page, testInfo, '/app/scan', 'Escanear');
+
+    await manual(page, 'qr-box-garaje');
+    await expect(page.getByRole('region', { name: 'Caja encontrada' })).toContainText('Caja encontrada · GAR1');
+    await page.getByRole('button', { name: 'Iniciar cámara' }).click();
+    const result = page.getByRole('region', { name: 'Caja encontrada' });
+    await expect(result).toContainText('Caja encontrada · COC3');
+    await expect(result.getByRole('link', { name: 'Abrir caja' })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
+  test('un QR de otro almacén accesible selecciona ese almacén antes de abrir el detalle', async ({ page, api }, testInfo) => {
+    void api;
+    await page.goto('/app/scan/qr-box-estanteria');
+    await expect(page).toHaveURL(/\/app\/boxes\/box-estanteria$/);
+    await expect(page.getByRole('heading', { name: 'Estantería', level: 1 })).toBeVisible();
+    await expect(page.getByText('Bicicleta')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('mw_selected_warehouse_id'))).toBe(TRASTERO);
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
+  test('un QR sin acceso o borrado muestra un error sin datos de la caja', async ({ page, api }, testInfo) => {
+    const membership = api.memberships.findIndex((entry) => entry.user_id === 'u-ana' && entry.warehouse_id === TRASTERO);
+    expect(membership).toBeGreaterThanOrEqual(0);
+    api.memberships.splice(membership, 1);
+    await page.goto('/app/scan/qr-box-estanteria');
+    await expect(page.getByRole('alert')).toContainText('No tienes acceso al almacén de esta caja.');
+    await expect(page.getByRole('heading', { name: 'Estantería' })).toHaveCount(0);
+
+    await page.goto('/app/scan/qr-missing-box');
+    await expect(page.getByRole('alert')).toContainText('Código o QR no válido, o caja no encontrada.');
+    await expect(page.getByRole('heading', { name: 'Caja privada' })).toHaveCount(0);
+    await expectNoHorizontalOverflow(page, testInfo);
   });
 
   test('sin escaneo nativo la cámara indica usar el código manual', async ({ page, api }, testInfo) => {
@@ -251,5 +307,28 @@ test.describe('Escanear', () => {
     await visit(page, testInfo, '/app/scan', 'Escanear');
     await page.getByRole('button', { name: 'Iniciar cámara' }).click();
     await expect(page.getByText(/no soporta BarcodeDetector/).first()).toBeVisible();
+  });
+});
+
+test.describe('Apertura externa sin sesión', () => {
+  test('conserva el QR durante el login y abre el contenido del detalle', async ({ page, api }, testInfo) => {
+    void api;
+    await page.goto('/');
+    await page.evaluate(() => {
+      localStorage.removeItem('mw_access_token');
+      localStorage.removeItem('mw_refresh_token');
+      localStorage.removeItem('mw_selected_warehouse_id');
+    });
+
+    await page.goto('/app/scan/qr-box-garaje');
+    await expect(page).toHaveURL(/\/login\?redirect=/);
+    await page.getByLabel('Email').fill('ana@example.com');
+    await page.getByLabel('Contraseña').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Entrar' }).click();
+
+    await expect(page).toHaveURL(/\/app\/boxes\/box-garaje$/);
+    await expect(page.getByRole('heading', { name: 'Garaje', level: 1 })).toBeVisible();
+    await expect(page.getByText('Alargador 5 m')).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
   });
 });
