@@ -1,6 +1,7 @@
+import hashlib
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,13 +20,22 @@ from app.schemas.reorganization import (
     ReorganizationDivisionRequest,
     ReorganizationPlanResponse,
     ReorganizationStepUpdateRequest,
+    ReorganizationSuggestionItemResponse,
+    ReorganizationSuggestionPlanRequest,
+    ReorganizationSuggestionResponse,
+    ReorganizationSuggestionsResponse,
     ReorganizationUndoRequest,
     ReorganizationUndoResponse,
 )
 from app.services.activity import record_activity
 from app.services.box_codes import generate_unique_short_code
 from app.services.item_movement import move_item
-from app.services.reorganization import get_valid_destination, serialize_plan
+from app.services.reorganization import _box_summary, get_valid_destination, serialize_plan
+from app.services.reorganization_suggestions import (
+    build_affinity_suggestions,
+    load_task_vocabulary,
+    select_suggestion_destinations,
+)
 from app.services.sync_log import append_change_log
 
 router = APIRouter(prefix="/warehouses/{warehouse_id}/reorganization", tags=["reorganization"])
@@ -57,6 +67,369 @@ def get_active_plan(
         )
     )
     return serialize_plan(db, plan) if plan is not None else None
+
+
+@router.get("/suggestions", response_model=ReorganizationSuggestionsResponse)
+def get_suggestions(
+    warehouse_id: str,
+    response: Response,
+    _membership=Depends(require_warehouse_administrator),
+    db: Session = Depends(get_db),
+) -> ReorganizationSuggestionsResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    _vocabulary, _boxes_by_id, _items_by_id, _groups, payload = _get_suggestion_context(
+        db, warehouse_id
+    )
+    return payload
+
+
+def _get_suggestion_context(db: Session, warehouse_id: str):
+    vocabulary = load_task_vocabulary()
+    boxes_by_id = {
+        box.id: box
+        for box in db.scalars(select(Box).where(Box.warehouse_id == warehouse_id)).all()
+    }
+    item_rows = db.execute(
+        select(Item, Box)
+        .join(Box, Box.id == Item.box_id)
+        .where(
+            Item.warehouse_id == warehouse_id,
+            Item.deleted_at.is_(None),
+            Box.warehouse_id == warehouse_id,
+            Box.deleted_at.is_(None),
+            Box.kind == "normal",
+        )
+        .order_by(Item.id)
+    ).all()
+    if not item_rows:
+        return (
+            vocabulary,
+            boxes_by_id,
+            {},
+            [],
+            ReorganizationSuggestionsResponse(
+                suggestions=[], vocabulary_version=vocabulary.version
+            ),
+        )
+
+    medication_item_ids = set(
+        db.scalars(
+            select(MedicationBox.item_id).where(
+                MedicationBox.warehouse_id == warehouse_id,
+                MedicationBox.removed_at.is_(None),
+            )
+        ).all()
+    )
+    items = [item for item, _box in item_rows if item.id not in medication_item_ids]
+    item_by_id = {item.id: item for item in items}
+    box_locations = {
+        box.id: box.physical_location for _item, box in item_rows if box.id in boxes_by_id
+    }
+    groups = build_affinity_suggestions(items, box_locations, limit=None)
+    suggestions = select_suggestion_destinations(
+        groups, item_by_id, boxes_by_id, limit=10
+    )
+    payload = _serialize_suggestions(
+        vocabulary.version, suggestions, item_by_id, boxes_by_id
+    )
+    return vocabulary, boxes_by_id, item_by_id, suggestions, payload
+
+
+def _serialize_suggestions(vocabulary_version, suggestions, item_by_id, boxes_by_id):
+    serialized: list[ReorganizationSuggestionResponse] = []
+    for suggestion in suggestions:
+        destination = boxes_by_id.get(suggestion.destination_box_id or "")
+        if destination is None:
+            continue
+        evidence_terms = suggestion.evidence_by_item
+        unique_evidence = {
+            term for terms in evidence_terms.values() for term in terms
+        }
+        reasons = sorted(
+            _suggestion_reason(term) for term in unique_evidence
+        )
+        serialized.append(
+            ReorganizationSuggestionResponse(
+                id=_suggestion_id(vocabulary_version, suggestion.item_ids),
+                items=[
+                    ReorganizationSuggestionItemResponse(
+                        id=item_by_id[item_id].id,
+                        name=item_by_id[item_id].name,
+                        version=item_by_id[item_id].version,
+                        box=_box_summary(
+                            boxes_by_id.get(item_by_id[item_id].box_id),
+                            boxes_by_id,
+                            item_by_id[item_id].box_id,
+                        ),
+                        evidence_terms=list(evidence_terms.get(item_id, ())),
+                    )
+                    for item_id in suggestion.item_ids
+                ],
+                destination_box=_box_summary(destination, boxes_by_id, destination.id),
+                reasons=reasons,
+                confidence=suggestion.confidence,
+                transfers=suggestion.transfers,
+                boxes_to_open=suggestion.boxes_to_open,
+            )
+        )
+    return ReorganizationSuggestionsResponse(
+        suggestions=serialized, vocabulary_version=vocabulary_version
+    )
+
+
+def _suggestion_id(vocabulary_version: str, item_ids: tuple[str, ...]) -> str:
+    stable_key = f"{vocabulary_version}:{':'.join(item_ids)}"
+    return hashlib.sha256(stable_key.encode("utf-8")).hexdigest()[:24]
+
+
+def _suggestion_reason(term: str) -> str:
+    if term == "ubicación compartida":
+        return "Ubicación común de cajas (señal débil)"
+    if term.startswith("tarea:"):
+        return f"Tarea relacionada: {term.partition(':')[2]}"
+    return f"Término compartido: {term}"
+
+
+def _raise_suggestion_conflict(
+    db: Session, warehouse_id: str, message: str
+) -> None:
+    _vocabulary, _boxes, _items, _groups, updated = _get_suggestion_context(
+        db, warehouse_id
+    )
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": "suggestion_changed",
+            "message": message,
+            "suggestions": updated.model_dump(mode="json"),
+        },
+    )
+
+
+@router.post(
+    "/plans",
+    response_model=ReorganizationPlanResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_suggestion_plan(
+    warehouse_id: str,
+    payload: ReorganizationSuggestionPlanRequest,
+    response: Response,
+    _membership=Depends(require_warehouse_administrator),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ReorganizationPlanResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    existing = db.scalar(
+        select(ReorganizationPlan).where(
+            ReorganizationPlan.warehouse_id == warehouse_id,
+            ReorganizationPlan.request_id == payload.request_id,
+        )
+    )
+    if existing is not None:
+        return serialize_plan(db, existing)
+
+    active_plan = db.scalar(
+        select(ReorganizationPlan)
+        .where(
+            ReorganizationPlan.warehouse_id == warehouse_id,
+            ReorganizationPlan.status == "active",
+        )
+        .with_for_update()
+    )
+    if active_plan is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "active_plan_exists",
+                "plan_id": active_plan.id,
+                "message": "Continúa o cancela la organización activa antes de aceptar otra sugerencia.",
+            },
+        )
+
+    vocabulary, _boxes_by_id, item_by_id, suggestions, _current_response = (
+        _get_suggestion_context(db, warehouse_id)
+    )
+    suggestion = next(
+        (
+            candidate
+            for candidate in suggestions
+            if _suggestion_id(vocabulary.version, candidate.item_ids)
+            == payload.suggestion_id
+        ),
+        None,
+    )
+    if suggestion is None:
+        _raise_suggestion_conflict(
+            db, warehouse_id, "La sugerencia cambió. Revisa las sugerencias actualizadas."
+        )
+
+    selected_ids = [item.item_id for item in payload.items]
+    if len(set(selected_ids)) != len(selected_ids):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No repitas artículos en la sugerencia aceptada.",
+        )
+    if not set(selected_ids).issubset(suggestion.item_ids):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selecciona artículos de la sugerencia actual.",
+        )
+    for selected in payload.items:
+        current_item = item_by_id.get(selected.item_id)
+        if (
+            current_item is None
+            or current_item.version != selected.version
+            or current_item.box_id != selected.box_id
+        ):
+            _raise_suggestion_conflict(
+                db,
+                warehouse_id,
+                "Un artículo cambió de caja o versión. Revisa la sugerencia actualizada.",
+            )
+
+    source_box_ids = {item_by_id[item_id].box_id for item_id in selected_ids}
+    locked_box_ids = source_box_ids | {payload.destination_box_id}
+    locked_boxes = list(
+        db.scalars(
+            select(Box)
+            .where(Box.id.in_(locked_box_ids), Box.warehouse_id == warehouse_id)
+            .order_by(Box.id)
+            .with_for_update()
+        ).all()
+    )
+    locked_boxes_by_id = {box.id: box for box in locked_boxes}
+    if any(
+        (box := locked_boxes_by_id.get(box_id)) is None
+        or box.deleted_at is not None
+        or box.kind != "normal"
+        for box_id in source_box_ids
+    ):
+        _raise_suggestion_conflict(
+            db, warehouse_id, "Una caja de origen cambió. Revisa la sugerencia actualizada."
+        )
+
+    destination_box = get_valid_destination(
+        db,
+        warehouse_id=warehouse_id,
+        destination_box_id=payload.destination_box_id,
+        current_box_id=None,
+    )
+    selected_items = list(
+        db.scalars(
+            select(Item)
+            .where(
+                Item.id.in_(selected_ids),
+                Item.warehouse_id == warehouse_id,
+                Item.deleted_at.is_(None),
+            )
+            .order_by(Item.id)
+            .with_for_update()
+        ).all()
+    )
+    if len(selected_items) != len(selected_ids):
+        _raise_suggestion_conflict(
+            db, warehouse_id, "Un artículo dejó de estar activo. Revisa las sugerencias actualizadas."
+        )
+    expected_by_id = {selected.item_id: selected for selected in payload.items}
+    if any(
+        item.version != expected_by_id[item.id].version
+        or item.box_id != expected_by_id[item.id].box_id
+        for item in selected_items
+    ):
+        _raise_suggestion_conflict(
+            db,
+            warehouse_id,
+            "Un artículo cambió de caja o versión. Revisa la sugerencia actualizada.",
+        )
+
+    medication_item_ids = set(
+        db.scalars(
+            select(MedicationBox.item_id).where(
+                MedicationBox.item_id.in_(selected_ids),
+                MedicationBox.warehouse_id == warehouse_id,
+                MedicationBox.removed_at.is_(None),
+            )
+        ).all()
+    )
+    if medication_item_ids:
+        _raise_suggestion_conflict(
+            db, warehouse_id, "Un artículo pertenece a medicamentos. Revisa las sugerencias actualizadas."
+        )
+
+    source_box_ids = {item.box_id for item in selected_items}
+    source_boxes = list(
+        db.scalars(
+            select(Box)
+            .where(
+                Box.id.in_(source_box_ids),
+                Box.warehouse_id == warehouse_id,
+                Box.deleted_at.is_(None),
+                Box.kind == "normal",
+            )
+            .with_for_update()
+        ).all()
+    )
+    if len(source_boxes) != len(source_box_ids):
+        _raise_suggestion_conflict(
+            db, warehouse_id, "Una caja de origen cambió. Revisa las sugerencias actualizadas."
+        )
+
+    moved_items = [item for item in selected_items if item.box_id != destination_box.id]
+    if not moved_items:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Los artículos seleccionados ya están en la caja de destino.",
+        )
+    plan = ReorganizationPlan(
+        warehouse_id=warehouse_id,
+        request_id=payload.request_id,
+        source_box_id=min(item.box_id for item in moved_items),
+        destination_box_id=destination_box.id,
+        created_by=current_user.id,
+    )
+    db.add(plan)
+    db.flush()
+    db.add_all(
+        [
+            ReorganizationStep(
+                plan_id=plan.id,
+                item_id=item.id,
+                source_box_id=item.box_id,
+                destination_box_id=destination_box.id,
+                item_version=item.version,
+            )
+            for item in moved_items
+        ]
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        existing = db.scalar(
+            select(ReorganizationPlan).where(
+                ReorganizationPlan.warehouse_id == warehouse_id,
+                ReorganizationPlan.request_id == payload.request_id,
+            )
+        )
+        if existing is not None:
+            return serialize_plan(db, existing)
+        active_plan = db.scalar(
+            select(ReorganizationPlan).where(
+                ReorganizationPlan.warehouse_id == warehouse_id,
+                ReorganizationPlan.status == "active",
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "active_plan_exists",
+                "plan_id": active_plan.id if active_plan is not None else None,
+                "message": "Continúa o cancela la organización activa antes de aceptar otra sugerencia.",
+            },
+        ) from exc
+    db.refresh(plan)
+    return serialize_plan(db, plan)
 
 
 @router.post("/divisions", response_model=ReorganizationPlanResponse, status_code=status.HTTP_201_CREATED)

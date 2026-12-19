@@ -16,6 +16,20 @@ export interface ReorganizationDivisionRequest {
   item_ids: string[];
 }
 
+export interface ReorganizationSuggestionPlanItemSelection {
+  item_id: string;
+  box_id: string;
+  version: number;
+}
+
+export interface ReorganizationSuggestionPlanRequest {
+  request_id: string;
+  source: 'suggestion';
+  suggestion_id: string;
+  destination_box_id: string;
+  items: ReorganizationSuggestionPlanItemSelection[];
+}
+
 export interface ReorganizationStepUpdateRequest {
   action: ReorganizationStepAction;
   destination_box_id?: string | null;
@@ -39,6 +53,29 @@ export interface ReorganizationBoxSummary {
   deleted_at: string | null;
   path: string[];
   path_ids: string[];
+}
+
+export interface ReorganizationSuggestionItem {
+  id: string;
+  name: string;
+  version: number;
+  box: ReorganizationBoxSummary;
+  evidence_terms: string[];
+}
+
+export interface ReorganizationSuggestion {
+  id: string;
+  items: ReorganizationSuggestionItem[];
+  destination_box: ReorganizationBoxSummary;
+  reasons: string[];
+  confidence: 'Alta' | 'Media';
+  transfers: number;
+  boxes_to_open: number;
+}
+
+export interface ReorganizationSuggestionsResponse {
+  suggestions: ReorganizationSuggestion[];
+  vocabulary_version: string;
 }
 
 export interface ReorganizationItemSummary {
@@ -152,8 +189,19 @@ export class ReorganizationService {
     return this.http.get<ReorganizationPlan | null>(this.url(warehouseId, '/active'));
   }
 
+  suggestions(warehouseId: string): Observable<ReorganizationSuggestionsResponse> {
+    return this.http.get<ReorganizationSuggestionsResponse>(this.url(warehouseId, '/suggestions'));
+  }
+
   divide(warehouseId: string, payload: ReorganizationDivisionRequest): Observable<ReorganizationPlan> {
     return this.http.post<ReorganizationPlan>(this.url(warehouseId, '/divisions'), payload);
+  }
+
+  acceptSuggestion(
+    warehouseId: string,
+    payload: ReorganizationSuggestionPlanRequest,
+  ): Observable<ReorganizationPlan> {
+    return this.http.post<ReorganizationPlan>(this.url(warehouseId, '/plans'), payload);
   }
 
   get(warehouseId: string, planId: string): Observable<ReorganizationPlan> {

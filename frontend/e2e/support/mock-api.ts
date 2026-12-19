@@ -23,6 +23,9 @@ import type {
   ReorganizationConfirmationResult,
   ReorganizationConfirmationStatus,
   ReorganizationPlan,
+  ReorganizationSuggestion,
+  ReorganizationSuggestionPlanRequest,
+  ReorganizationSuggestionsResponse,
   ReorganizationStep,
   ReorganizationUndoResult,
 } from '../../src/app/services/reorganization.service';
@@ -161,6 +164,7 @@ export class MockApi {
   readonly medicationBoxes: MedicationBox[] = [];
   readonly reorganizationPlans: ReorganizationPlan[] = [];
   readonly reorganizationConfirmationResults = new Map<string, ReorganizationConfirmationResult>();
+  suggestionsAvailable = true;
   private reorganizationSequence = 0;
 
   /** Adds medication fixtures for journeys without changing existing inventory counts. */
@@ -248,6 +252,44 @@ export class MockApi {
   private readonly overrides: Override[] = [];
   private seq = 10;
   private idCounter = 0;
+
+  seedActiveReorganizationPlan(): void {
+    const source = this.findBox(CASA, 'box-herramientas');
+    const destination = this.findBox(CASA, 'box-cocina');
+    const toSummary = (target: Box) => {
+      const path = this.pathOf(target.id);
+      return {
+        id: target.id,
+        name: target.name,
+        short_code: target.short_code,
+        kind: target.kind,
+        is_inbound: target.is_inbound,
+        deleted_at: target.deleted_at,
+        path: path.map((entry) => entry.name),
+        path_ids: path.map((entry) => entry.id),
+      };
+    };
+    const sourceSummary = toSummary(source);
+    const destinationSummary = toSummary(destination);
+    this.reorganizationPlans.push({
+      id: 'active-plan-fixture',
+      warehouse_id: CASA,
+      request_id: 'active-plan-request-123',
+      status: 'active',
+      source_box: sourceSummary,
+      destination_box: destinationSummary,
+      version: 1,
+      created_by: 'u-ana',
+      closed_by: null,
+      created_at: T0,
+      updated_at: T0,
+      groups: [],
+      steps: [],
+      progress: { total_steps: 0, completed_steps: 0, remaining_steps: 0, percent: 100 },
+      summary: { total_steps: 0, moved_items: 0, omitted_items: 0, excluded_items: 0, pending_items: 0, conflict_items: 0 },
+      can_undo: false,
+    });
+  }
 
   /** Make the next `times` matching requests answer with an error. */
   fail(method: string, pattern: RegExp, status: number, detail = 'Simulated failure', times = 1): void {
@@ -803,9 +845,123 @@ export class MockApi {
       };
     };
 
+    if (rest === '/reorganization/suggestions' && method === 'GET') {
+      return { body: this.reorganizationSuggestions(warehouseId) };
+    }
     if (rest === '/reorganization/active' && method === 'GET') {
       const plan = activePlan();
       return { body: plan ? serialize(plan) : null };
+    }
+    if (rest === '/reorganization/plans' && method === 'POST') {
+      const request = body as ReorganizationSuggestionPlanRequest;
+      const existing = this.reorganizationPlans.find((candidate) =>
+        candidate.warehouse_id === warehouseId && candidate.request_id === request.request_id,
+      );
+      if (existing) return { status: 201, body: serialize(existing) };
+      if (activePlan()) throw new HttpError(409, 'Active reorganization exists');
+
+      const suggestion = this.reorganizationSuggestions(warehouseId).suggestions.find(
+        (candidate) => candidate.id === request.suggestion_id,
+      );
+      if (!suggestion) throw new HttpError(409, 'Suggestion changed');
+      const itemById = new Map(this.items.map((entry) => [entry.id, entry]));
+      const selectedItems = request.items.map((selection) => itemById.get(selection.item_id));
+      if (
+        selectedItems.some((selected) => !selected)
+        || request.items.some((selection, index) => {
+          const current = selectedItems[index];
+          return !current
+            || current.warehouse_id !== warehouseId
+            || current.deleted_at !== null
+            || current.version !== selection.version
+            || current.box_id !== selection.box_id
+            || !suggestion.items.some((candidate) => candidate.id === selection.item_id);
+        })
+      ) {
+        throw new HttpError(409, 'Suggestion changed');
+      }
+      const destination = this.findBox(warehouseId, request.destination_box_id);
+      if (destination.kind !== 'normal' || destination.is_inbound || destination.deleted_at !== null) {
+        throw new HttpError(422, 'Invalid suggestion destination');
+      }
+      const movedItems = selectedItems.filter((selected) => selected!.box_id !== destination.id);
+      if (!movedItems.length) throw new HttpError(422, 'No transfers selected');
+      this.reorganizationSequence += 1;
+      const sequence = this.reorganizationSequence;
+      const source = this.findBox(warehouseId, movedItems[0]!.box_id);
+      const sourceSummary = {
+        id: source.id,
+        name: source.name,
+        short_code: source.short_code,
+        kind: source.kind,
+        is_inbound: source.is_inbound,
+        deleted_at: source.deleted_at,
+        path: this.pathOf(source.id).map((entry) => entry.name),
+        path_ids: this.pathOf(source.id).map((entry) => entry.id),
+      };
+      const destinationPath = this.pathOf(destination.id);
+      const destinationSummary = {
+        id: destination.id,
+        name: destination.name,
+        short_code: destination.short_code,
+        kind: destination.kind,
+        is_inbound: destination.is_inbound,
+        deleted_at: destination.deleted_at,
+        path: destinationPath.map((entry) => entry.name),
+        path_ids: destinationPath.map((entry) => entry.id),
+      };
+      const steps: ReorganizationStep[] = movedItems.map((selected, index) => {
+        const current = selected!;
+        const sourceBox = this.findBox(warehouseId, current.box_id);
+        const sourcePath = this.pathOf(sourceBox.id);
+        const stepSource = {
+          id: sourceBox.id,
+          name: sourceBox.name,
+          short_code: sourceBox.short_code,
+          kind: sourceBox.kind,
+          is_inbound: sourceBox.is_inbound,
+          deleted_at: sourceBox.deleted_at,
+          path: sourcePath.map((entry) => entry.name),
+          path_ids: sourcePath.map((entry) => entry.id),
+        };
+        return {
+          id: `suggestion-step-${sequence}-${index + 1}`,
+          item_id: current.id,
+          source_box_id: current.box_id,
+          destination_box_id: destination.id,
+          item_version: current.version,
+          status: 'pending',
+          confirmation_id: null,
+          group_seq: null,
+          undo_id: null,
+          conflict_reason: null,
+          item: null,
+          source_box: stepSource,
+          destination_box: destinationSummary,
+          current_box: stepSource,
+          current_version: current.version,
+        };
+      });
+      const plan: ReorganizationPlan = {
+        id: `suggestion-plan-${sequence}`,
+        warehouse_id: warehouseId,
+        request_id: request.request_id,
+        status: 'active',
+        source_box: sourceSummary,
+        destination_box: destinationSummary,
+        version: 1,
+        created_by: userId,
+        closed_by: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        groups: [],
+        steps,
+        progress: { total_steps: steps.length, completed_steps: 0, remaining_steps: steps.length, percent: 0 },
+        summary: { total_steps: steps.length, moved_items: 0, omitted_items: 0, excluded_items: 0, pending_items: steps.length, conflict_items: 0 },
+        can_undo: false,
+      };
+      this.reorganizationPlans.push(plan);
+      return { status: 201, body: serialize(plan) };
     }
     if (rest === '/reorganization/divisions' && method === 'POST') {
       if (activePlan()) throw new HttpError(409, 'Active reorganization exists');
@@ -949,6 +1105,60 @@ export class MockApi {
       return { body: serialize(plan) };
     }
     return undefined;
+  }
+
+  private reorganizationSuggestions(warehouseId: string): ReorganizationSuggestionsResponse {
+    const empty: ReorganizationSuggestionsResponse = { suggestions: [], vocabulary_version: '1' };
+    if (!this.suggestionsAvailable || warehouseId !== CASA) return empty;
+    const candidateIds = ['item-taladro', 'item-destornilladores', 'item-alargador'];
+    const selected = candidateIds
+      .map((id) => this.items.find((entry) => entry.id === id))
+      .filter((entry): entry is ItemRecord => Boolean(
+        entry
+        && entry.warehouse_id === warehouseId
+        && entry.deleted_at === null
+        && this.boxes.some((target) => target.id === entry.box_id && target.kind === 'normal' && target.deleted_at === null),
+      ));
+    if (selected.length < 2) return empty;
+
+    const toSummary = (boxId: string) => {
+      const target = this.findBox(warehouseId, boxId);
+      const path = this.pathOf(target.id);
+      return {
+        id: target.id,
+        name: target.name,
+        short_code: target.short_code,
+        kind: target.kind,
+        is_inbound: target.is_inbound,
+        deleted_at: target.deleted_at,
+        path: path.map((entry) => entry.name),
+        path_ids: path.map((entry) => entry.id),
+      };
+    };
+    const destination = selected.find((entry) => entry.box_id === 'box-herramientas') ?? selected[0]!;
+    const items = selected.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      version: entry.version,
+      box: toSummary(entry.box_id),
+      evidence_terms: entry.id === 'item-alargador'
+        ? ['eléctrico', 'etiqueta compartida']
+        : ['bricolaje', 'etiqueta compartida'],
+    }));
+    const transfers = selected.filter((entry) => entry.box_id !== destination.box_id).length;
+    const boxesToOpen = new Set(
+      selected.filter((entry) => entry.box_id !== destination.box_id).map((entry) => entry.box_id),
+    ).size;
+    const suggestion: ReorganizationSuggestion = {
+      id: 'suggestion-tools',
+      items,
+      destination_box: toSummary(destination.box_id),
+      reasons: ['Etiquetas compartidas: bricolaje y eléctrico', 'Tarea relacionada: reparaciones domésticas'],
+      confidence: 'Alta',
+      transfers,
+      boxes_to_open: boxesToOpen,
+    };
+    return { suggestions: [suggestion], vocabulary_version: '1' };
   }
 
   private settingsRoute(

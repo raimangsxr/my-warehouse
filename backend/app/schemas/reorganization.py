@@ -15,6 +15,20 @@ class ReorganizationDivisionRequest(BaseModel):
     item_ids: list[str] = Field(default_factory=list, max_length=200)
 
 
+class ReorganizationSuggestionItemSelection(BaseModel):
+    item_id: str = Field(min_length=1, max_length=36)
+    box_id: str = Field(min_length=1, max_length=36)
+    version: int = Field(ge=1)
+
+
+class ReorganizationSuggestionPlanRequest(BaseModel):
+    request_id: str = Field(min_length=8, max_length=64)
+    source: Literal["suggestion"]
+    suggestion_id: str = Field(min_length=24, max_length=24)
+    destination_box_id: str = Field(min_length=1, max_length=36)
+    items: list[ReorganizationSuggestionItemSelection] = Field(min_length=1, max_length=30)
+
+
 class ReorganizationStepUpdateRequest(BaseModel):
     action: Literal["exclude", "skip", "retarget", "accept_location"]
     destination_box_id: str | None = Field(default=None, min_length=1, max_length=36)
@@ -38,6 +52,29 @@ class ReorganizationBoxSummary(BaseModel):
     deleted_at: datetime | None = None
     path: list[str] = Field(default_factory=list)
     path_ids: list[str] = Field(default_factory=list)
+
+
+class ReorganizationSuggestionItemResponse(BaseModel):
+    id: str
+    name: str
+    version: int
+    box: ReorganizationBoxSummary
+    evidence_terms: list[str] = Field(default_factory=list)
+
+
+class ReorganizationSuggestionResponse(BaseModel):
+    id: str
+    items: list[ReorganizationSuggestionItemResponse]
+    destination_box: ReorganizationBoxSummary
+    reasons: list[str] = Field(default_factory=list)
+    confidence: Literal["Alta", "Media"]
+    transfers: int
+    boxes_to_open: int
+
+
+class ReorganizationSuggestionsResponse(BaseModel):
+    suggestions: list[ReorganizationSuggestionResponse] = Field(default_factory=list)
+    vocabulary_version: str
 
 
 class ReorganizationItemSummary(BaseModel):
