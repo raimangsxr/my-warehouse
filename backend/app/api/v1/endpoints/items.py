@@ -41,6 +41,7 @@ from app.services.item_media import (
     quarantine_item_photo,
     restore_quarantined_photo,
 )
+from app.services.item_movement import ensure_item_move_keeps_box_kind, move_item
 from app.services.item_tombstones import lock_item_tombstone_key
 from app.services.llm_enrichment import generate_item_draft_from_photo, generate_tags_and_aliases
 from app.services.medication_expiry import next_expiry_by_item
@@ -68,20 +69,6 @@ def _get_active_box(db: Session, warehouse_id: str, box_id: str) -> Box:
     if box is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Box not found")
     return box
-
-
-def _ensure_item_move_keeps_box_kind(
-    db: Session,
-    warehouse_id: str,
-    item: Item,
-    target_box: Box,
-) -> None:
-    source_box = _get_active_box(db, warehouse_id, item.box_id)
-    if source_box.kind != target_box.kind:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Items can only be moved between boxes of the same kind",
-        )
 
 
 def _get_item(
@@ -595,9 +582,6 @@ def get_item(
 
 
 # Field names recorded in `item.updated`; values are never copied into the activity.
-_TRACKED_ITEM_FIELDS = ("name", "description", "photo_url", "tags", "aliases")
-
-
 def _record_item_update_activity(
     db: Session,
     *,
@@ -605,26 +589,8 @@ def _record_item_update_activity(
     actor_user_id: str,
     item: Item,
     previous: dict,
-    target_box: Box | None,
 ) -> None:
-    """Adds `item.moved` and/or `item.updated` for what really changed, in the caller's transaction."""
-    if item.box_id != previous["box_id"]:
-        origin = db.get(Box, previous["box_id"]) if previous["box_id"] else None
-        record_activity(
-            db,
-            warehouse_id=warehouse_id,
-            actor_user_id=actor_user_id,
-            event_type="item.moved",
-            entity_type="item",
-            entity_id=item.id,
-            metadata={
-                "name": item.name,
-                "from_box_id": previous["box_id"],
-                "from_box_name": origin.name if origin else None,
-                "to_box_id": item.box_id,
-                "to_box_name": target_box.name if target_box else None,
-            },
-        )
+    """Adds `item.updated` for changed content fields in the caller's transaction."""
     current = {
         "name": item.name,
         "description": item.description,
@@ -632,7 +598,7 @@ def _record_item_update_activity(
         "tags": list(item.tags or []),
         "aliases": list(item.aliases or []),
     }
-    fields = [field for field in _TRACKED_ITEM_FIELDS if current[field] != previous[field]]
+    fields = [field for field in ("name", "description", "photo_url", "tags", "aliases") if current[field] != previous[field]]
     if fields:
         record_activity(
             db,
@@ -661,7 +627,7 @@ def update_item(
         current_user.id,
         sorted(payload.model_fields_set),
     )
-    item = _get_item(db, warehouse_id, item_id)
+    item = _get_item(db, warehouse_id, item_id, for_update=True)
     previous = {
         "box_id": item.box_id,
         "name": item.name,
@@ -674,10 +640,11 @@ def update_item(
     changed = False
     changed_text = False
     target_box: Box | None = None
+    movement_target: Box | None = None
     if payload.box_id is not None:
         target_box = _get_active_box(db, warehouse_id, payload.box_id)
-        _ensure_item_move_keeps_box_kind(db, warehouse_id, item, target_box)
-        item.box_id = payload.box_id
+        if target_box.id != item.box_id:
+            movement_target = target_box
         changed = True
     if payload.name is not None:
         item.name = payload.name.strip()
@@ -699,31 +666,40 @@ def update_item(
 
     if changed:
         _apply_llm_autogen_if_enabled(db, warehouse_id, item, changed_text=changed_text)
-        _record_item_update_activity(
-            db,
-            warehouse_id=warehouse_id,
-            actor_user_id=current_user.id,
-            item=item,
-            previous=previous,
-            target_box=target_box,
-        )
-        item.version += 1
-        append_change_log(
-            db,
-            warehouse_id=warehouse_id,
-            entity_type="item",
-            entity_id=item.id,
-            action="update",
-            entity_version=item.version,
-            payload={
-                "box_id": item.box_id,
-                "name": item.name,
-                "description": item.description,
-                "photo_url": item.photo_url,
-                "tags": item.tags or [],
-                "aliases": item.aliases or [],
-            },
-        )
+        if movement_target is not None:
+            move_item(
+                db,
+                warehouse_id=warehouse_id,
+                actor_user_id=current_user.id,
+                item=item,
+                target_box=movement_target,
+                previous=previous,
+            )
+        else:
+            _record_item_update_activity(
+                db,
+                warehouse_id=warehouse_id,
+                actor_user_id=current_user.id,
+                item=item,
+                previous=previous,
+            )
+            item.version += 1
+            append_change_log(
+                db,
+                warehouse_id=warehouse_id,
+                entity_type="item",
+                entity_id=item.id,
+                action="update",
+                entity_version=item.version,
+                payload={
+                    "box_id": item.box_id,
+                    "name": item.name,
+                    "description": item.description,
+                    "photo_url": item.photo_url,
+                    "tags": item.tags or [],
+                    "aliases": item.aliases or [],
+                },
+            )
         db.commit()
         db.refresh(item)
         logger.info("Item updated warehouse_id=%s item_id=%s", warehouse_id, item.id)
@@ -1077,7 +1053,12 @@ def batch_action(
         target_box = _get_active_box(db, warehouse_id, payload.target_box_id)
         batch_metadata.update({"target_box_id": target_box.id, "target_box_name": target_box.name})
         for item in items:
-            _ensure_item_move_keeps_box_kind(db, warehouse_id, item, target_box)
+            ensure_item_move_keeps_box_kind(
+                db,
+                warehouse_id=warehouse_id,
+                item=item,
+                target_box=target_box,
+            )
         for item in items:
             item.box_id = payload.target_box_id
             item.version += 1

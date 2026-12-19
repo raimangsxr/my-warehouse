@@ -14,6 +14,7 @@ from app.models.membership import Membership
 from app.models.password_reset_token import PasswordResetToken
 from app.models.processed_command import ProcessedCommand
 from app.models.refresh_token import RefreshToken
+from app.models.reorganization import ReorganizationPlan, ReorganizationStep
 from app.models.smtp_setting import SMTPSetting
 from app.models.stock_movement import StockMovement
 from app.models.sync_conflict import SyncConflict
@@ -39,6 +40,8 @@ __all__ = [
     "PasswordResetToken",
     "ProcessedCommand",
     "RefreshToken",
+    "ReorganizationPlan",
+    "ReorganizationStep",
     "SMTPSetting",
     "StockMovement",
     "SyncConflict",

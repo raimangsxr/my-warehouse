@@ -98,6 +98,28 @@ describe('ScanComponent', () => {
     expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
+  it('verifies a destination by manual code, reports a wrong box and returns to the guide', async () => {
+    const fixture = await setup({}, {
+      verifyDestination: 'destination', expectedName: 'Caja destino', expectedCode: 'DST1', planId: 'plan-1',
+    });
+    expect(fixture.nativeElement.querySelector('.scan__title')?.textContent).toContain('Verificar destino');
+    expect(fixture.nativeElement.querySelector('.scan__subtitle')?.textContent).toContain('Caja destino');
+
+    submit(fixture, 'EST1');
+    httpMock.expectOne(`${API}/boxes/resolve/EST1`).flush({ box_id: 'other-warehouse-box', warehouse_id: 'wh-2', short_code: 'EST1', name: 'Estantería' });
+    httpMock.expectOne((req) => req.url === `${API}/warehouses/wh-2/boxes/tree`).flush([]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.scan__verify-wrong')?.textContent).toContain('Esperada: Caja destino · código DST1');
+    expect(localStorage.getItem('mw_selected_warehouse_id')).toBe('wh-1');
+
+    submit(fixture, 'DST1');
+    httpMock.expectOne(`${API}/boxes/resolve/DST1`).flush({ box_id: 'destination', warehouse_id: 'wh-1', short_code: 'DST1', name: 'Caja destino' });
+    httpMock.expectOne((req) => req.url === `${API}/warehouses/wh-1/boxes/tree`).flush(TREE);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.scan__verify-ok')?.textContent).toContain('Destino verificado');
+    expect(fixture.nativeElement.querySelector('.scan__result-actions a')?.getAttribute('href')).toBe('/app/reorganization/plan-1?verifiedDestination=destination');
+  });
+
   it('switches to the warehouse of a box from another one and says so', async () => {
     const fixture = await setup();
     submit(fixture, 'EST1');
