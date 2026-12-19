@@ -20,17 +20,20 @@ test.describe('Inicio', () => {
     await loginAs('ana');
   });
 
-  test('buscar filtra por nombre, descripción, tags, alias y ubicación', async ({ page, api }, testInfo) => {
+  test('buscar filtra por nombre, descripción, tags y alias, sin ubicación propia', async ({ page, api }, testInfo) => {
     void api;
     await visit(page, testInfo, '/app/home', 'Taladro percutor');
     await expect(summary(page)).toContainText('4 artículos');
     await expect(summary(page)).toContainText('7 unidades');
     await expect(summary(page)).toContainText('3 cajas');
-    for (const [term, expected] of [['taladradora', 'Taladro percutor'], ['antiadherente', 'Sartén 28 cm'], ['balda', 'Taladro percutor']]) {
+    for (const [term, expected] of [['taladradora', 'Taladro percutor'], ['antiadherente', 'Sartén 28 cm']]) {
       await page.getByRole('searchbox', { name: 'Buscar artículo' }).fill(term);
       await expect(summary(page)).toContainText('1 artículo ');
       await expect(results(page).getByText(expected, { exact: true }).first()).toBeVisible();
     }
+    await page.getByRole('searchbox', { name: 'Buscar artículo' }).fill('balda');
+    await expect(summary(page)).toContainText('0 artículos');
+    await expect(page.getByText('No hay artículos para los filtros seleccionados')).toBeVisible();
   });
 
   test('filtros rápidos: Todos, Favoritos, Sin stock y Con foto', async ({ page, api }, testInfo) => {
@@ -116,7 +119,7 @@ test.describe('Inicio', () => {
     const detail = page.locator('app-item-detail-panel');
     await expect(detail.getByRole('heading', { name: 'Taladro percutor' })).toBeVisible();
     await expect(detail).toContainText('Taladro con maletín y brocas');
-    await expect(detail).toContainText('Balda superior');
+    await expect(detail).not.toContainText('Ubicación física');
     await expect(detail).toContainText('#eléctrico');
     await expect(detail).toContainText('taladradora');
     await expect(detail.getByRole('navigation', { name: 'Ruta de la caja' }).getByRole('link', { name: 'Herramientas' })).toHaveAttribute('href', '/app/boxes/box-herramientas');

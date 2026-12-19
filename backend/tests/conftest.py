@@ -62,7 +62,6 @@ def assert_item_search_document_current():
                 description=item.description,
                 aliases=item.aliases,
                 tags=item.tags,
-                physical_location=item.physical_location,
             )
 
     return assert_current

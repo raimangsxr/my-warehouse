@@ -14,12 +14,11 @@ def test_search_document_normalization_ignores_vowel_accents_and_preserves_enye(
         description="Lámpara",
         aliases=["Año nuevo"],
         tags=["iluminación"],
-        physical_location="Cajón",
     )
 
     assert normalize_search_text("cafe") in document
     assert normalize_search_text("lámpara") in document
-    assert normalize_search_text("cajon") in document
+    assert normalize_search_text("cajon") not in document
     assert normalize_search_text("año") in document
     assert normalize_search_text("ano") not in document
 
@@ -53,7 +52,6 @@ def test_item_search_document_refreshes_on_create_and_text_update():
             description="Manual mill",
             aliases=["coffee grinder"],
             tags=["kitchen"],
-            physical_location="Cajón 2",
         )
         db.add(item)
         db.commit()
@@ -62,7 +60,6 @@ def test_item_search_document_refreshes_on_create_and_text_update():
             description="Manual mill",
             aliases=["coffee grinder"],
             tags=["kitchen"],
-            physical_location="Cajón 2",
         )
 
     with Session(bind=engine) as db:
@@ -72,12 +69,10 @@ def test_item_search_document_refreshes_on_create_and_text_update():
         item.description = "Conserva el café"
         item.aliases = ["vaso aislado"]
         item.tags = ["bebidas"]
-        item.physical_location = "Armario alto"
         db.commit()
         assert item.search_document == build_search_document(
             name="Taza térmica",
             description="Conserva el café",
             aliases=["vaso aislado"],
             tags=["bebidas"],
-            physical_location="Armario alto",
         )

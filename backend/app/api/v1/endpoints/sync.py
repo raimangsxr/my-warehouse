@@ -140,6 +140,12 @@ def _serialize_conflict(conflict: SyncConflict) -> SyncConflictResponse:
     )
 
 
+def _item_payload_without_removed_fields(payload: dict) -> dict:
+    if "physical_location" not in payload:
+        return payload
+    return {key: value for key, value in payload.items() if key != "physical_location"}
+
+
 def _create_or_get_conflict(
     db: Session,
     *,
@@ -410,7 +416,6 @@ def _apply_sync_command(
                 name=(payload.get("name") or "Item Sync").strip(),
                 description=payload.get("description"),
                 photo_url=payload.get("photo_url"),
-                physical_location=payload.get("physical_location"),
                 tags=payload.get("tags") or [],
                 aliases=payload.get("aliases") or [],
                 version=1,
@@ -485,8 +490,6 @@ def _apply_sync_command(
                 item.description = payload["description"]
             if "photo_url" in payload:
                 item.photo_url = payload["photo_url"]
-            if "physical_location" in payload:
-                item.physical_location = payload["physical_location"]
             if "tags" in payload and payload["tags"] is not None:
                 item.tags = payload["tags"]
             if "aliases" in payload and payload["aliases"] is not None:
@@ -499,7 +502,7 @@ def _apply_sync_command(
                 entity_id=item.id,
                 action="update",
                 entity_version=item.version,
-                payload=payload,
+                payload=_item_payload_without_removed_fields(payload),
             )
             return None
 
@@ -891,8 +894,6 @@ def resolve_conflict(
             item.description = source_payload["description"]
         if "photo_url" in source_payload:
             item.photo_url = source_payload["photo_url"]
-        if "physical_location" in source_payload:
-            item.physical_location = source_payload["physical_location"]
         if "tags" in source_payload and source_payload["tags"] is not None:
             item.tags = source_payload["tags"]
         if "aliases" in source_payload and source_payload["aliases"] is not None:
@@ -905,7 +906,7 @@ def resolve_conflict(
             entity_id=item.id,
             action="resolve",
             entity_version=item.version,
-            payload=source_payload,
+            payload=_item_payload_without_removed_fields(source_payload),
         )
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported conflict entity_type")

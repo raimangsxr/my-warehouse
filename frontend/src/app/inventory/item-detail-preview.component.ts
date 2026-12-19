@@ -28,10 +28,6 @@ import { Item } from '../services/item.service';
         <h2 class="item-detail-name">{{ item.name }}</h2>
         <p class="item-detail-description" *ngIf="item.description">{{ item.description }}</p>
 
-        <p class="item-detail-field item-detail-location" *ngIf="item.physical_location">
-          <mat-icon aria-hidden="true">place</mat-icon>
-          <span><strong>Ubicación física:</strong> {{ item.physical_location }}</span>
-        </p>
         <p class="item-detail-field item-detail-stock">
           <mat-icon aria-hidden="true">inventory_2</mat-icon>
           <span><strong>Stock:</strong> {{ item.stock }}</span>

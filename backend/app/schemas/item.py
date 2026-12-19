@@ -12,7 +12,6 @@ class ItemCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=1000)
     photo_url: str | None = Field(default=None, max_length=500)
-    physical_location: str | None = Field(default=None, max_length=255)
     tags: list[str] = Field(default_factory=list)
     aliases: list[str] = Field(default_factory=list)
     medication_box: MedicationBoxCreateRequest | None = None
@@ -23,7 +22,6 @@ class ItemUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=1000)
     photo_url: str | None = Field(default=None, max_length=500)
-    physical_location: str | None = Field(default=None, max_length=255)
     tags: list[str] | None = None
     aliases: list[str] | None = None
 
@@ -37,7 +35,6 @@ class ItemResponse(BaseModel):
     name: str
     description: str | None
     photo_url: str | None
-    physical_location: str | None
     tags: list[str]
     aliases: list[str]
     version: int

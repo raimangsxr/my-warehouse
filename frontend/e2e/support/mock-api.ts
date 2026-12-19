@@ -135,7 +135,6 @@ export class MockApi {
       aliases: ['taladradora'],
       stock: 1,
       is_favorite: true,
-      physical_location: 'Balda superior',
     }),
     item('item-destornilladores', CASA, 'box-herramientas', 'Juego de destornilladores', {
       tags: ['bricolaje'],
@@ -508,7 +507,6 @@ export class MockApi {
       const created = item(`item-${this.nextId()}`, warehouseId, body.box_id, body.name, {
         description: body.description ?? null,
         photo_url: body.photo_url ?? null,
-        physical_location: body.physical_location ?? null,
         tags: body.tags ?? [],
         aliases: body.aliases ?? [],
         box_kind: targetBox.kind,
@@ -594,7 +592,7 @@ export class MockApi {
       const target = this.findItem(warehouseId, match[1]);
       if (method === 'GET') return { body: this.itemView(target) };
       if (method === 'PATCH') {
-        Object.assign(target, pick(body, ['box_id', 'name', 'description', 'photo_url', 'physical_location', 'tags', 'aliases']));
+        Object.assign(target, pick(body, ['box_id', 'name', 'description', 'photo_url', 'tags', 'aliases']));
         target.version += 1;
         return { body: this.itemView(target) };
       }
@@ -1031,7 +1029,7 @@ export class MockApi {
       .filter((entry) => query.get('favorites_only') !== 'true' || entry.is_favorite)
       .filter((entry) => query.get('stock_zero') !== 'true' || entry.stock === 0)
       .filter((entry) => !query.has('with_photo') || (query.get('with_photo') === 'true') === !!entry.photo_url)
-      .filter((entry) => !q || [entry.name, entry.description ?? '', entry.physical_location ?? '', ...entry.tags, ...entry.aliases].join(' ').toLowerCase().includes(q))
+      .filter((entry) => !q || [entry.name, entry.description ?? '', ...entry.tags, ...entry.aliases].join(' ').toLowerCase().includes(q))
       .map((entry) => this.itemView(entry));
   }
 
@@ -1160,7 +1158,6 @@ function item(id: string, warehouseId: string, boxId: string, name: string, over
     name,
     description: null,
     photo_url: null,
-    physical_location: null,
     tags: [],
     aliases: [],
     version: 1,

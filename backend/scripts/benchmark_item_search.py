@@ -42,7 +42,6 @@ SEARCH_CASES = {
     "description": "bench-description",
     "alias": "bench-alias",
     "tag": "bench-tag",
-    "location": "bench-location",
     "box_path": "bench-path-box",
 }
 
@@ -127,7 +126,6 @@ def create_fixture(engine: object) -> tuple[User, str]:
                 "name": f"Objeto de inventario {index:05d}",
                 "description": None,
                 "photo_url": None,
-                "physical_location": None,
                 "tags": [],
                 "aliases": [],
                 "version": 1,
@@ -143,8 +141,6 @@ def create_fixture(engine: object) -> tuple[User, str]:
                 row["aliases"] = ["bench-alias"]
             elif index == 3:
                 row["tags"] = ["bench-tag"]
-            elif index == 4:
-                row["physical_location"] = "bench-location"
             if "search_document" in Item.__table__.columns:
                 row["search_document"] = build_projection_for_benchmark(row)
             rows.append(row)
@@ -194,7 +190,6 @@ def build_projection_for_benchmark(row: dict[str, object]) -> str:
         description=row["description"],
         aliases=row["aliases"],
         tags=row["tags"],
-        physical_location=row["physical_location"],
     )
 
 
@@ -275,7 +270,6 @@ def add_explain_probe_rows(engine: object) -> None:
             "name": f"Objeto adicional de inventario {index:05d}",
             "description": None,
             "photo_url": None,
-            "physical_location": None,
             "tags": [],
             "aliases": [],
             "version": 1,

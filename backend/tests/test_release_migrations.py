@@ -157,7 +157,7 @@ def test_item_search_migration_backfills_and_invalidates_legacy_write(
         document = connection.execute(
             text("SELECT search_document FROM items WHERE id = 'item-1'")
         ).scalar_one()
-        assert document == "cafe n\u0303andu vitrina vasija decoracion estante 4"
+        assert document == "cafe n\u0303andu vitrina vasija decoracion"
         assert connection.execute(
             text("SELECT kind FROM boxes WHERE id = 'box-1'")
         ).scalar_one() == "normal"
@@ -174,6 +174,231 @@ def test_item_search_migration_backfills_and_invalidates_legacy_write(
         ).scalar_one() == "Cambio heredado"
 
     engine.dispose()
+
+
+def test_item_physical_location_migration_preserves_data_and_downgrades_empty(
+    migration_checkout,
+    migration_database,
+):
+    assert_succeeded(
+        run_alembic(migration_checkout, migration_database, "upgrade", "20261218_0020")
+    )
+    engine = create_engine(migration_database)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash) "
+                "VALUES ('user-1', 'user-1@example.test', 'hash')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO warehouses (id, name, created_by) "
+                "VALUES ('warehouse-1', 'Test', 'user-1')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO boxes (id, warehouse_id, name, physical_location, qr_token, short_code) "
+                "VALUES ('box-1', 'warehouse-1', 'Kitchen', 'Box location', 'qr-1', 'K1')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO items (id, warehouse_id, box_id, name, description, photo_url, "
+                "physical_location, tags, aliases, version) VALUES "
+                "('item-1', 'warehouse-1', 'box-1', 'Café', 'Grinder', 'photo.jpg', "
+                "'Shelf to discard', CAST(:tags AS json), CAST(:aliases AS json), 4)"
+            ),
+            {"tags": '["kitchen"]', "aliases": '["coffee mill"]'},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO stock_movements (id, warehouse_id, item_id, delta, command_id) "
+                "VALUES ('movement-1', 'warehouse-1', 'item-1', 7, 'migration-test')"
+            )
+        )
+
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
+    assert "physical_location" not in {
+        column["name"] for column in inspect(engine).get_columns("items")
+    }
+    with engine.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT warehouse_id, box_id, name, description, photo_url, tags, aliases, "
+                "search_document, version FROM items WHERE id = 'item-1'"
+            )
+        ).one() == (
+            "warehouse-1",
+            "box-1",
+            "Café",
+            "Grinder",
+            "photo.jpg",
+            ["kitchen"],
+            ["coffee mill"],
+            "cafe grinder coffee mill kitchen",
+            4,
+        )
+        assert connection.execute(
+            text("SELECT physical_location FROM boxes WHERE id = 'box-1'")
+        ).scalar_one() == "Box location"
+        assert connection.execute(
+            text("SELECT delta FROM stock_movements WHERE id = 'movement-1'")
+        ).scalar_one() == 7
+
+    assert_succeeded(
+        run_alembic(migration_checkout, migration_database, "downgrade", "20261218_0020")
+    )
+    with engine.begin() as connection:
+        assert connection.execute(
+            text("SELECT physical_location, search_document FROM items WHERE id = 'item-1'")
+        ).one() == (None, "cafe grinder coffee mill kitchen")
+        connection.execute(
+            text(
+                "UPDATE items SET name = 'Café restored', physical_location = 'Legacy shelf' "
+                "WHERE id = 'item-1'"
+            )
+        )
+        assert connection.execute(
+            text("SELECT search_document FROM items WHERE id = 'item-1'")
+        ).scalar_one_or_none() is None
+        assert connection.execute(
+            text("SELECT physical_location FROM boxes WHERE id = 'box-1'")
+        ).scalar_one() == "Box location"
+
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
+    with engine.connect() as connection:
+        assert "physical_location" not in {
+            column["name"] for column in inspect(connection).get_columns("items")
+        }
+        assert connection.execute(
+            text("SELECT name, search_document FROM items WHERE id = 'item-1'")
+        ).one() == ("Café restored", "cafe restored grinder coffee mill kitchen")
+        assert connection.execute(
+            text("SELECT delta FROM stock_movements WHERE id = 'movement-1'")
+        ).scalar_one() == 7
+    engine.dispose()
+
+
+def test_legacy_export_imports_on_postgres_with_item_location_ignored(
+    migration_checkout,
+    migration_database,
+):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import Session
+
+    from app.db.session import get_db
+    from app.main import app
+
+    assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
+    engine = create_engine(migration_database)
+
+    def override_get_db():
+        with Session(engine) as db:
+            yield db
+
+    previous_override = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            signup = client.post(
+                "/api/auth/signup",
+                json={
+                    "email": f"legacy-import-{uuid.uuid4().hex}@example.test",
+                    "password": "password123",
+                    "display_name": "Legacy import",
+                },
+            )
+            assert signup.status_code == 201
+            login = client.post(
+                "/api/auth/login",
+                json={"email": signup.json()["email"], "password": "password123"},
+            )
+            assert login.status_code == 200
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            target = client.post("/api/warehouses", json={"name": "Target"}, headers=headers)
+            assert target.status_code == 201, target.text
+            target_warehouse_id = target.json()["id"]
+            source_box_id = str(uuid.uuid4())
+            source_item_id = str(uuid.uuid4())
+            legacy_export = {
+                "schema_version": 2,
+                "exported_at": "2026-12-19T00:00:00Z",
+                "warehouse": {"id": str(uuid.uuid4()), "name": "Legacy source"},
+                "boxes": [
+                    {
+                        "id": source_box_id,
+                        "parent_box_id": None,
+                        "name": "Legacy box",
+                        "description": None,
+                        "physical_location": "Box shelf 4",
+                        "short_code": "LEGACY1",
+                        "qr_token": str(uuid.uuid4()),
+                        "is_inbound": False,
+                        "kind": "normal",
+                        "version": 1,
+                        "deleted_at": None,
+                    }
+                ],
+                "items": [
+                    {
+                        "id": source_item_id,
+                        "box_id": source_box_id,
+                        "name": "Legacy item",
+                        "description": "Imported from an older export",
+                        "photo_url": None,
+                        "physical_location": "Old item shelf",
+                        "tags": ["legacy"],
+                        "aliases": [],
+                        "version": 3,
+                        "deleted_at": None,
+                    }
+                ],
+                "stock_movements": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "item_id": source_item_id,
+                        "delta": 2,
+                        "command_id": "legacy-stock-command",
+                        "note": None,
+                        "created_at": "2026-12-19T00:00:00Z",
+                    }
+                ],
+                "medication_boxes": [],
+            }
+            imported = client.post(
+                f"/api/warehouses/{target_warehouse_id}/import",
+                json=legacy_export,
+                headers=headers,
+            )
+            assert imported.status_code == 200, imported.text
+            assert imported.json()["boxes_upserted"] == 1
+            assert imported.json()["items_upserted"] == 1
+
+            items = client.get(f"/api/warehouses/{target_warehouse_id}/items", headers=headers)
+            assert items.status_code == 200
+            assert len(items.json()) == 1
+            assert items.json()[0]["name"] == "Legacy item"
+            assert items.json()[0]["stock"] == 2
+            assert "physical_location" not in items.json()[0]
+
+            boxes = client.get(f"/api/warehouses/{target_warehouse_id}/boxes/tree", headers=headers)
+            assert boxes.status_code == 200
+            legacy_box = next(node["box"] for node in boxes.json() if node["box"]["name"] == "Legacy box")
+            assert legacy_box["physical_location"] == "Box shelf 4"
+
+            exported = client.get(f"/api/warehouses/{target_warehouse_id}/export", headers=headers)
+            assert exported.status_code == 200
+            assert "physical_location" not in exported.json()["items"][0]
+            assert legacy_box["physical_location"] == "Box shelf 4"
+    finally:
+        if previous_override is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = previous_override
+        engine.dispose()
 
 
 def test_release_migrations_reject_broken_revision(migration_checkout, migration_database):

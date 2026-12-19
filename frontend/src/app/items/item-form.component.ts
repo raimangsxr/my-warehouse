@@ -162,9 +162,9 @@ const INTERNAL_PHOTO = /^\/media\//;
                 </div>
               </section>
 
-              <mat-form-field class="full-width">
-                <mat-label>Ubicación física</mat-label>
-                <input matInput formControlName="physicalLocation" />
+              <mat-form-field class="full-width" *ngIf="createEntityType === 'box' && !itemId">
+                <mat-label>Ubicación física de la caja</mat-label>
+                <input matInput formControlName="boxPhysicalLocation" />
               </mat-form-field>
 
               <ng-container *ngIf="createEntityType === 'item' || itemId">
@@ -262,7 +262,7 @@ export class ItemFormComponent implements OnInit {
     name: ['', [Validators.required, Validators.maxLength(160)]],
     boxId: [null as string | null, [Validators.required]],
     description: [''],
-    physicalLocation: [''],
+    boxPhysicalLocation: [''],
     photoUrl: [''],
     tags: [[] as string[]],
     aliases: [[] as string[]]
@@ -423,7 +423,6 @@ export class ItemFormComponent implements OnInit {
       box_id: enforcedBoxId,
       name: raw.name?.trim() || '',
       description: raw.description || null,
-      physical_location: raw.physicalLocation || null,
       photo_url: raw.photoUrl || null,
       tags: cleanList(raw.tags),
       aliases: cleanList(raw.aliases)
@@ -437,7 +436,7 @@ export class ItemFormComponent implements OnInit {
         parent_box_id: raw.boxId || null,
         name: raw.name?.trim() || null,
         description: raw.description || null,
-        physical_location: raw.physicalLocation || null,
+        physical_location: raw.boxPhysicalLocation || null,
         kind: this.boxKind
       });
     } else {
@@ -614,7 +613,6 @@ export class ItemFormComponent implements OnInit {
       name: item.name,
       boxId: item.box_id,
       description: item.description || '',
-      physicalLocation: item.physical_location || '',
       photoUrl: item.photo_url || '',
       tags: [...item.tags],
       aliases: [...item.aliases]

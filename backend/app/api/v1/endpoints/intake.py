@@ -1054,7 +1054,6 @@ def commit_batch(
                 name=name,
                 description=(draft.description or None),
                 photo_url=item_photo_url,
-                physical_location=None,
                 tags=draft.tags or [],
                 aliases=draft.aliases or [],
             )
