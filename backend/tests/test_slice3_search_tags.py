@@ -280,7 +280,7 @@ def test_search_ignores_vowel_accents_in_all_fields_and_preserves_enye(client):
         warehouse_id,
         {"box_id": garage["id"], "name": "Preparado", "description": "Café de especialidad"},
     )
-    location_accent = create_item(
+    ignored_location = create_item(
         client,
         headers,
         warehouse_id,
@@ -319,9 +319,9 @@ def test_search_ignores_vowel_accents_in_all_fields_and_preserves_enye(client):
             alias_accent["id"],
             tag_accent["id"],
             description_accent["id"],
-            location_accent["id"],
             path_accent["id"],
         }
+        assert ignored_location["id"] not in {row["id"] for row in response.json()}
 
     plain_enye_response = client.get(
         f"/api/warehouses/{warehouse_id}/items",

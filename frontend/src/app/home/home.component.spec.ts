@@ -201,7 +201,7 @@ describe('HomeComponent', () => {
   });
 
   it('opens the detail panel from a card, closes it with Escape and returns the focus', async () => {
-    const item = testItem({ id: 'detail-1', name: 'Taladro', description: 'Percutor', physical_location: 'Balda 2', aliases: ['taladradora'] });
+    const item = testItem({ id: 'detail-1', name: 'Taladro', description: 'Percutor', aliases: ['taladradora'] });
     const fixture = await createHome([item]);
     const open = fixture.nativeElement.querySelector('[aria-label="Abrir Taladro"]') as HTMLButtonElement;
     open.focus();
@@ -211,7 +211,7 @@ describe('HomeComponent', () => {
 
     const panel = fixture.nativeElement.querySelector('aside[aria-label="Detalle del artículo"]') as HTMLElement;
     expect(panel.textContent).toContain('Percutor');
-    expect(panel.textContent).toContain('Balda 2');
+    expect(panel.textContent).not.toContain('Ubicación física');
     expect(panel.textContent).toContain('taladradora');
     await vi.waitFor(() => expect(document.activeElement?.classList.contains('mw-detail__name')).toBe(true));
 

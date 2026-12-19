@@ -194,6 +194,7 @@ def test_items_favorites_stock_and_batch(client, assert_item_search_document_cur
         headers=headers,
     )
     assert updated_item.status_code == 200
+    assert "physical_location" not in updated_item.json()
     assert_item_search_document_current(item_id)
 
     fav = client.post(

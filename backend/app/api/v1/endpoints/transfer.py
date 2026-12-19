@@ -321,7 +321,6 @@ def export_warehouse(
                 name=item.name,
                 description=item.description,
                 photo_url=item.photo_url,
-                physical_location=item.physical_location,
                 tags=item.tags or [],
                 aliases=item.aliases or [],
                 version=item.version,
@@ -487,7 +486,6 @@ def import_warehouse(
                     name=item_payload.name,
                     description=item_payload.description,
                     photo_url=item_payload.photo_url,
-                    physical_location=item_payload.physical_location,
                     tags=item_payload.tags,
                     aliases=item_payload.aliases,
                     version=item_payload.version,
@@ -499,7 +497,6 @@ def import_warehouse(
             existing_item.name = item_payload.name
             existing_item.description = item_payload.description
             existing_item.photo_url = item_payload.photo_url
-            existing_item.physical_location = item_payload.physical_location
             existing_item.tags = item_payload.tags
             existing_item.aliases = item_payload.aliases
             existing_item.version = item_payload.version

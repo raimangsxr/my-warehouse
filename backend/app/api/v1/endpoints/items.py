@@ -160,7 +160,6 @@ def _search_relevance_score(item: Item, normalized_q: str, path_text: str) -> in
     aliases = [_normalize_search_text(alias) for alias in (item.aliases or [])]
     tags = [_normalize_search_text(tag) for tag in (item.tags or [])]
     description = _normalize_search_text(item.description or "")
-    location = _normalize_search_text(item.physical_location or "")
     query_terms = normalized_q.split()
 
     if name == normalized_q:
@@ -175,7 +174,7 @@ def _search_relevance_score(item: Item, normalized_q: str, path_text: str) -> in
         return 70
     if any(tag == normalized_q or normalized_q in tag for tag in tags):
         return 60
-    if normalized_q in description or normalized_q in path_text or normalized_q in location:
+    if normalized_q in description or normalized_q in path_text:
         return 50
     if all(term in name or term in description for term in query_terms):
         return 55
@@ -211,7 +210,6 @@ def _serialize_item(
         name=item.name,
         description=item.description,
         photo_url=item.photo_url,
-        physical_location=item.physical_location,
         tags=item.tags or [],
         aliases=item.aliases or [],
         version=item.version,
@@ -413,7 +411,6 @@ def create_item(
         name=payload.name.strip(),
         description=payload.description,
         photo_url=payload.photo_url,
-        physical_location=payload.physical_location,
         tags=payload.tags,
         aliases=payload.aliases,
     )
@@ -598,7 +595,7 @@ def get_item(
 
 
 # Field names recorded in `item.updated`; values are never copied into the activity.
-_TRACKED_ITEM_FIELDS = ("name", "description", "photo_url", "physical_location", "tags", "aliases")
+_TRACKED_ITEM_FIELDS = ("name", "description", "photo_url", "tags", "aliases")
 
 
 def _record_item_update_activity(
@@ -632,7 +629,6 @@ def _record_item_update_activity(
         "name": item.name,
         "description": item.description,
         "photo_url": item.photo_url,
-        "physical_location": item.physical_location,
         "tags": list(item.tags or []),
         "aliases": list(item.aliases or []),
     }
@@ -671,7 +667,6 @@ def update_item(
         "name": item.name,
         "description": item.description,
         "photo_url": item.photo_url,
-        "physical_location": item.physical_location,
         "tags": list(item.tags or []),
         "aliases": list(item.aliases or []),
     }
@@ -694,9 +689,6 @@ def update_item(
         changed_text = True
     if payload.photo_url is not None:
         item.photo_url = payload.photo_url
-        changed = True
-    if payload.physical_location is not None:
-        item.physical_location = payload.physical_location
         changed = True
     if payload.tags is not None:
         item.tags = payload.tags
@@ -727,7 +719,6 @@ def update_item(
                 "box_id": item.box_id,
                 "name": item.name,
                 "description": item.description,
-                "physical_location": item.physical_location,
                 "photo_url": item.photo_url,
                 "tags": item.tags or [],
                 "aliases": item.aliases or [],

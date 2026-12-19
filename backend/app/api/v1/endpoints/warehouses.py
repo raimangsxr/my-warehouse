@@ -222,7 +222,6 @@ def create_warehouse(
         parent_box_id=None,
         name=INBOUND_BOX_DEFAULT_NAME,
         description="Caja de entrada para mercancias pendientes de ubicar",
-        physical_location=None,
         qr_token=_new_qr_token(),
         short_code=generate_unique_short_code(db),
         is_inbound=True,

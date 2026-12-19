@@ -142,12 +142,6 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
       }
 
       <dl class="mw-detail__facts">
-        @if (item().physical_location) {
-          <div>
-            <dt>Ubicación física</dt>
-            <dd>{{ item().physical_location }}</dd>
-          </div>
-        }
         @if (item().tags.length) {
           <div>
             <dt>Etiquetas</dt>

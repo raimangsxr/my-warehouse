@@ -52,7 +52,6 @@ describe('ItemDetailPreviewComponent', () => {
         name: 'Taladro de banco',
         description: 'Taladro de velocidad variable',
         photo_url: 'https://example.com/taladro.jpg',
-        physical_location: 'Taller norte',
         stock: 0,
         box_path: ['Raíz', 'Herramientas'],
         tags: ['eléctrico', 'taller'],
@@ -65,7 +64,7 @@ describe('ItemDetailPreviewComponent', () => {
     expect(root.querySelector('.item-detail-photo')?.getAttribute('alt')).toBe('Foto de Taladro de banco');
     expect(root.querySelector('.item-detail-name')?.textContent).toContain('Taladro de banco');
     expect(root.querySelector('.item-detail-description')?.textContent).toContain('Taladro de velocidad variable');
-    expect(root.querySelector('.item-detail-location')?.textContent).toContain('Ubicación física: Taller norte');
+    expect(root.textContent).not.toContain('Ubicación física');
     expect(root.querySelector('.item-detail-stock')?.textContent).toContain('Stock: 0');
     expect(root.querySelector('.item-detail-path')?.textContent).toContain('Caja: Raíz > Herramientas');
     expect(root.querySelector('.item-detail-tags')?.textContent).toContain('eléctrico');
@@ -79,7 +78,6 @@ describe('ItemDetailPreviewComponent', () => {
     const root: HTMLElement = fixture.nativeElement;
 
     expect(root.querySelector('.item-detail-description')).toBeNull();
-    expect(root.querySelector('.item-detail-location')).toBeNull();
     expect(root.querySelector('.item-detail-path')).toBeNull();
     expect(root.querySelector('.item-detail-tags')).toBeNull();
     expect(root.querySelector('.item-detail-aliases')).toBeNull();

@@ -67,6 +67,9 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
     assert push_body["conflicts"] == []
     assert push_body["last_seq"] >= 1
     assert_item_search_document_current(offline_item_id)
+    assert "physical_location" not in client.get(
+        f"/api/warehouses/{warehouse_id}/items/{offline_item_id}", headers=headers
+    ).json()
 
     pull = client.get(
         "/api/sync/pull",
@@ -100,7 +103,10 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
                     "type": "item.update",
                     "entity_id": offline_item_id,
                     "base_version": base_version,
-                    "payload": {"name": "Battery Pack Client"},
+                    "payload": {
+                        "name": "Battery Pack Client",
+                        "physical_location": "Old client shelf",
+                    },
                 }
             ],
         },
@@ -110,6 +116,7 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
     conflict_body = conflict_push.json()
     assert conflict_body["applied_command_ids"] == []
     assert len(conflict_body["conflicts"]) == 1
+    assert conflict_body["conflicts"][0]["client_payload"]["physical_location"] == "Old client shelf"
 
     conflict_id = conflict_body["conflicts"][0]["id"]
     resolve = client.post(
@@ -127,7 +134,20 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
     item_after = client.get(f"/api/warehouses/{warehouse_id}/items/{offline_item_id}", headers=headers)
     assert item_after.status_code == 200
     assert item_after.json()["name"] == "Battery Pack Client"
+    assert "physical_location" not in item_after.json()
     assert_item_search_document_current(offline_item_id)
+
+    resolved_changes = client.get(
+        "/api/sync/pull",
+        params={"warehouse_id": warehouse_id, "since_seq": conflict_body["last_seq"]},
+        headers=headers,
+    )
+    assert resolved_changes.status_code == 200
+    assert all(
+        "physical_location" not in change["payload"]
+        for change in resolved_changes.json()["changes"]
+        if change["entity_type"] == "item"
+    )
 
 
 def test_sync_resolve_rejects_merge_without_side_effects(client):

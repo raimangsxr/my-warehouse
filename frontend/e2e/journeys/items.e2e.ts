@@ -1,4 +1,4 @@
-import { accountAction, chooseOption, confirmDestructive, expect, expectNoHorizontalOverflow, expectToast, PASSWORD, test, TRASTERO, visit } from '../support/fixtures';
+import { accountAction, chooseOption, confirmDestructive, expect, expectNoHorizontalOverflow, expectToast, openItem, PASSWORD, test, TRASTERO, visit } from '../support/fixtures';
 import { PHOTO } from '../support/files';
 
 test.describe('Formulario de artículo', () => {
@@ -13,7 +13,7 @@ test.describe('Formulario de artículo', () => {
     await page.getByRole('textbox', { name: 'Nombre' }).fill('Linterna');
     await chooseOption(page, 'Caja', /Garaje > Herramientas/);
     await page.getByRole('textbox', { name: 'Descripción' }).fill('Linterna frontal');
-    await page.getByRole('textbox', { name: 'Ubicación física' }).fill('Cajón 2');
+    await expect(page.getByRole('textbox', { name: /Ubicación física/ })).toHaveCount(0);
     const tags = page.getByRole('textbox', { name: 'Etiquetas' });
     await tags.fill('iluminación');
     await tags.press('Enter');
@@ -30,10 +30,74 @@ test.describe('Formulario de artículo', () => {
     expect(api.items.find((item) => item.name === 'Linterna')).toMatchObject({
       box_id: 'box-herramientas',
       description: 'Linterna frontal',
-      physical_location: 'Cajón 2',
       tags: ['iluminación', 'camping'],
       aliases: ['frontal'],
     });
+    expect(api.items.find((item) => item.name === 'Linterna')).not.toHaveProperty('physical_location');
+  });
+
+  test('crear, editar y consultar un artículo sin ubicación propia', async ({ page, api }, testInfo) => {
+    await visit(page, testInfo, '/app/items/new', 'Nuevo artículo');
+    await page.getByRole('textbox', { name: 'Nombre' }).fill('Artículo sin ubicación');
+    await chooseOption(page, 'Caja', /Garaje > Herramientas/);
+    await page.getByRole('textbox', { name: 'Descripción' }).fill('Prueba de detalle responsive');
+    await expect(page.locator('.mw-form__fields > mat-form-field')).toHaveCount(3);
+    await page.locator('input.mw-photo__file').setInputFiles(PHOTO);
+    await expect(page.getByRole('img', { name: 'Foto de Artículo sin ubicación' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: /Ubicación física/ })).toHaveCount(0);
+    await expectNoHorizontalOverflow(page, testInfo, 'new item form');
+    await page.getByRole('button', { name: 'Crear artículo' }).click();
+    await expectToast(page, 'Artículo creado correctamente');
+
+    const created = api.items.find((item) => item.name === 'Artículo sin ubicación')!;
+    expect(created).toBeTruthy();
+    expect(created).not.toHaveProperty('physical_location');
+    await expect(page).toHaveURL(/\/app\/home$/);
+    await expect(page.getByRole('button', { name: 'Abrir Artículo sin ubicación' })).toBeVisible();
+
+    const firstDetail = await openItem(page, testInfo, 'Artículo sin ubicación');
+    await expect(firstDetail).not.toContainText('Ubicación física');
+    await firstDetail.getByRole('link', { name: 'Editar' }).click();
+    await expect(page).toHaveURL(new RegExp(`/app/items/${created.id}$`));
+    await expect(page.getByRole('textbox', { name: /Ubicación física/ })).toHaveCount(0);
+    await expect(page.locator('.mw-form__fields > mat-form-field')).toHaveCount(3);
+    await page.getByRole('textbox', { name: 'Nombre' }).fill('Artículo editado');
+    await page.getByRole('textbox', { name: 'Descripción' }).fill('Detalle actualizado sin campo de ubicación');
+    await page.getByRole('button', { name: 'Guardar' }).click();
+    await expectToast(page, 'Artículo actualizado correctamente');
+    expect(api.items.find((item) => item.id === created.id)).toMatchObject({
+      name: 'Artículo editado',
+      description: 'Detalle actualizado sin campo de ubicación',
+    });
+    await expect(page).toHaveURL(/\/app\/home$/);
+
+    const photo = page.getByRole('button', { name: 'Foto de Artículo editado' });
+    await photo.scrollIntoViewIfNeeded();
+    await photo.click();
+    const preview = page.getByLabel('Detalle de Artículo editado').first();
+    await expect(preview).toBeVisible();
+    await expect(preview).toContainText('Detalle actualizado sin campo de ubicación');
+    await expect(preview).not.toContainText('Ubicación física');
+    await expectNoHorizontalOverflow(page, testInfo, 'item quick view');
+    if (testInfo.project.name === 'desktop') {
+      await page.keyboard.press('Escape');
+      await page.mouse.move(1, 1);
+    } else {
+      await preview.getByRole('button', { name: 'Cerrar detalle de Artículo editado' }).click();
+    }
+    await expect(page.getByLabel('Detalle de Artículo editado')).toHaveCount(0);
+
+    const editedDetail = await openItem(page, testInfo, 'Artículo editado');
+    await expect(editedDetail).toContainText('Detalle actualizado sin campo de ubicación');
+    await expect(editedDetail).not.toContainText('Ubicación física');
+    await expectNoHorizontalOverflow(page, testInfo, 'item detail');
+    if (testInfo.project.name === 'desktop') {
+      await editedDetail.getByRole('button', { name: 'Cerrar detalle' }).click();
+      await expect(page.locator('app-item-detail-panel')).toHaveCount(0);
+    } else {
+      await page.getByRole('button', { name: 'Volver a la lista' }).click();
+      await expect(page).toHaveURL(/\/app\/home$/);
+    }
   });
 
   test('crear una caja desde el selector de tipo', async ({ page, api }, testInfo) => {

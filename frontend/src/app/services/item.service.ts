@@ -11,7 +11,6 @@ export interface Item {
   name: string;
   description: string | null;
   photo_url: string | null;
-  physical_location: string | null;
   tags: string[];
   aliases: string[];
   version: number;
@@ -102,7 +101,6 @@ export class ItemService {
       name: string;
       description?: string | null;
       photo_url?: string | null;
-      physical_location?: string | null;
       tags?: string[];
       aliases?: string[];
       medication_box?: {
@@ -137,7 +135,6 @@ export class ItemService {
       name?: string;
       description?: string | null;
       photo_url?: string | null;
-      physical_location?: string | null;
       tags?: string[];
       aliases?: string[];
     }

@@ -26,7 +26,7 @@ describe('ItemDetailPanelComponent', () => {
     const fixture = TestBed.createComponent(ItemDetailPanelComponent);
     fixture.componentRef.setInput(
       'item',
-      testItem({ id: 'it-1', name: 'Taladro', box_path: ['Garaje', 'Herramientas'], tags: ['bricolaje'], aliases: ['taladradora'], physical_location: 'Balda 2' }),
+      testItem({ id: 'it-1', name: 'Taladro', box_path: ['Garaje', 'Herramientas'], tags: ['bricolaje'], aliases: ['taladradora'] }),
     );
     for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
     fixture.detectChanges();
@@ -52,7 +52,7 @@ describe('ItemDetailPanelComponent', () => {
       ['Herramientas', '/app/boxes/box-herramientas'],
     ]);
     const text = el.textContent?.replace(/\s+/g, ' ') ?? '';
-    expect(text).toContain('Balda 2');
+    expect(text).not.toContain('Ubicación física');
     expect(text).toContain('#bricolaje');
     expect(text).toContain('taladradora');
     expect(el.querySelector('a[href="/app/items/it-1"]')?.textContent).toContain('Editar');

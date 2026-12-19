@@ -66,12 +66,13 @@ describe('ItemFormComponent', () => {
     const component = fixture.componentInstance;
     expect(component.boxKind).toBe('medication');
     expect(component.isMedicationBoxParent).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Ubicación física de la caja');
 
     component.form.setValue({
       name: 'Estante',
       boxId: 'med-root',
       description: '',
-      physicalLocation: '',
+      boxPhysicalLocation: 'Drawer 3',
       photoUrl: '',
       tags: [],
       aliases: []
@@ -82,6 +83,7 @@ describe('ItemFormComponent', () => {
     expect(req.request.body).toMatchObject({
       parent_box_id: 'med-root',
       name: 'Estante',
+      physical_location: 'Drawer 3',
       kind: 'medication'
     });
     req.flush({ id: 'shelf-1', kind: 'medication' });
@@ -126,11 +128,12 @@ describe('ItemFormComponent', () => {
       name: 'New hammer',
       boxId: 'box-test',
       description: '',
-      physicalLocation: '',
+      boxPhysicalLocation: '',
       photoUrl: '',
       tags: ['tools'],
       aliases: []
     });
+    expect(fixture.nativeElement.textContent).not.toContain('Ubicación física');
     component.save();
 
     const req = httpMock.expectOne(`${environment.apiBaseUrl}/warehouses/wh-test/items`);
@@ -141,6 +144,7 @@ describe('ItemFormComponent', () => {
       tags: ['tools']
     });
     expect(req.request.body.medication_box).toBeUndefined();
+    expect(req.request.body.physical_location).toBeUndefined();
     req.flush(testItem({ id: 'item-new', name: 'New hammer' }));
 
     expect(notificationService.success).toHaveBeenCalledWith('Artículo creado correctamente.');

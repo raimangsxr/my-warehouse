@@ -407,7 +407,6 @@ def get_box_items_recursive(
             name=item.name,
             description=item.description,
             photo_url=item.photo_url,
-            physical_location=item.physical_location,
             tags=item.tags or [],
             aliases=item.aliases or [],
             version=item.version,

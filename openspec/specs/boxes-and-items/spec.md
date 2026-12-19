@@ -168,8 +168,28 @@ El sistema SHALL permitir a los miembros gestionar articulos de una caja con fot
 - **WHEN** un miembro marca un articulo como favorito
 - **THEN** esa preferencia se aplica para el miembro sin asumir que todos los usuarios la comparten.
 
+### Requirement: Artículos sin ubicación física propia
+El sistema SHALL ubicar cada artículo únicamente por su caja y ruta de caja, sin un campo de ubicación física propio del artículo, y SHALL ignorar ese campo si lo envía un cliente o una exportación anterior.
+
+#### Scenario: Formulario de artículo
+- **WHEN** un miembro crea o edita un artículo en escritorio o móvil
+- **THEN** el formulario no ofrece ubicación física y el artículo se guarda con su caja.
+
+#### Scenario: Cliente antiguo envía el campo
+- **WHEN** una petición de alta, edición o sync de artículo incluye `physical_location`
+- **THEN** el servidor aplica el resto de cambios, ignora ese campo y no lo devuelve en la respuesta.
+
+#### Scenario: Importar una exportación anterior
+- **WHEN** un Administrador importa un JSON exportado antes del cambio cuyos artículos incluyen `physical_location`
+- **THEN** la importación se completa, ignora ese campo y conserva la ubicación física de las cajas.
+
+#### Scenario: Datos existentes
+- **GIVEN** artículos con ubicación física guardada antes del cambio
+- **WHEN** se aplica la migración
+- **THEN** esos valores se eliminan sin modificar cajas, stock ni el resto de datos del artículo.
+
 ### Requirement: Vista rápida de los datos del artículo
-El sistema SHALL ofrecer una vista de detalle al activar la foto de un artículo en una tarjeta o fila del inventario. La vista SHALL incluir la foto y los datos útiles disponibles: nombre, descripción, ubicación física, stock actual, ruta de caja, etiquetas, alias y estado de favorito del miembro; SHALL omitir valores ausentes y metadatos técnicos.
+El sistema SHALL ofrecer una vista de detalle al activar la foto de un artículo en una tarjeta o fila del inventario. La vista SHALL incluir la foto y los datos útiles disponibles: nombre, descripción, stock actual, ruta de caja, etiquetas, alias y estado de favorito del miembro; SHALL omitir valores ausentes y metadatos técnicos.
 
 #### Scenario: Consultar detalle con hover en escritorio
 - **GIVEN** un miembro ve la foto de un artículo en una tarjeta o fila del inventario
@@ -202,7 +222,7 @@ El sistema SHALL ofrecer una vista de detalle al activar la foto de un artículo
 - **THEN** el detalle se abre con la información de ese artículo y Escape lo cierra
 
 #### Scenario: Artículo con campos opcionales ausentes
-- **GIVEN** un artículo no tiene descripción, ubicación física, etiquetas o alias
+- **GIVEN** un artículo no tiene descripción, etiquetas o alias
 - **WHEN** el miembro abre su detalle
 - **THEN** se muestran los campos disponibles sin etiquetas ni espacios vacíos para los datos ausentes
 
@@ -327,7 +347,7 @@ El servidor SHALL permitir que el navegador conserve binarios de fotos privadas 
 - **THEN** la foto no se muestra desde la caché y la carga indica que el recurso no está disponible
 
 ### Requirement: Panel de detalle del articulo con acciones
-El sistema SHALL abrir, al activar un artículo del inventario, su detalle con foto, nombre, descripción, ruta de caja navegable, stock ajustable, etiquetas, alias y ubicación física, junto con las acciones Editar, Mover y Papelera.
+El sistema SHALL abrir, al activar un artículo del inventario, su detalle con foto, nombre, descripción, ruta de caja navegable, stock ajustable, etiquetas y alias, junto con las acciones Editar, Mover y Papelera.
 
 #### Scenario: Detalle en escritorio
 - **GIVEN** un miembro en Inicio en escritorio

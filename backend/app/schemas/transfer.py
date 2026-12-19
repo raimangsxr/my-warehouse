@@ -29,7 +29,6 @@ class ExportItem(BaseModel):
     name: str
     description: str | None
     photo_url: str | None
-    physical_location: str | None
     tags: list[str]
     aliases: list[str]
     version: int

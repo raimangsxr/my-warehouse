@@ -15,7 +15,6 @@ class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(160), index=True)
     description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     photo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    physical_location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     search_document: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -39,5 +38,4 @@ def refresh_item_search_document(_mapper, _connection, item: Item) -> None:
         description=item.description,
         aliases=item.aliases,
         tags=item.tags,
-        physical_location=item.physical_location,
     )

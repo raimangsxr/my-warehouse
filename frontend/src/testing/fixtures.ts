@@ -19,7 +19,6 @@ export const testItem = (overrides: Partial<Item> = {}): Item => ({
   name: 'Test Item',
   description: null,
   photo_url: null,
-  physical_location: null,
   tags: [],
   aliases: [],
   version: 1,

@@ -7,7 +7,7 @@ Define la busqueda y el filtrado de articulos, las etiquetas y la identificacion
 ## Requirements
 
 ### Requirement: Busqueda y filtros de articulos
-El sistema SHALL ofrecer busqueda en tiempo real de articulos en Home que ignore mayusculas y tildes en los campos buscables y permita encontrar todos los terminos de una consulta en el titulo y/o la descripcion, aunque aparezcan en distinto orden o repartidos entre ambos campos. Se conservaran las coincidencias existentes por alias, tags, ubicacion y ruta de caja, asi como los filtros visibles para favoritos y stock agotado.
+El sistema SHALL ofrecer busqueda en tiempo real de articulos en Home que ignore mayusculas y tildes en los campos buscables y permita encontrar todos los terminos de una consulta en el titulo y/o la descripcion, aunque aparezcan en distinto orden o repartidos entre ambos campos. Se conservaran las coincidencias existentes por alias, tags y ruta de caja, asi como los filtros visibles para favoritos y stock agotado.
 
 #### Scenario: Busqueda en Home
 - **WHEN** una persona escribe una consulta en Home
@@ -26,7 +26,7 @@ El sistema SHALL ofrecer busqueda en tiempo real de articulos en Home que ignore
 - **THEN** el articulo aparece en los resultados.
 
 #### Scenario: Conservar busquedas en otros campos
-- **WHEN** una consulta coincide con un alias, tag, ubicacion fisica o ruta de caja de un articulo
+- **WHEN** una consulta coincide con un alias, tag o ruta de caja de un articulo
 - **THEN** el articulo sigue apareciendo en los resultados.
 
 #### Scenario: Filtrar articulos sin stock
@@ -121,7 +121,7 @@ El sistema SHALL reducir la latencia de búsqueda en almacenes medianos sin camb
 
 #### Scenario: Mejora de latencia en un almacén con 10.000 artículos
 - **GIVEN** una base PostgreSQL con 10.000 artículos activos y un p95 de referencia capturado en el mismo entorno antes del cambio
-- **WHEN** se ejecuta el mismo conjunto reproducible de búsquedas selectivas de tres o más caracteres, incluidos título, descripción, alias, tag, ubicación y ruta de caja
+- **WHEN** se ejecuta el mismo conjunto reproducible de búsquedas selectivas de tres o más caracteres, incluidos título, descripción, alias, tag y ruta de caja
 - **THEN** el p95 del endpoint es al menos un 30 % menor que la referencia y cada consulta devuelve los mismos IDs en el mismo orden
 
 ### Requirement: Filtro de articulos con foto

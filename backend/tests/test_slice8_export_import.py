@@ -31,6 +31,13 @@ def test_export_import_roundtrip_between_warehouses(client, assert_item_search_d
 
     source_warehouse_id = create_warehouse(client, headers, "Source")
     source_box_id = create_box(client, headers, source_warehouse_id, "Source Box")
+    box_location = client.patch(
+        f"/api/warehouses/{source_warehouse_id}/boxes/{source_box_id}",
+        json={"physical_location": "Box shelf 4"},
+        headers=headers,
+    )
+    assert box_location.status_code == 200
+    assert box_location.json()["physical_location"] == "Box shelf 4"
 
     created_item = client.post(
         f"/api/warehouses/{source_warehouse_id}/items",
@@ -61,7 +68,9 @@ def test_export_import_roundtrip_between_warehouses(client, assert_item_search_d
     assert len(snapshot["boxes"]) == 2
     assert len([box for box in snapshot["boxes"] if box["is_inbound"]]) == 1
     assert len(snapshot["items"]) == 1
+    assert "physical_location" not in snapshot["items"][0]
     assert len(snapshot["stock_movements"]) == 2
+    snapshot["items"][0]["physical_location"] = "Legacy item shelf"
 
     target_warehouse_id = create_warehouse(client, headers, "Target")
     imported = client.post(
@@ -81,6 +90,7 @@ def test_export_import_roundtrip_between_warehouses(client, assert_item_search_d
     assert len(items_body) == 1
     assert items_body[0]["name"] == "LED Bulb"
     assert items_body[0]["stock"] == 2
+    assert "physical_location" not in items_body[0]
     target_item_id = items_body[0]["id"]
     assert_item_search_document_current(target_item_id)
 
@@ -89,3 +99,5 @@ def test_export_import_roundtrip_between_warehouses(client, assert_item_search_d
     boxes_payload = target_boxes.json()
     assert len(boxes_payload) == 3
     assert len([node for node in boxes_payload if node["box"]["is_inbound"]]) == 1
+    imported_box = next(node["box"] for node in boxes_payload if node["box"]["name"] == "Source Box")
+    assert imported_box["physical_location"] == "Box shelf 4"
