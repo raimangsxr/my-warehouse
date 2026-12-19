@@ -7,9 +7,11 @@ import { map } from 'rxjs/operators';
 
 import { BoxService } from '../services/box.service';
 import { NotificationService } from '../services/notification.service';
+import { ReorganizationPlan, ReorganizationService } from '../services/reorganization.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { MwEmptyStateComponent } from '../ui/empty-state.component';
+import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { BoxDetailComponent } from './box-detail.component';
 import { BoxParentDialogService } from './box-parent-dialog';
 import { BoxForest, BoxTreeComponent, EMPTY_FOREST, buildForest, initiallyExpanded } from './box-tree';
@@ -55,10 +57,29 @@ function plural(count: number, one: string, many: string): string {
                 <h1 id="boxes-title" class="bx__title">Cajas</h1>
                 <p class="bx__summary">{{ summary() }}</p>
               </div>
-              <button type="button" mwButton="primary" (click)="createBox()">
-                <mat-icon aria-hidden="true">add</mat-icon>Nueva caja
-              </button>
+              <div class="bx__header-actions">
+                @if (isAdministrator()) {
+                  <a mwButton="secondary" routerLink="/app/reorganization">
+                    <mat-icon aria-hidden="true">rule</mat-icon>Organizar
+                  </a>
+                }
+                <button type="button" mwButton="primary" (click)="createBox()">
+                  <mat-icon aria-hidden="true">add</mat-icon>Nueva caja
+                </button>
+              </div>
             </header>
+            @if (isAdministrator() && activePlan(); as plan) {
+              <section class="bx__organization" aria-labelledby="organization-title">
+                <div class="bx__organization-copy">
+                  <h2 id="organization-title">Organización en curso</h2>
+                  <p>{{ plan.progress.completed_steps }} de {{ plan.progress.total_steps }} artículos confirmados · {{ plan.progress.percent }}%</p>
+                </div>
+                <div class="bx__organization-actions">
+                  <a mwButton="primary" [routerLink]="['/app/reorganization', plan.id]">Continuar</a>
+                  <button type="button" mwButton="secondary" (click)="cancelOrganization(plan)">Cancelar</button>
+                </div>
+              </section>
+            }
             @if (forest().roots.length) {
               <ul class="bx__tiles" aria-label="Cajas principales">
                 @for (root of forest().roots; track root.box.id) {
@@ -109,6 +130,13 @@ function plural(count: number, one: string, many: string): string {
       .bx__error { margin: 0; padding: var(--mw-space-3); border-radius: var(--mw-radius-md); background: var(--mw-color-danger-tint); color: var(--mw-color-danger); }
       .bx__overview { display: grid; gap: var(--mw-space-5); }
       .bx__header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--mw-space-3); }
+      .bx__header-actions, .bx__organization-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mw-space-2); }
+      .bx__organization {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--mw-space-3);
+        padding: var(--mw-space-4); border: 1px solid var(--mw-color-accent); border-radius: var(--mw-radius-lg); background: var(--mw-color-accent-tint);
+      }
+      .bx__organization-copy h2 { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-md); }
+      .bx__organization-copy p { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
       .bx__header .mat-icon { width: 18px; height: 18px; font-size: 18px; }
       .bx__title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-2xl); line-height: var(--mw-line-height-tight); }
       .bx__summary { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
@@ -141,6 +169,8 @@ export class BoxesExplorerComponent {
   private readonly boxService = inject(BoxService);
   private readonly warehouseService = inject(WarehouseService);
   private readonly notificationService = inject(NotificationService);
+  private readonly reorganizationService = inject(ReorganizationService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly parentDialog = inject(BoxParentDialogService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
@@ -148,6 +178,8 @@ export class BoxesExplorerComponent {
   readonly boxId = toSignal(this.route.paramMap.pipe(map((params) => params.get('id'))), {
     initialValue: this.route.snapshot.paramMap.get('id'),
   });
+  readonly isAdministrator = this.warehouseService.isSelectedWarehouseAdministrator;
+  readonly activePlan = signal<ReorganizationPlan | null>(null);
   readonly forest = signal<BoxForest>(EMPTY_FOREST);
   readonly loaded = signal(false);
   readonly errorMessage = signal('');
@@ -172,6 +204,14 @@ export class BoxesExplorerComponent {
       return;
     }
     this.loadTree();
+    effect(() => {
+      const warehouseId = this.warehouseService.getSelectedWarehouseId();
+      if (!warehouseId || !this.isAdministrator()) {
+        this.activePlan.set(null);
+        return;
+      }
+      untracked(() => this.loadActivePlan(warehouseId));
+    });
 
     // Opening a box (from a link, the tree or a scan) unfolds its ancestors in the tree.
     effect(() => {
@@ -185,6 +225,33 @@ export class BoxesExplorerComponent {
         if (ancestors.every((ancestor) => this.expanded().has(ancestor))) return;
         this.expanded.update((current) => new Set([...current, ...ancestors]));
       });
+    });
+  }
+
+  loadActivePlan(warehouseId = this.warehouseService.getSelectedWarehouseId()): void {
+    if (!warehouseId || !this.isAdministrator()) return;
+    this.reorganizationService.active(warehouseId).subscribe({
+      next: (plan) => this.activePlan.set(plan),
+      error: () => this.notificationService.error('No se pudo consultar la organización en curso.'),
+    });
+  }
+
+  async cancelOrganization(plan: ReorganizationPlan): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    const confirmed = await this.confirmDialog.confirm({
+      title: '¿Cancelar la organización?',
+      message: 'Los traslados ya confirmados se conservan. Los pasos pendientes dejarán de formar parte del plan.',
+      itemName: plan.destination_box.name,
+      confirmLabel: 'Cancelar organización',
+    });
+    if (!confirmed) return;
+    this.reorganizationService.cancel(warehouseId, plan.id).subscribe({
+      next: () => {
+        this.activePlan.set(null);
+        this.notificationService.success('Organización cancelada.');
+      },
+      error: () => this.notificationService.error('No se pudo cancelar la organización.'),
     });
   }
 

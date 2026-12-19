@@ -8,6 +8,7 @@ from app.api.v1.endpoints import (
     medication_boxes,
     photos,
     private_media,
+    reorganization,
     settings,
     sync,
     tags,
@@ -21,6 +22,7 @@ api_router.include_router(warehouses.router)
 api_router.include_router(warehouses.invites_router)
 api_router.include_router(boxes.router)
 api_router.include_router(boxes.qr_router)
+api_router.include_router(reorganization.router)
 api_router.include_router(items.router)
 api_router.include_router(medication_boxes.router)
 api_router.include_router(intake.router)

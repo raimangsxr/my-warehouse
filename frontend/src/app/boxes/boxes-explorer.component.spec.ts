@@ -9,6 +9,8 @@ import { environment } from '../core/environment';
 import { testBox } from '../../testing/fixtures';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { BoxTreeNode } from '../services/box.service';
+import { ReorganizationPlan } from '../services/reorganization.service';
+import { WarehouseRole, WarehouseService } from '../services/warehouse.service';
 import { BoxParentDialogService } from './box-parent-dialog';
 import { BoxesExplorerComponent } from './boxes-explorer.component';
 
@@ -26,7 +28,7 @@ describe('BoxesExplorerComponent', () => {
   beforeEach(() => localStorage.setItem('mw_selected_warehouse_id', 'wh-test'));
   afterEach(() => httpMock?.verify());
 
-  async function setup(boxId: string | null, wide: boolean) {
+  async function setup(boxId: string | null, wide: boolean, role?: WarehouseRole, activePlan: ReorganizationPlan | null = null) {
     await TestBed.configureTestingModule({
       imports: [BoxesExplorerComponent],
       providers: [
@@ -46,9 +48,11 @@ describe('BoxesExplorerComponent', () => {
       ],
     }).compileComponents();
     httpMock = TestBed.inject(HttpTestingController);
+    if (role) TestBed.inject(WarehouseService).selectedWarehouseRole.set(role);
     const fixture = TestBed.createComponent(BoxesExplorerComponent);
     fixture.detectChanges();
     httpMock.expectOne(`${API}/boxes/tree?include_deleted=false`).flush(TREE);
+    if (role === 'administrator') httpMock.expectOne(`${API}/reorganization/active`).flush(activePlan);
     fixture.detectChanges();
     return fixture;
   }
@@ -62,6 +66,31 @@ describe('BoxesExplorerComponent', () => {
     expect(tiles.map((tile) => tile.getAttribute('href'))).toEqual(['/app/boxes/garaje', '/app/boxes/cocina']);
     expect(tiles[0].textContent).toContain('3 artículos · 1 subcaja · GARAJE');
     expect(el.querySelector('app-box-tree')).toBeNull();
+  });
+
+  it('shows the organize entry to administrators', async () => {
+    const admin = await setup(null, false, 'administrator');
+    const organize = (admin.nativeElement as HTMLElement).querySelector('a[href="/app/reorganization"]');
+    expect(organize?.textContent).toContain('Organizar');
+  });
+
+  it('shows the shared active-plan card with progress and a continue link', async () => {
+    const activePlan = {
+      id: 'plan-1',
+      destination_box: { name: 'Caja nueva' },
+      progress: { completed_steps: 1, total_steps: 3, remaining_steps: 2, percent: 33 },
+    } as unknown as ReorganizationPlan;
+    const fixture = await setup(null, false, 'administrator', activePlan);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.bx__organization')?.textContent).toContain('1 de 3 artículos confirmados');
+    expect(el.querySelector('a[href="/app/reorganization/plan-1"]')?.textContent).toContain('Continuar');
+  });
+
+  it('does not request or show a shared plan to contributors', async () => {
+    const fixture = await setup(null, false, 'contributor');
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('a[href="/app/reorganization"]')).toBeNull();
+    expect(el.textContent).not.toContain('Organización en curso');
   });
 
   it('keeps the tree beside the selected box on wide screens, with its ancestors unfolded', async () => {

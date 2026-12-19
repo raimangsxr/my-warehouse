@@ -20,6 +20,13 @@ import type {
 import type { Item, ItemPhotoDraft, TagCloudEntry, UploadedPhoto } from '../../src/app/services/item.service';
 import type { MedicationBox } from '../../src/app/services/medication-box.service';
 import type {
+  ReorganizationConfirmationResult,
+  ReorganizationConfirmationStatus,
+  ReorganizationPlan,
+  ReorganizationStep,
+  ReorganizationUndoResult,
+} from '../../src/app/services/reorganization.service';
+import type {
   LLMReprocessResponse,
   LLMSettings,
   MedicationExpirySettings,
@@ -152,6 +159,9 @@ export class MockApi {
   ];
 
   readonly medicationBoxes: MedicationBox[] = [];
+  readonly reorganizationPlans: ReorganizationPlan[] = [];
+  readonly reorganizationConfirmationResults = new Map<string, ReorganizationConfirmationResult>();
+  private reorganizationSequence = 0;
 
   /** Adds medication fixtures for journeys without changing existing inventory counts. */
   seedMedicationFixtures(): void {
@@ -398,6 +408,8 @@ export class MockApi {
     let match: RegExpMatchArray | null;
     const m = (pattern: RegExp) => rest.match(pattern);
     const role = this.requireMember(userId, warehouseId);
+
+    if (rest.startsWith('/reorganization')) return this.reorganizationRoute(method, rest, warehouseId, body, userId);
 
     if (rest === '' && method === 'DELETE') {
       this.requireAdmin(userId, warehouseId);
@@ -732,6 +744,210 @@ export class MockApi {
       return { body: response };
     }
     void role;
+    return undefined;
+  }
+
+  private reorganizationRoute(
+    method: string,
+    rest: string,
+    warehouseId: string,
+    body: any,
+    userId: string,
+  ): { status?: number; body: unknown } | undefined {
+    this.requireAdmin(userId, warehouseId);
+    const activePlan = () => this.reorganizationPlans.find((plan) => plan.warehouse_id === warehouseId && plan.status === 'active') ?? null;
+    const serialize = (plan: ReorganizationPlan): ReorganizationPlan => {
+      const byId = new Map(this.items.map((entry) => [entry.id, entry]));
+      const toBox = (boxId: string) => {
+        const target = this.boxes.find((entry) => entry.id === boxId);
+        if (!target) throw new HttpError(404, 'Box not found');
+        const path = this.pathOf(target.id);
+        return { id: target.id, name: target.name, short_code: target.short_code, kind: target.kind, is_inbound: target.is_inbound, deleted_at: target.deleted_at, path: path.map((entry) => entry.name), path_ids: path.map((entry) => entry.id) };
+      };
+      const steps: ReorganizationStep[] = plan.steps.map((step) => {
+        const item = byId.get(step.item_id);
+        return {
+          ...step,
+          item: item ? { id: item.id, name: item.name, photo_url: item.photo_url, version: item.version, box_id: item.box_id, deleted_at: item.deleted_at } : null,
+          source_box: toBox(step.source_box_id),
+          destination_box: toBox(step.destination_box_id),
+          current_box: item ? toBox(item.box_id) : null,
+          current_version: item?.version ?? null,
+        };
+      });
+      const pending = steps.filter((step) => step.status === 'pending');
+      const active = steps.filter((step) => step.status === 'pending' || step.status === 'conflict');
+      const groups = [...new Map(active.map((step) => [`${step.source_box_id}:${step.destination_box_id}`, step])).entries()].map(([id, first], index) => ({
+        id,
+        sequence: index + 1,
+        source_box: first.source_box!,
+        destination_box: first.destination_box!,
+        steps: active.filter((step) => `${step.source_box_id}:${step.destination_box_id}` === id),
+        requires_staging: false,
+      }));
+      const moved = steps.filter((step) => step.status === 'done').length;
+      const omitted = steps.filter((step) => step.status === 'skipped' || step.status === 'resolved').length;
+      const excluded = steps.filter((step) => step.status === 'excluded').length;
+      const conflicts = steps.filter((step) => step.status === 'conflict').length;
+      const remaining = pending.length + conflicts;
+      const doneSequences = steps.filter((step) => step.status === 'done' && step.group_seq !== null).map((step) => step.group_seq!);
+      return {
+        ...plan,
+        source_box: toBox(plan.source_box.id),
+        destination_box: toBox(plan.destination_box.id),
+        steps,
+        groups,
+        progress: { total_steps: steps.length, completed_steps: moved + omitted + excluded, remaining_steps: remaining, percent: steps.length ? Math.round(((steps.length - remaining) / steps.length) * 100) : 100 },
+        summary: { total_steps: steps.length, moved_items: moved, omitted_items: omitted, excluded_items: excluded, pending_items: remaining, conflict_items: conflicts },
+        can_undo: plan.status === 'active' && doneSequences.length > 0,
+      };
+    };
+
+    if (rest === '/reorganization/active' && method === 'GET') {
+      const plan = activePlan();
+      return { body: plan ? serialize(plan) : null };
+    }
+    if (rest === '/reorganization/divisions' && method === 'POST') {
+      if (activePlan()) throw new HttpError(409, 'Active reorganization exists');
+      const source = this.findBox(warehouseId, body?.source_box_id);
+      if (source.kind !== 'normal') throw new HttpError(422, 'Only normal boxes can be divided');
+      const selected = Array.isArray(body?.item_ids) ? body.item_ids as string[] : [];
+      if (selected.length > 200) throw new HttpError(422, 'Too many items');
+      if (selected.some((id) => this.findItem(warehouseId, id).box_id !== source.id)) throw new HttpError(422, 'Items must be directly in source box');
+      this.reorganizationSequence += 1;
+      const sequence = this.reorganizationSequence;
+      const created = box(`box-reorganization-${sequence}`, warehouseId, source.parent_box_id, body.name, `ORG${sequence}`, { physical_location: body.physical_location ?? null });
+      this.boxes.push(created);
+      const sourceSummary = { id: source.id, name: source.name, short_code: source.short_code, kind: source.kind, is_inbound: source.is_inbound, deleted_at: source.deleted_at, path: this.pathOf(source.id).map((entry) => entry.name), path_ids: this.pathOf(source.id).map((entry) => entry.id) };
+      const destinationPath = this.pathOf(created.id);
+      const destinationSummary = { id: created.id, name: created.name, short_code: created.short_code, kind: created.kind, is_inbound: created.is_inbound, deleted_at: created.deleted_at, path: destinationPath.map((entry) => entry.name), path_ids: destinationPath.map((entry) => entry.id) };
+      const plan: ReorganizationPlan = {
+        id: `reorganization-${sequence}`,
+        warehouse_id: warehouseId,
+        request_id: body.request_id,
+        status: 'active',
+        source_box: sourceSummary,
+        destination_box: destinationSummary,
+        version: 1,
+        created_by: userId,
+        closed_by: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        groups: [],
+        steps: selected.map((itemId, index) => ({
+          id: `reorganization-step-${sequence}-${index + 1}`,
+          item_id: itemId,
+          source_box_id: source.id,
+          destination_box_id: created.id,
+          item_version: this.findItem(warehouseId, itemId).version,
+          status: 'pending',
+          confirmation_id: null,
+          group_seq: null,
+          undo_id: null,
+          conflict_reason: null,
+          item: null,
+          source_box: sourceSummary,
+          destination_box: destinationSummary,
+          current_box: sourceSummary,
+          current_version: this.findItem(warehouseId, itemId).version,
+        })),
+        progress: { total_steps: selected.length, completed_steps: 0, remaining_steps: selected.length, percent: 0 },
+        summary: { total_steps: selected.length, moved_items: 0, omitted_items: 0, excluded_items: 0, pending_items: selected.length, conflict_items: 0 },
+        can_undo: false,
+      };
+      this.reorganizationPlans.push(plan);
+      return { status: 201, body: serialize(plan) };
+    }
+    let match = rest.match(/^\/reorganization\/plans\/([^/]+)(.*)$/);
+    if (!match) return undefined;
+    const plan = this.reorganizationPlans.find((candidate) => candidate.id === match![1] && candidate.warehouse_id === warehouseId);
+    if (!plan) throw new HttpError(404, 'Plan not found');
+    const action = match[2];
+    if (!action && method === 'GET') return { body: serialize(plan) };
+    if (action === '/cancel' && method === 'POST') { plan.status = 'cancelled'; plan.updated_at = new Date().toISOString(); return { body: serialize(plan) }; }
+    if (action === '/close' && method === 'POST') {
+      const view = serialize(plan);
+      if (view.progress.remaining_steps > 0) throw new HttpError(409, 'Plan still has unresolved steps');
+      plan.status = 'completed'; plan.closed_by = userId; plan.updated_at = new Date().toISOString();
+      return { body: serialize(plan) };
+    }
+    if (action === '/confirmations' && method === 'POST') {
+      const key = `${plan.id}:${body.confirmation_id}`;
+      const previous = this.reorganizationConfirmationResults.get(key);
+      if (previous) return { body: { ...previous, idempotent_replay: true, plan: serialize(plan) } };
+      const applied: string[] = [];
+      const conflicts: string[] = [];
+      const pendingIds: string[] = [];
+      const selectedIds = new Set(body.selected_step_ids ?? []);
+      const selectedSteps = plan.steps.filter((step) => selectedIds.has(step.id) && step.status === 'pending');
+      const forceConflict = selectedSteps.length > 0 && !plan.steps.some((step) => Boolean(step.conflict_reason));
+      this.reorganizationSequence += 1;
+      const groupSeq = this.reorganizationSequence;
+      for (const step of selectedSteps) {
+        const item = this.findItem(warehouseId, step.item_id, true);
+        if (forceConflict || item.deleted_at || item.box_id !== step.source_box_id || item.version !== step.item_version) {
+          step.status = 'conflict';
+          step.conflict_reason = 'El artículo cambió desde que se creó el plan.';
+          conflicts.push(step.id);
+          continue;
+        }
+        item.box_id = step.destination_box_id;
+        item.version += 1;
+        step.status = 'done';
+        step.item_version = item.version;
+        step.confirmation_id = body.confirmation_id;
+        step.group_seq = groupSeq;
+        applied.push(step.id);
+      }
+      for (const step of plan.steps) if (step.status === 'pending' && !selectedIds.has(step.id)) pendingIds.push(step.id);
+      const result: ReorganizationConfirmationResult = { confirmation_id: body.confirmation_id, applied_step_ids: applied, conflict_step_ids: conflicts, pending_step_ids: pendingIds, idempotent_replay: false, plan: serialize(plan) };
+      this.reorganizationConfirmationResults.set(key, result);
+      return { body: result };
+    }
+    match = action.match(/^\/confirmations\/([^/]+)$/);
+    if (match && method === 'GET') {
+      const result = this.reorganizationConfirmationResults.get(`${plan.id}:${decodeURIComponent(match[1])}`);
+      if (!result) throw new HttpError(404, 'Confirmation not found');
+      return { body: { confirmation_id: result.confirmation_id, status: 'applied', result: { ...result, plan: serialize(plan) } } satisfies ReorganizationConfirmationStatus };
+    }
+    if (action === '/undo' && method === 'POST') {
+      const latestSeq = Math.max(0, ...plan.steps.filter((step) => step.status === 'done').map((step) => step.group_seq ?? 0));
+      const restored: string[] = [];
+      const conflictIds: string[] = [];
+      for (const step of plan.steps.filter((entry) => entry.status === 'done' && entry.group_seq === latestSeq)) {
+        const item = this.findItem(warehouseId, step.item_id, true);
+        if (item.box_id === step.destination_box_id && item.version === step.item_version) {
+          item.box_id = step.source_box_id;
+          item.version += 1;
+          step.status = 'pending';
+          step.item_version = item.version;
+          step.group_seq = null;
+          step.confirmation_id = null;
+          restored.push(step.id);
+        } else { step.status = 'conflict'; step.conflict_reason = 'El artículo cambió después del traslado.'; conflictIds.push(step.id); }
+      }
+      const result: ReorganizationUndoResult = { undo_id: body.undo_id, restored_step_ids: restored, conflict_step_ids: conflictIds, idempotent_replay: false, plan: serialize(plan) };
+      return { body: result };
+    }
+    match = action.match(/^\/steps\/([^/]+)$/);
+    if (match && method === 'PATCH') {
+      const step = plan.steps.find((entry) => entry.id === match![1]);
+      if (!step) throw new HttpError(404, 'Step not found');
+      if (body.action === 'skip') step.status = 'skipped';
+      else if (body.action === 'exclude') step.status = 'excluded';
+      else if (body.action === 'accept_location') step.status = 'resolved';
+      else if (body.action === 'retarget') {
+        const destination = this.findBox(warehouseId, body.destination_box_id);
+        if (destination.kind !== 'normal' || destination.is_inbound) throw new HttpError(422, 'Invalid destination');
+        step.destination_box_id = destination.id;
+        step.status = 'pending';
+        step.conflict_reason = null;
+        const item = this.findItem(warehouseId, step.item_id, true);
+        step.source_box_id = item.box_id;
+        step.item_version = item.version;
+      }
+      return { body: serialize(plan) };
+    }
     return undefined;
   }
 

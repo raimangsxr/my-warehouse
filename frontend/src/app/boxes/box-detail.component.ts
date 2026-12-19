@@ -142,6 +142,11 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
           <a mwButton="primary" [routerLink]="['/app/items/new']" [queryParams]="{ boxId: box.id }">
             <mat-icon aria-hidden="true">add</mat-icon>Añadir artículo
           </a>
+          @if (isAdministrator() && box.kind === 'normal') {
+            <a mwButton="secondary" [routerLink]="['/app/reorganization/divide', box.id]">
+              <mat-icon aria-hidden="true">call_split</mat-icon>Dividir caja
+            </a>
+          }
           @if (box.kind !== 'medication') {
             <a mwButton="secondary" [routerLink]="['/app/batches']" [queryParams]="{ boxId: box.id, lockBox: 1 }">
               <mat-icon aria-hidden="true">collections</mat-icon>Nuevo lote en esta caja

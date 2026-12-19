@@ -29,6 +29,13 @@ describe('routes', () => {
     expect(appRoute?.children?.find((child) => child.path === 'scan/:qrToken')?.canActivate).toBeUndefined();
   });
 
+  it('guards every reorganization screen with warehouse selection and administrator role', () => {
+    const appRoute = routes.find((route) => route.path === 'app');
+    for (const path of ['reorganization', 'reorganization/divide/:boxId', 'reorganization/:planId']) {
+      expect(appRoute?.children?.find((child) => child.path === path)?.canActivate).toHaveLength(2);
+    }
+  });
+
   it('serves the boxes overview and a box from one explorer route', () => {
     const seg = (...paths: string[]) => paths.map((path) => new UrlSegment(path, {}));
     expect(boxesMatcher(seg('boxes'))?.posParams).toBeUndefined();

@@ -87,8 +87,11 @@ function plural(count: number, one: string, many: string): string {
   template: `
     <div class="scan">
       <header class="scan__header">
-        <h1 class="scan__title">Escanear</h1>
-        <p class="scan__subtitle">Apunta al código QR de una caja para abrirla, o escribe su código.</p>
+        <h1 class="scan__title">{{ verificationTargetId ? 'Verificar destino' : 'Escanear' }}</h1>
+        <p class="scan__subtitle">
+          @if (verificationTargetId) { Comprueba que sea «{{ expectedName }}» · código {{ expectedCode }}. También puedes escribir un código. }
+          @else { Apunta al código QR de una caja para abrirla, o escribe su código. }
+        </p>
       </header>
 
       <div class="scan__layout">
@@ -149,7 +152,7 @@ function plural(count: number, one: string, many: string): string {
         <aside class="scan__side">
           @if (result(); as found) {
             <section class="scan__result" aria-label="Caja encontrada" tabindex="-1" #resultCard>
-              <p class="scan__result-kicker"><mat-icon aria-hidden="true">check_circle</mat-icon>Caja encontrada · {{ found.short_code }}</p>
+              <p class="scan__result-kicker"><mat-icon aria-hidden="true">check_circle</mat-icon>{{ verificationTargetId ? 'Caja leída · ' : 'Caja encontrada · ' }}{{ found.short_code }}</p>
               <h2 class="scan__result-name">{{ found.name }}</h2>
               <p class="scan__result-meta">
                 @if (found.path !== null) {
@@ -162,13 +165,25 @@ function plural(count: number, one: string, many: string): string {
               @if (found.switchedTo) {
                 <p class="scan__result-switch"><mat-icon aria-hidden="true">swap_horiz</mat-icon>Has cambiado al almacén «{{ found.switchedTo }}».</p>
               }
+              @if (verificationTargetId) {
+                @if (found.box_id === verificationTargetId) {
+                  <p class="scan__verify-ok" role="status"><mat-icon aria-hidden="true">verified</mat-icon>Destino verificado. Puedes volver a la guía y confirmar el traslado.</p>
+                } @else {
+                  <p class="scan__verify-wrong" role="alert">Esta no es la caja destino. Esperada: {{ expectedName }} · código {{ expectedCode }}.</p>
+                }
+              }
               <div class="scan__result-actions">
-                <a mwButton="primary" [routerLink]="['/app/boxes', found.box_id]">Abrir caja</a>
-                <a mwButton="secondary" [routerLink]="['/app/batches']" [queryParams]="{ boxId: found.box_id, lockBox: 1 }">Nuevo lote aquí</a>
+                @if (verificationTargetId && verificationPlanId) {
+                  <a mwButton="primary" [routerLink]="['/app/reorganization', verificationPlanId]" [queryParams]="{ verifiedDestination: found.box_id }">Volver a la guía</a>
+                } @else {
+                  <a mwButton="primary" [routerLink]="['/app/boxes', found.box_id]">Abrir caja</a>
+                  <a mwButton="secondary" [routerLink]="['/app/batches']" [queryParams]="{ boxId: found.box_id, lockBox: 1 }">Nuevo lote aquí</a>
+                }
               </div>
             </section>
           }
 
+          @if (!verificationTargetId) {
           <section class="scan__recent" aria-labelledby="scan-recent-title">
             <h2 id="scan-recent-title" class="scan__recent-title">Escaneadas recientemente</h2>
             @if (recent().length) {
@@ -190,6 +205,7 @@ function plural(count: number, one: string, many: string): string {
               <p class="scan__recent-empty">Las cajas que identifiques aparecerán aquí para volver a ellas.</p>
             }
           </section>
+          }
         </aside>
       </div>
     </div>
@@ -260,6 +276,9 @@ function plural(count: number, one: string, many: string): string {
       .scan__result-name { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-xl); overflow-wrap: anywhere; }
       .scan__result-meta { margin: 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); overflow-wrap: anywhere; }
       .scan__result-switch { display: flex; align-items: center; gap: var(--mw-space-1); margin: 0; color: var(--mw-color-ink-2); font-size: var(--mw-font-size-sm); }
+      .scan__verify-ok, .scan__verify-wrong { display: flex; align-items: center; gap: var(--mw-space-2); margin: 0; padding: var(--mw-space-3); border-radius: var(--mw-radius-md); font-weight: var(--mw-font-weight-semibold); overflow-wrap: anywhere; }
+      .scan__verify-ok { background: var(--mw-color-success-tint); color: var(--mw-color-success); }
+      .scan__verify-wrong { background: var(--mw-color-warning-tint); color: var(--mw-color-warning); }
       .scan__result-actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); margin-top: var(--mw-space-1); }
 
       .scan__recent { padding: var(--mw-space-4); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface); }
@@ -318,6 +337,10 @@ export class ScanComponent implements OnInit, OnDestroy {
     this.recentVersion();
     return readRecentScans(this.warehouseService.selectedWarehouseId());
   });
+  readonly verificationTargetId = this.route.snapshot.queryParamMap.get('verifyDestination');
+  readonly expectedName = this.route.snapshot.queryParamMap.get('expectedName') ?? 'destino del traslado';
+  readonly expectedCode = this.route.snapshot.queryParamMap.get('expectedCode') ?? '';
+  readonly verificationPlanId = this.route.snapshot.queryParamMap.get('planId');
 
   readonly hint = computed(() => {
     const found = this.result();
@@ -456,7 +479,7 @@ export class ScanComponent implements OnInit, OnDestroy {
       next: (lookup) => {
         if (resolution !== this.resolutionId) return;
         this.resolving.set(false);
-        const switchedTo = this.selectWarehouseOf(lookup);
+        const switchedTo = this.verificationTargetId ? null : this.selectWarehouseOf(lookup);
         recordRecentScan(lookup.warehouse_id, { box_id: lookup.box_id, name: lookup.name, short_code: lookup.short_code });
         this.recentVersion.update((version) => version + 1);
         if (navigate) {

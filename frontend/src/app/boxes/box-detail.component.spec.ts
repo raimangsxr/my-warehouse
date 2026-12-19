@@ -10,6 +10,7 @@ import { BoxItem, BoxTreeNode } from '../services/box.service';
 import { BoxLabelPrintService } from '../services/box-label-print.service';
 import { NotificationService } from '../services/notification.service';
 import { SyncService } from '../services/sync.service';
+import { WarehouseService, WarehouseRole } from '../services/warehouse.service';
 import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { BOX_VIEW_MODE_KEY, BoxDetailComponent, whereInBox } from './box-detail.component';
 import { BoxParentDialogService } from './box-parent-dialog';
@@ -60,8 +61,9 @@ describe('BoxDetailComponent', () => {
     httpMock = TestBed.inject(HttpTestingController);
   }
 
-  async function setup(boxId = 'garaje', items: BoxItem[] = ITEMS) {
+  async function setup(boxId = 'garaje', items: BoxItem[] = ITEMS, role?: WarehouseRole) {
     await configure();
+    if (role) TestBed.inject(WarehouseService).selectedWarehouseRole.set(role);
     fixture = TestBed.createComponent(BoxDetailComponent);
     fixture.componentRef.setInput('boxId', boxId);
     fixture.componentRef.setInput('forest', FOREST);
@@ -102,6 +104,7 @@ describe('BoxDetailComponent', () => {
 
   it('labels medication boxes in their detail without offering type conversion', async () => {
     await configure();
+    TestBed.inject(WarehouseService).selectedWarehouseRole.set('administrator');
     const medicationForest = buildForest([treeNode('botiquin', 'Botiquín', null, 0, 0, 'medication')]);
     fixture = TestBed.createComponent(BoxDetailComponent);
     fixture.componentRef.setInput('boxId', 'botiquin');
@@ -116,6 +119,18 @@ describe('BoxDetailComponent', () => {
     expect(host().querySelector('.bd__kind')?.textContent).toContain('Caja de medicamentos');
     expect(host().querySelector('.bd__kind select')).toBeNull();
     expect(actionLabels()).not.toContain('Nuevo lote en esta caja');
+    expect(actionLabels()).not.toContain('Dividir caja');
+  });
+
+  it('offers box division to administrators on normal boxes only', async () => {
+    await setup('garaje', ITEMS, 'administrator');
+    const divisionLink = host().querySelector('.bd__actions a[href="/app/reorganization/divide/garaje"]');
+    expect(divisionLink?.textContent).toContain('Dividir caja');
+  });
+
+  it('hides box division from contributors', async () => {
+    await setup('garaje', ITEMS, 'contributor');
+    expect(host().querySelector('.bd__actions a[href^="/app/reorganization/divide/"]')).toBeNull();
   });
 
   it('lists sub-boxes as tiles that open them', async () => {

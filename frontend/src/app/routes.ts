@@ -6,6 +6,9 @@ import { ResetPasswordComponent } from './auth/reset-password.component';
 import { SignupComponent } from './auth/signup.component';
 import { ActivityComponent } from './activity/activity.component';
 import { BoxesExplorerComponent } from './boxes/boxes-explorer.component';
+import { ReorganizationLandingComponent } from './boxes/reorganization-landing.component';
+import { ReorganizationDivideComponent } from './boxes/reorganization-divide.component';
+import { ReorganizationGuideComponent } from './boxes/reorganization-guide.component';
 import { ConflictsComponent } from './conflicts/conflicts.component';
 import { authGuard, guestGuard } from './core/auth.guard';
 import { warehouseAdministratorGuard } from './core/warehouse-admin.guard';
@@ -48,6 +51,9 @@ export const routes: Routes = [
       { path: 'profile', component: ProfileComponent },
       { path: 'more', component: MoreComponent },
       { path: 'home', component: HomeComponent, canActivate: [warehouseSelectedGuard] },
+      { path: 'reorganization', component: ReorganizationLandingComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard], pathMatch: 'full' },
+      { path: 'reorganization/divide/:boxId', component: ReorganizationDivideComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard] },
+      { path: 'reorganization/:planId', component: ReorganizationGuideComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard] },
       // One route for the overview and a box, so the explorer (tree, filter, folds) survives selecting a box.
       { matcher: boxesMatcher, component: BoxesExplorerComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'batches', component: BatchesListComponent, canActivate: [warehouseSelectedGuard] },

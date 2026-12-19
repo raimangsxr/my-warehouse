@@ -97,6 +97,52 @@ def assert_item_search_schema(engine):
         assert trigger == 1
 
 
+def assert_reorganization_schema_and_uniqueness(engine):
+    with engine.begin() as connection:
+        index_definition = connection.execute(
+            text(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE tablename = 'reorganization_plans' "
+                "AND indexname = 'uq_reorganization_plans_active_warehouse'"
+            )
+        ).scalar_one()
+        assert "UNIQUE" in index_definition
+        assert "WHERE" in index_definition and "status" in index_definition and "active" in index_definition
+
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash) "
+                "VALUES ('reorg-user', 'reorg@example.test', 'hash')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO warehouses (id, name, created_by) "
+                "VALUES ('reorg-warehouse', 'Reorganization test', 'reorg-user')"
+            )
+        )
+        insert_plan = text(
+            "INSERT INTO reorganization_plans "
+            "(id, warehouse_id, request_id, source_box_id, destination_box_id, created_by, "
+            "status, version, confirmation_results, undo_results) "
+            "VALUES (:id, 'reorg-warehouse', :request_id, 'source', 'destination', 'reorg-user', "
+            ":status, 1, '{}'::json, '{}'::json)"
+        )
+        connection.execute(
+            insert_plan,
+            {"id": "reorg-active-1", "request_id": "request-1", "status": "active"},
+        )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                insert_plan,
+                {"id": "reorg-active-2", "request_id": "request-2", "status": "active"},
+            )
+        connection.execute(
+            insert_plan,
+            {"id": "reorg-cancelled", "request_id": "request-3", "status": "cancelled"},
+        )
+
+
 def test_release_migrations_apply_to_empty_postgres(migration_checkout, migration_database):
     assert_succeeded(run_alembic(migration_checkout, migration_database, "history"))
     assert_succeeded(run_alembic(migration_checkout, migration_database, "upgrade", "head"))
@@ -104,6 +150,7 @@ def test_release_migrations_apply_to_empty_postgres(migration_checkout, migratio
 
     engine = create_engine(migration_database)
     assert_item_search_schema(engine)
+    assert_reorganization_schema_and_uniqueness(engine)
     engine.dispose()
 
 

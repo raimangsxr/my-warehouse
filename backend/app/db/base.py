@@ -11,6 +11,7 @@ from app.models.medication_expiry_setting import MedicationExpirySetting
 from app.models.membership import Membership
 from app.models.password_reset_token import PasswordResetToken
 from app.models.refresh_token import RefreshToken
+from app.models.reorganization import ReorganizationPlan, ReorganizationStep  # noqa: F401
 from app.models.smtp_setting import SMTPSetting
 from app.models.stock_movement import StockMovement
 from app.models.user import User

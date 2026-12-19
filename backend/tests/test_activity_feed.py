@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import event
 from test_warehouse_roles import create_warehouse, invite_and_accept, signup_and_login
 
-from app.api.v1.endpoints import items as items_endpoint
 from app.db.session import engine
+from app.services import item_movement as item_movement_service
 
 
 def api(warehouse_id: str, path: str = "") -> str:
@@ -194,17 +194,17 @@ def test_batch_move_names_the_destination(client, shared):
 
 
 def test_a_failed_activity_write_rolls_back_the_item_change(client, shared, monkeypatch):
-    original = items_endpoint.record_activity
+    original = item_movement_service.record_activity
 
     def fail(db, **kwargs):
         original(db, **kwargs)
         db.flush()
         raise RuntimeError("injected activity failure")
 
-    monkeypatch.setattr(items_endpoint, "record_activity", fail)
+    monkeypatch.setattr(item_movement_service, "record_activity", fail)
     with pytest.raises(RuntimeError, match="injected activity failure"):
         client.patch(api(shared["wh"], f"/items/{shared['taladro']}"), headers=shared["ana"], json={"box_id": shared["cocina"]})
-    monkeypatch.setattr(items_endpoint, "record_activity", original)
+    monkeypatch.setattr(item_movement_service, "record_activity", original)
 
     item = client.get(api(shared["wh"], f"/items/{shared['taladro']}"), headers=shared["ana"]).json()
     assert item["box_id"] == shared["garaje"]
