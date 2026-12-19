@@ -179,3 +179,94 @@ def test_real_api_divide_confirm_retry_undo_and_report_concurrent_conflict(postg
         assert plan_row is not None and plan_row.status == "active"
         assert {row.status for row in step_rows} == {"pending", "conflict"}
         assert len(moved_events) == 3  # manual move, guided move, and its undo
+
+
+def test_real_api_accepts_suggestion_and_confirms_its_first_group(postgres_api):
+    client, engine, headers, ids = postgres_api
+    warehouse_id = ids["warehouse_id"]
+    base_url = f"/api/warehouses/{warehouse_id}/reorganization"
+    second_source_id = str(uuid.uuid4())
+    related_item_ids = ids["item_ids"]
+
+    with Session(bind=engine) as db:
+        db.add(
+            Box(
+                id=second_source_id,
+                warehouse_id=warehouse_id,
+                parent_box_id=None,
+                name="Pinturas",
+                short_code="PIN1",
+                qr_token=f"qr-{uuid.uuid4()}",
+                kind="normal",
+                is_inbound=False,
+            )
+        )
+        db.flush()
+        paint, brush = (db.get(Item, item_id) for item_id in related_item_ids)
+        assert paint is not None and brush is not None
+        paint.name = "Pintura"
+        brush.name = "Brocha"
+        brush.description = "Pintura para pared"
+        brush.box_id = second_source_id
+        db.add_all(
+            Item(
+                id=str(uuid.uuid4()),
+                warehouse_id=warehouse_id,
+                box_id=ids["parent_id"],
+                name=f"Relleno único integración {index}",
+                aliases=[],
+                tags=[],
+            )
+            for index in range(18)
+        )
+        db.commit()
+
+    suggestions_response = client.get(f"{base_url}/suggestions", headers=headers)
+    assert suggestions_response.status_code == 200, suggestions_response.text
+    suggestions = suggestions_response.json()["suggestions"]
+    assert len(suggestions) == 1
+    suggestion = suggestions[0]
+    assert {item["id"] for item in suggestion["items"]} == set(related_item_ids)
+    assert any("Tarea relacionada: pintura" in reason for reason in suggestion["reasons"])
+
+    request_payload = {
+        "request_id": "postgres-suggestion-accept-1",
+        "source": "suggestion",
+        "suggestion_id": suggestion["id"],
+        "destination_box_id": ids["manual_destination_id"],
+        "items": [
+            {"item_id": item["id"], "box_id": item["box"]["id"], "version": item["version"]}
+            for item in suggestion["items"]
+        ],
+    }
+    accepted = client.post(f"{base_url}/plans", json=request_payload, headers=headers)
+    assert accepted.status_code == 201, accepted.text
+    plan = accepted.json()
+    assert plan["summary"]["moved_items"] == 0
+    assert all(step["status"] == "pending" for step in plan["steps"])
+    assert {step["item_id"] for step in plan["steps"]} == set(related_item_ids)
+
+    first_group = plan["groups"][0]
+    assert len(first_group["steps"]) == 1
+    first_step = first_group["steps"][0]
+    confirmation = client.post(
+        f"{base_url}/plans/{plan['id']}/confirmations",
+        json={
+            "confirmation_id": "postgres-suggestion-confirm-1",
+            "selected_step_ids": [first_step["id"]],
+        },
+        headers=headers,
+    )
+    assert confirmation.status_code == 200, confirmation.text
+    confirmed_plan = confirmation.json()["plan"]
+    confirmed_steps = {step["item_id"]: step for step in confirmed_plan["steps"]}
+    assert confirmed_plan["summary"]["moved_items"] == 1
+    assert confirmed_steps[first_step["item_id"]]["status"] == "done"
+    remaining_item_id = (set(related_item_ids) - {first_step["item_id"]}).pop()
+    assert confirmed_steps[remaining_item_id]["status"] == "pending"
+
+    with Session(bind=engine) as db:
+        moved_item = db.get(Item, first_step["item_id"])
+        remaining_item = db.get(Item, remaining_item_id)
+        assert moved_item is not None and moved_item.box_id == ids["manual_destination_id"]
+        assert remaining_item is not None and remaining_item.box_id in {ids["source_id"], second_source_id}

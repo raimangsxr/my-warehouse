@@ -14,6 +14,88 @@ async function expectActionClearOfBottomNav(page: import('@playwright/test').Pag
 }
 
 test.describe('Organización guiada de cajas', () => {
+  test('revisa una sugerencia, excluye un artículo, cambia el destino y abre la guía', async ({ page, loginAs, api }, testInfo) => {
+    await loginAs('ana');
+    await page.goto('/app/boxes');
+    await expect(page.getByRole('heading', { name: 'Cajas', level: 1 })).toBeVisible();
+    await page.getByRole('link', { name: 'Organizar' }).click();
+    await expect(page.getByRole('heading', { name: 'Sugerencias para agrupar' })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+
+    const layoutColumns = await page.locator('.rl__layout').evaluate(
+      (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
+    );
+    expect(layoutColumns).toBe(testInfo.project.name === 'desktop' ? 2 : 1);
+    const suggestion = page.locator('.rl__suggestion').first();
+    await suggestion.focus();
+    await page.keyboard.press('Enter');
+    const detail = page.locator('#rl-detail');
+    await expect(detail.getByRole('heading', { name: /Taladro percutor/ })).toBeVisible();
+    await expect(detail.getByText('Etiquetas compartidas: bricolaje y eléctrico')).toBeVisible();
+
+    await detail.getByRole('checkbox', { name: 'Incluir Juego de destornilladores' }).uncheck();
+    await detail.getByLabel('Caja de destino').selectOption('box-cocina');
+    await expect(detail.getByText(/2 traslados · 2 cajas de origen/)).toBeVisible();
+    const accept = detail.getByRole('button', { name: 'Aceptar y abrir guía' });
+    const actionPosition = await accept.evaluate((element) => getComputedStyle(element.parentElement!).position);
+    expect(actionPosition).toBe(testInfo.project.name === 'compact' ? 'static' : 'sticky');
+    await expectActionClearOfBottomNav(page, accept);
+    await expectNoHorizontalOverflow(page, testInfo);
+    await accept.click();
+
+    await expect(page.getByRole('heading', { name: 'Guía de traslados', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /→ Cocina/ })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: /Trasladar (Taladro percutor|Alargador)/ })).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Resumen del plan' }).getByText('2', { exact: true })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+    expect(api.reorganizationPlans).toHaveLength(1);
+    expect(api.reorganizationPlans[0]?.steps.map((step) => step.item_id).sort()).toEqual([
+      'item-alargador',
+      'item-taladro',
+    ]);
+    expect(api.reorganizationPlans[0]?.steps.every((step) => step.status === 'pending')).toBe(true);
+    expect(api.items.find((item) => item.id === 'item-alargador')?.box_id).toBe('box-garaje');
+    expect(api.items.find((item) => item.id === 'item-taladro')?.box_id).toBe('box-herramientas');
+    expect(api.unhandled).toEqual([]);
+  });
+
+  test('shows the empty state with a path to divide a box', async ({ page, loginAs, api }, testInfo) => {
+    api.suggestionsAvailable = false;
+    await loginAs('ana');
+    await page.goto('/app/boxes');
+    await page.getByRole('link', { name: 'Organizar' }).click();
+    await expect(page.getByRole('heading', { name: 'No hay relaciones claras todavía' })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+
+    await page.getByRole('link', { name: 'Ver cajas para dividir' }).click();
+    await expect(page.getByRole('heading', { name: 'Dividir caja' })).toBeVisible();
+    const divideLink = page.locator('.rl__box').filter({ hasText: 'Herramientas' });
+    await expect(divideLink.getByText('Dividir caja')).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+    expect(api.unhandled).toEqual([]);
+  });
+
+  test('offers continue and cancel when a plan is already active', async ({ page, loginAs, api }, testInfo) => {
+    api.seedActiveReorganizationPlan();
+    await loginAs('ana');
+    await page.goto('/app/boxes');
+    await page.getByRole('link', { name: 'Organizar' }).click();
+    await expect(page.getByRole('heading', { name: 'Organización en curso' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Continuar' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cancelar organización' })).toBeVisible();
+    expect(api.callsTo('GET', /\/reorganization\/suggestions$/)).toHaveLength(0);
+    await expectNoHorizontalOverflow(page, testInfo);
+
+    await page.getByRole('button', { name: 'Cancelar organización' }).click();
+    const dialog = page.getByRole('alertdialog', { name: '¿Cancelar la organización?' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancelar organización' }).click();
+    await expect(page.getByRole('heading', { name: 'Sugerencias para agrupar' })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+    expect(api.reorganizationPlans[0]?.status).toBe('cancelled');
+    expect(api.unhandled).toEqual([]);
+  });
+
   test('divide, resuelve conflicto, verifica destino, deshace, reanuda y cierra', async ({ page, loginAs, api }, testInfo) => {
     await loginAs('ana');
     await page.goto('/app/boxes');

@@ -1,0 +1,10 @@
+{
+  "version": "1",
+  "tasks": {
+    "pintura": ["pintura", "pintar", "brocha", "pincel", "rodillo", "enmascarar", "lija"],
+    "carpinteria": ["madera", "sierra", "martillo", "clavo", "tornillo", "taladro", "broca", "lija"],
+    "electricidad": ["cable", "alambre", "electricidad", "destornillador", "multimetro", "pelacables", "aislante"],
+    "limpieza": ["limpieza", "escoba", "fregona", "bayeta", "detergente", "desinfectante", "guantes"],
+    "jardineria": ["jardin", "tierra", "planta", "poda", "tijera", "regadera", "pala"]
+  }
+}

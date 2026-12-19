@@ -8,7 +8,13 @@ import { environment } from '../core/environment';
 import { testBox, testItem } from '../../testing/fixtures';
 import { provideCommonTestProviders } from '../../testing/test-helpers';
 import { BoxItem, BoxTreeNode } from '../services/box.service';
-import { ReorganizationGroup, ReorganizationPlan, ReorganizationStep } from '../services/reorganization.service';
+import {
+  ReorganizationGroup,
+  ReorganizationPlan,
+  ReorganizationStep,
+  ReorganizationSuggestion,
+  ReorganizationSuggestionsResponse,
+} from '../services/reorganization.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { ReorganizationDivideComponent } from './reorganization-divide.component';
 import { ReorganizationGuideComponent } from './reorganization-guide.component';
@@ -63,21 +69,167 @@ describe('ReorganizationLandingComponent', () => {
   beforeEach(() => localStorage.setItem('mw_selected_warehouse_id', 'wh-test'));
   afterEach(() => http?.verify());
 
-  it('lists normal boxes for choosing a source after confirming there is no active plan', async () => {
-    await TestBed.configureTestingModule({ imports: [ReorganizationLandingComponent], providers: [provideRouter([]), ...provideCommonTestProviders()] }).compileComponents();
+  const suggestionResponse = (suggestions: ReorganizationSuggestion[] = []): ReorganizationSuggestionsResponse => ({
+    vocabulary_version: '1',
+    suggestions,
+  });
+
+  const relatedSuggestion: ReorganizationSuggestion = {
+    id: 'suggestion-1',
+    items: [
+      { id: 'paint', name: 'Pintura', version: 2, box: boxSummary('source', 'Origen', 'ORI1'), evidence_terms: ['pintura', 'tarea:pintura'] },
+      { id: 'brush', name: 'Brocha', version: 3, box: boxSummary('second', 'Segunda', 'SEC1'), evidence_terms: ['pintura'] },
+      { id: 'tape', name: 'Cinta', version: 1, box: boxSummary('second', 'Segunda', 'SEC1'), evidence_terms: ['tarea:pintura'] },
+    ],
+    destination_box: boxSummary('source', 'Origen', 'ORI1'),
+    reasons: ['Tarea relacionada: pintura', 'Término compartido: pintura'],
+    confidence: 'Alta',
+    transfers: 2,
+    boxes_to_open: 1,
+  };
+
+  async function configureLanding() {
+    await TestBed.configureTestingModule({
+      imports: [ReorganizationLandingComponent],
+      providers: [provideRouter([]), ...provideCommonTestProviders()],
+    }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(ReorganizationLandingComponent);
     fixture.detectChanges();
     http.expectOne(`${API}/reorganization/active`).flush(null);
+    return fixture;
+  }
+
+  function flushBoxes(nodes: BoxTreeNode[] = []): void {
+    http.expectOne(`${API}/boxes/tree?include_deleted=false`).flush(nodes);
+  }
+
+  it('lists normal boxes for choosing a source after confirming there is no active plan', async () => {
+    const fixture = await configureLanding();
     const nodes: BoxTreeNode[] = [
       { box: testBox({ id: 'source', name: 'Garaje' }), level: 0, total_items_recursive: 3, total_boxes_recursive: 1 },
       { box: testBox({ id: 'medicine', name: 'Botiquín', kind: 'medication' }), level: 0, total_items_recursive: 2, total_boxes_recursive: 0 },
     ];
-    http.expectOne(`${API}/boxes/tree?include_deleted=false`).flush(nodes);
+    flushBoxes(nodes);
+    http.expectOne(`${API}/reorganization/suggestions`).flush(suggestionResponse());
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Garaje');
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Botiquín');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('No hay relaciones claras todavía');
     expect((fixture.nativeElement as HTMLElement).querySelector('a[href="/app/reorganization/divide/source"]')).toBeTruthy();
+  });
+
+  it('shows loading, empty, and retryable suggestion error states', async () => {
+    const fixture = await configureLanding();
+    flushBoxes();
+    const element = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Calculando sugerencias…');
+
+    http.expectOne(`${API}/reorganization/suggestions`).flush(
+      { detail: 'Unavailable' },
+      { status: 503, statusText: 'Unavailable' },
+    );
+    fixture.detectChanges();
+    expect(element.querySelector('[role="alert"]')?.textContent).toContain('No se pudieron cargar las sugerencias');
+    element.querySelector<HTMLButtonElement>('button')?.click();
+    const retry = http.expectOne(`${API}/reorganization/suggestions`);
+    retry.flush(suggestionResponse());
+    fixture.detectChanges();
+    expect(element.textContent).toContain('No hay relaciones claras todavía');
+  });
+
+  it('shows suggestion reasons, lets the administrator exclude and retarget, then opens the guide', async () => {
+    const fixture = await configureLanding();
+    flushBoxes([
+      { box: testBox({ id: 'source', name: 'Origen', short_code: 'ORI1' }), level: 0, total_items_recursive: 2, total_boxes_recursive: 0 },
+      { box: testBox({ id: 'second', name: 'Segunda', short_code: 'SEC1' }), level: 0, total_items_recursive: 2, total_boxes_recursive: 0 },
+      { box: testBox({ id: 'third', name: 'Tercera', short_code: 'TER1' }), level: 0, total_items_recursive: 0, total_boxes_recursive: 0 },
+    ]);
+    http.expectOne(`${API}/reorganization/suggestions`).flush(suggestionResponse([relatedSuggestion]));
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Confianza alta');
+    expect(element.textContent).toContain('Tarea relacionada: pintura');
+    expect(element.textContent).toContain('2 traslados');
+
+    const tape = element.querySelector<HTMLInputElement>('input[aria-label="Incluir Cinta"]')!;
+    tape.checked = false;
+    tape.dispatchEvent(new Event('change'));
+    const destination = element.querySelector<HTMLSelectElement>('#rl-destination')!;
+    destination.value = 'third';
+    destination.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect((element.querySelector<HTMLButtonElement>('.rl__actions button')!).disabled).toBe(false);
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    element.querySelector<HTMLButtonElement>('.rl__actions button')!.click();
+    const request = http.expectOne(`${API}/reorganization/plans`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toMatchObject({
+      source: 'suggestion',
+      suggestion_id: 'suggestion-1',
+      destination_box_id: 'third',
+      items: [
+        { item_id: 'paint', box_id: 'source', version: 2 },
+        { item_id: 'brush', box_id: 'second', version: 3 },
+      ],
+    });
+    request.flush(plan([step('step-1', 'paint', 'Pintura')]));
+    expect(navigate).toHaveBeenCalledWith(['/app/reorganization', 'plan-1']);
+  });
+
+  it('labels keyboard-operable controls and provides touch-sized actions', async () => {
+    const fixture = await configureLanding();
+    flushBoxes([
+      { box: testBox({ id: 'source', name: 'Origen', short_code: 'ORI1' }), level: 0, total_items_recursive: 2, total_boxes_recursive: 0 },
+      { box: testBox({ id: 'second', name: 'Segunda', short_code: 'SEC1' }), level: 0, total_items_recursive: 2, total_boxes_recursive: 0 },
+    ]);
+    http.expectOne(`${API}/reorganization/suggestions`).flush(suggestionResponse([relatedSuggestion]));
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    const suggestionButton = element.querySelector<HTMLButtonElement>('.rl__suggestion')!;
+    const checkbox = element.querySelector<HTMLInputElement>('#rl-detail input[type="checkbox"]')!;
+    const destination = element.querySelector<HTMLSelectElement>('#rl-destination')!;
+    const accept = element.querySelector<HTMLButtonElement>('.rl__actions button')!;
+
+    suggestionButton.focus();
+    expect(document.activeElement).toBe(suggestionButton);
+    expect(suggestionButton.getAttribute('aria-pressed')).toBe('true');
+    expect(checkbox.getAttribute('aria-label')).toBe('Incluir Pintura');
+    expect(destination.labels?.[0]?.textContent).toContain('Caja de destino');
+    expect(getComputedStyle(suggestionButton).minHeight).toBe('92px');
+    expect(getComputedStyle(checkbox).width).toBe('24px');
+    expect(getComputedStyle(accept).minHeight).toBe('44px');
+  });
+
+  it('does not create a plan when leaving the suggestion screen', async () => {
+    const fixture = await configureLanding();
+    flushBoxes();
+    http.expectOne(`${API}/reorganization/suggestions`).flush(suggestionResponse([relatedSuggestion]));
+    fixture.detectChanges();
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('.rl__back')!.click();
+
+    expect(navigate).toHaveBeenCalled();
+    expect(http.match((request) => request.url.endsWith('/reorganization/plans'))).toHaveLength(0);
+  });
+
+  it('shows the active plan continuation state without requesting suggestions', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ReorganizationLandingComponent],
+      providers: [provideRouter([]), ...provideCommonTestProviders()],
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(ReorganizationLandingComponent);
+    fixture.detectChanges();
+    http.expectOne(`${API}/reorganization/active`).flush(plan([]));
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Continuar');
+    expect(element.textContent).toContain('Cancelar organización');
+    expect(http.match((request) => request.url.endsWith('/reorganization/suggestions'))).toHaveLength(0);
   });
 });
 
