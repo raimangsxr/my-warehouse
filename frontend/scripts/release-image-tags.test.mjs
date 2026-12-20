@@ -45,3 +45,17 @@ test('manifest bump carries one unchanged release tag into frontend, backend, an
 
   assert.equal(new Set(tags).size, 1, 'checked-in deployment manifests must use one local image tag');
 });
+
+test('manifest bump updates medication expiry CronJob with the release backend image', () => {
+  const workflow = readFileSync(join(repoRoot, '.github/workflows/bump-app.yml'), 'utf8');
+  const target = workflow
+    .split('\n')
+    .find((line) => line.includes('root / "medication-expiry-cronjob.yaml"'));
+
+  assert.ok(target, 'CronJob manifest must be included among bump targets');
+  assert.ok(target.includes('BACKEND_IMAGE'), 'CronJob must match the backend image repository');
+  assert.ok(
+    target.includes('f"image: {BACKEND}"'),
+    'CronJob must use the release backend image reference',
+  );
+});
