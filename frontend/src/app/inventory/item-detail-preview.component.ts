@@ -94,6 +94,7 @@ import { Item } from '../services/item.service';
         border-radius: 10px;
         background: var(--mw-color-surface-muted);
         object-fit: contain;
+        object-position: center center;
       }
 
       .item-detail-content {

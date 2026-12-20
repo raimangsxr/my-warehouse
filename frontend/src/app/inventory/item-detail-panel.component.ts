@@ -193,7 +193,7 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
       .mw-detail__photo {
         display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--mw-radius-lg); background: var(--mw-color-surface-muted);
       }
-      .mw-detail__photo img { width: 100%; height: 100%; object-fit: contain; }
+      .mw-detail__photo img { min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: contain; object-position: center center; }
       .mw-detail__photo--empty { gap: var(--mw-space-1); align-content: center; color: var(--mw-color-subtle); font-size: var(--mw-font-size-sm); }
       .mw-detail__photo--empty .mat-icon { width: 40px; height: 40px; font-size: 40px; }
       .mw-detail__title-row { display: flex; align-items: flex-start; gap: var(--mw-space-2); }

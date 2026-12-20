@@ -113,7 +113,7 @@ export const FAVORITE_THRESHOLD_PX = 80;
         flex: none; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; overflow: hidden;
         border: 0; border-radius: var(--mw-radius-md); background: var(--mw-color-surface-muted); color: var(--mw-color-subtle);
       }
-      .mw-row__photo img { width: 100%; height: 100%; object-fit: cover; }
+      .mw-row__photo img { min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: cover; object-position: center center; }
       .mw-row__open {
         flex: 1; display: grid; gap: 2px; min-width: 0; min-height: var(--mw-touch-target); padding: 0; border: 0;
         background: none; text-align: left; font-family: var(--mw-font-family); cursor: pointer;
