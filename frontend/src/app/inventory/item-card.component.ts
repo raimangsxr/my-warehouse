@@ -124,7 +124,7 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
 
       .mw-card__media { position: relative; aspect-ratio: 4 / 3; background: var(--mw-color-surface-muted); }
       .mw-card__photo { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; overflow: hidden; }
-      .mw-card__photo img { width: 100%; height: 100%; object-fit: cover; }
+      .mw-card__photo img { min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: cover; object-position: center center; }
       .mw-card__photo--button { z-index: 2; cursor: zoom-in; }
       .mw-card__photo--empty { color: var(--mw-color-subtle); }
       .mw-card__photo--empty .mat-icon { width: 40px; height: 40px; font-size: 40px; }

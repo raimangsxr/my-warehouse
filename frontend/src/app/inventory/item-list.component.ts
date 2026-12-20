@@ -164,7 +164,7 @@ import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.
         flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; overflow: hidden;
         border: 0; border-radius: var(--mw-radius-md); background: var(--mw-color-surface-muted); color: var(--mw-color-subtle);
       }
-      .mw-table__photo img { width: 100%; height: 100%; object-fit: cover; }
+      .mw-table__photo img { min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: cover; object-position: center center; }
       .mw-table__photo--button { cursor: zoom-in; }
       .mw-table__copy { display: grid; gap: 2px; min-width: 0; }
       .mw-table__name { padding: 0; border: 0; background: none; text-align: left; color: var(--mw-color-ink); font: var(--mw-font-weight-semibold) var(--mw-font-size-sm) / 1.3 var(--mw-font-family); }
