@@ -92,6 +92,7 @@ jobs:
               root / "backend.yaml":       (rf"(image:\s*).*{BACKEND_IMAGE}:.*",  f"image: {BACKEND}"),
               root / "frontend.yaml":      (rf"(image:\s*).*{FRONTEND_IMAGE}:.*", f"image: {FRONTEND}"),
               root / "migration-job.yaml": (rf"(image:\s*).*{BACKEND_IMAGE}:.*",  f"image: {BACKEND}"),
+              root / "medication-expiry-cronjob.yaml": (rf"(image:\s*).*{BACKEND_IMAGE}:.*", f"image: {BACKEND}"),
           }
           changed = []
           for f, (pat, repl) in targets.items():
