@@ -130,19 +130,110 @@ test.describe('Detalle de lote', () => {
     await expect(page.locator('.br__card').getByText(AI_UNCONFIGURED)).toHaveCount(0);
     await notice.getByRole('button', { name: 'Reprocesar 1 foto' }).click();
     await expect.poll(() => api.callsTo('POST', /\/start$/).at(-1)?.body).toEqual({ retry_errors: true });
+    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-error')?.status).toBe('processing');
     await expect(page.getByRole('status').filter({ hasText: 'La IA no está configurada' })).toHaveCount(0);
     await expectNoHorizontalOverflow(page, testInfo);
   });
 
   test('editar un borrador listo y ajustar su cantidad', async ({ page, api }, testInfo) => {
+    api.drafts.find((draft) => draft.id === 'draft-error')!.status = 'rejected';
+    await visit(page, testInfo, '/app/batches/batch-ferreteria', 'Compra ferretería');
+    const quantityEditor = page.locator('.br__card-stepper mw-direct-quantity');
+    await quantityEditor.getByRole('button', { name: 'Unidades: 1, editar' }).click();
+    const quantity = quantityEditor.getByRole('spinbutton', { name: 'Unidades' });
+    await quantity.fill('300');
+    await quantityEditor.getByRole('button', { name: 'Confirmar' }).click();
+    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-martillo')!.quantity).toBe(300);
+    await expect(quantityEditor.getByRole('button', { name: 'Unidades: 300, editar' })).toBeVisible();
+
+    const updatesBeforeInvalidValue = api.callsTo('PATCH', /\/intake\/drafts\/draft-martillo$/).length;
+    await quantityEditor.getByRole('button', { name: 'Unidades: 300, editar' }).click();
+    await quantityEditor.getByRole('spinbutton', { name: 'Unidades' }).fill('10000');
+    await quantityEditor.getByRole('button', { name: 'Confirmar' }).click();
+    await expect(quantityEditor.getByRole('alert')).toContainText('entre 1 y 9999');
+    await expect.poll(() => api.callsTo('PATCH', /\/intake\/drafts\/draft-martillo$/).length).toBe(updatesBeforeInvalidValue);
+    await quantityEditor.getByRole('button', { name: 'Cancelar' }).click();
+    const editor = await openDraft(page, /^Martillo, Listo$/);
+    await editor.getByRole('textbox', { name: 'Nota destacada' }).fill('Caja azul');
+    await editor.getByRole('button', { name: 'Guardar cambios' }).click();
+    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-martillo')!.highlight_note).toBe('Caja azul');
+    if (testInfo.project.name !== 'desktop') {
+      await page.getByRole('dialog', { name: 'Editar borrador' }).getByRole('button', { name: 'Cerrar' }).tap();
+      await expect(page.getByRole('dialog', { name: 'Editar borrador' })).toBeHidden();
+    }
+    await saveButton(page).click();
+    await expectToast(page, 'Se guardaron 1 artículo en Herramientas.');
+    expect(api.items.find((item) => item.name === 'Martillo')).toMatchObject({ stock: 300, highlight_note: 'Caja azul' });
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
+  test('el reprocesado por título deja desplazarse y cerrar, y muestra los errores al reabrir', async ({ page, api }, testInfo) => {
+    await visit(page, testInfo, '/app/batches/batch-ferreteria', 'Compra ferretería');
+    let editor = await openDraft(page, /^Martillo, Listo$/);
+    const name = editor.getByRole('textbox', { name: 'Nombre' });
+    await editor.getByRole('button', { name: 'Reprocesar IA por título' }).click();
+    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-martillo')!.status).toBe('processing');
+    await expect(name).toBeDisabled();
+    await expect(editor.getByText('Reprocesando…', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Martillo, Procesando$/ })).toBeVisible();
+
+    if (testInfo.project.name === 'desktop') {
+      await editor.getByRole('button', { name: 'Cerrar detalle' }).click();
+    } else {
+      const body = page.locator('mw-bottom-sheet .mw-sheet__body');
+      const size = await body.evaluate((element) => ({ scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }));
+      expect(size.scrollHeight, 'the draft editor body must be independently scrollable').toBeGreaterThan(size.clientHeight);
+      await body.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      expect(await body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await page.getByRole('dialog', { name: 'Editar borrador' }).getByRole('button', { name: 'Cerrar' }).tap();
+      await expect(page.getByRole('dialog', { name: 'Editar borrador' })).toBeHidden();
+      editor = await openDraft(page, /^Martillo, Procesando$/);
+      await expect(editor.getByText('Reprocesando…', { exact: true })).toBeVisible();
+      await page.locator('mw-bottom-sheet .mw-sheet__backdrop').tap({ position: { x: 12, y: 12 } });
+    }
+    await expect(editor).toBeHidden();
+    await expect(page.getByRole('button', { name: /^Martillo, Procesando$/ })).toBeVisible();
+
+    api.completeDraftReprocessing('draft-martillo', 'error', 'Error del trabajo con el editor cerrado');
+    await expect(page.getByRole('button', { name: /^Martillo, Sin identificar$/ })).toContainText('Error del trabajo con el editor cerrado');
+    editor = await openDraft(page, /^Martillo, Sin identificar$/);
+    await expect(editor.getByRole('alert')).toHaveText('Error del trabajo con el editor cerrado');
+    await expect(editor.getByRole('textbox', { name: 'Nombre' })).toBeEnabled();
+
+    await editor.getByRole('button', { name: 'Reprocesar IA por título' }).click();
+    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-martillo')!.status).toBe('processing');
+    await expect(editor.getByRole('textbox', { name: 'Nombre' })).toBeDisabled();
+    api.completeDraftReprocessing('draft-martillo', 'error', 'Error del trabajo con el editor abierto');
+    await expect(editor.getByRole('alert')).toHaveText('Error del trabajo con el editor abierto');
+    await expect(editor.getByRole('textbox', { name: 'Nombre' })).toBeEnabled();
+
+    await editor.getByRole('button', { name: 'Reprocesar IA por título' }).click();
+    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-martillo')!.status).toBe('processing');
+    api.completeDraftReprocessing('draft-martillo', 'ready');
+    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-martillo')!.status).toBe('ready');
+    await expect(editor.getByRole('status').filter({ hasText: 'Reprocesando…' })).toHaveCount(0);
+    await expect(editor.getByRole('textbox', { name: 'Nombre' })).toBeEnabled();
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
+  test('un error al guardar o iniciar el reprocesado conserva el borrador editable', async ({ page, api }, testInfo) => {
     await visit(page, testInfo, '/app/batches/batch-ferreteria', 'Compra ferretería');
     const editor = await openDraft(page, /^Martillo, Listo$/);
-    await editor.getByRole('textbox', { name: 'Nombre' }).fill('Martillo grande');
-    await editor.getByRole('button', { name: 'Guardar cambios' }).click();
-    await expectToast(page, 'Artículo actualizado');
-    expect(api.drafts.find((draft) => draft.id === 'draft-martillo')!.name).toBe('Martillo grande');
-    await editor.getByRole('button', { name: 'Sumar una unidad a Martillo grande' }).click();
-    await expect.poll(() => api.drafts.find((draft) => draft.id === 'draft-martillo')!.quantity).toBe(2);
+    const name = editor.getByRole('textbox', { name: 'Nombre' });
+    await name.fill('Martillo actualizado');
+
+    api.fail('PATCH', /\/intake\/drafts\/draft-martillo$/, 500, 'No se pudo guardar');
+    await editor.getByRole('button', { name: 'Reprocesar IA por título' }).click();
+    await expectToast(page, 'No se pudo iniciar el reprocesado del artículo.');
+    await expect(name).toBeEnabled();
+    await expect(name).toHaveValue('Martillo actualizado');
+
+    api.fail('POST', /\/intake\/drafts\/draft-martillo\/reprocess$/, 500, 'No se pudo iniciar');
+    await editor.getByRole('button', { name: 'Reprocesar IA por título' }).click();
+    await expectToast(page, 'No se pudo iniciar el reprocesado del artículo.');
+    await expect(name).toBeEnabled();
+    await expect(name).toHaveValue('Martillo actualizado');
+    await expectNoHorizontalOverflow(page, testInfo);
   });
 
   test('completar a mano un borrador sin identificar exige nombre y lo pasa a Listo', async ({ page, api }, testInfo) => {
@@ -197,7 +288,8 @@ test.describe('Detalle de lote', () => {
   test('añadir fotos las sube en orden, lanza su procesamiento y crea borradores', async ({ page, api }, testInfo) => {
     await visit(page, testInfo, '/app/batches/batch-vacio', 'Lote sin nombre');
     await expect(page.getByRole('list', { name: 'Pasos del lote' }).locator('[aria-current="step"]')).toContainText('1 · Capturar');
-    await page.locator('input[type="file"]').first().setInputFiles([PHOTO, { ...PHOTO, name: 'foto-2.png' }]);
+    await page.getByRole('button', { name: 'Elegir de galería' }).click();
+    await page.locator('[data-testid="batch-gallery-input"]').setInputFiles([PHOTO, { ...PHOTO, name: 'foto-2.png' }]);
     await expect.poll(() => api.callsTo('POST', /\/intake\/batches\/batch-vacio\/photos$/).length, { timeout: 15_000 }).toBe(2);
     await expect.poll(() => api.callsTo('POST', /\/intake\/batches\/batch-vacio\/start$/).map((call) => call.body)).toEqual([{ retry_errors: false }]);
     await expect(page.getByRole('group', { name: 'Filtrar por estado' }).getByRole('button', { name: /^Listos 2$/ })).toBeVisible();
@@ -207,13 +299,24 @@ test.describe('Detalle de lote', () => {
   test('sin clave de IA las fotos subidas acaban en un único aviso, no en «Procesando» para siempre', async ({ page, api }, testInfo) => {
     api.aiUnconfigured = true;
     await visit(page, testInfo, '/app/batches/batch-vacio', 'Lote sin nombre');
-    await page.locator('input[type="file"]').first().setInputFiles([PHOTO, { ...PHOTO, name: 'foto-2.png' }]);
+    await page.getByRole('button', { name: 'Elegir de galería' }).click();
+    await page.locator('[data-testid="batch-gallery-input"]').setInputFiles([PHOTO, { ...PHOTO, name: 'foto-2.png' }]);
     const notice = page.getByRole('status').filter({ hasText: 'La IA no está configurada' });
     await expect(notice).toContainText('2 fotos no se pudieron identificar');
     await expect(page.getByRole('group', { name: 'Filtrar por estado' }).getByRole('button', { name: /^Sin identificar 2$/ })).toBeVisible();
     await expect(page.getByRole('group', { name: 'Filtrar por estado' }).getByRole('button', { name: /^Procesando 0$/ })).toBeVisible();
     await expect(saveButton(page)).toBeDisabled();
     expect(api.callsTo('POST', /\/intake\/batches\/batch-vacio\/start$/)).toHaveLength(1);
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
+  test('Hacer foto usa la entrada de captura y añade la imagen a la misma cola', async ({ page, api }, testInfo) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true }));
+    await visit(page, testInfo, '/app/batches/batch-vacio', 'Lote sin nombre');
+    await page.getByRole('button', { name: 'Hacer foto' }).click();
+    await page.locator('[data-testid="batch-camera-input"]').setInputFiles(PHOTO);
+    await expect.poll(() => api.callsTo('POST', /\/intake\/batches\/batch-vacio\/photos$/).length, { timeout: 15_000 }).toBe(1);
+    await expect(page.getByRole('group', { name: 'Filtrar por estado' }).getByRole('button', { name: /^Listos 1$/ })).toBeVisible();
     await expectNoHorizontalOverflow(page, testInfo);
   });
 

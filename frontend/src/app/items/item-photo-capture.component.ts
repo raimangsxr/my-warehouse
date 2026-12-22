@@ -35,18 +35,32 @@ import { ITEM_PHOTO_ACCEPT, validateItemPhoto } from './photo-file';
           </p>
 
           <div class="actions-mobile-full mt-12">
-            <button mat-flat-button color="primary" type="button" [disabled]="analyzing" (click)="openPicker()">
+            <button mat-flat-button color="primary" type="button" [disabled]="analyzing" (click)="openCamera()">
               <mat-icon>photo_camera</mat-icon>
-              Sacar/Subir foto
+              Hacer foto
+            </button>
+            <button mat-stroked-button type="button" [disabled]="analyzing" (click)="openPicker()">
+              <mat-icon>photo_library</mat-icon>
+              Elegir de galería
             </button>
             <button mat-stroked-button type="button" (click)="cancel()" [disabled]="analyzing">Cancelar</button>
           </div>
           <input
-            id="photo-input"
-            #photoInput
+            id="camera-photo-input"
+            data-testid="item-camera-input"
+            #cameraInput
             type="file"
             [accept]="photoAccept"
             capture="environment"
+            (change)="onFileSelected($event)"
+            class="sr-only-input"
+          />
+          <input
+            id="gallery-photo-input"
+            data-testid="item-gallery-input"
+            #galleryInput
+            type="file"
+            [accept]="photoAccept"
             (change)="onFileSelected($event)"
             class="sr-only-input"
           />
@@ -89,7 +103,8 @@ import { ITEM_PHOTO_ACCEPT, validateItemPhoto } from './photo-file';
   ]
 })
 export class ItemPhotoCaptureComponent implements OnInit {
-  @ViewChild('photoInput') photoInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('cameraInput') cameraInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('galleryInput') galleryInput?: ElementRef<HTMLInputElement>;
 
   readonly selectedWarehouseId = this.warehouseService.getSelectedWarehouseId();
 
@@ -130,8 +145,17 @@ export class ItemPhotoCaptureComponent implements OnInit {
     this.restoreCachedSelection();
   }
 
+  openCamera(): void {
+    const input = this.cameraInput?.nativeElement;
+    if (!input) {
+      return;
+    }
+    input.value = '';
+    input.click();
+  }
+
   openPicker(): void {
-    const input = this.photoInput?.nativeElement;
+    const input = this.galleryInput?.nativeElement;
     if (!input) {
       return;
     }
@@ -152,6 +176,7 @@ export class ItemPhotoCaptureComponent implements OnInit {
     this.statusMessage = '';
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
+    input.value = '';
     if (!file) {
       return;
     }

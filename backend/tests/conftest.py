@@ -60,6 +60,7 @@ def assert_item_search_document_current():
             assert item.search_document == build_search_document(
                 name=item.name,
                 description=item.description,
+                highlight_note=item.highlight_note,
                 aliases=item.aliases,
                 tags=item.tags,
             )

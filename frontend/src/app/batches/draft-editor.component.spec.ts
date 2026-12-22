@@ -54,12 +54,13 @@ describe('draft editor state', () => {
 });
 
 describe('DraftEditorComponent', () => {
-  async function setup(draft: IntakeDraft, committing = false, medicationTarget = false) {
+  async function setup(draft: IntakeDraft, committing = false, medicationTarget = false, reprocessing = false) {
     await TestBed.configureTestingModule({ imports: [DraftEditorComponent], providers: [provideRouter([]), ...provideCommonTestProviders()] }).compileComponents();
     const fixture = TestBed.createComponent(DraftEditorComponent);
     fixture.componentRef.setInput('draft', draft);
     fixture.componentRef.setInput('state', editorStateFor(draft));
     fixture.componentRef.setInput('committing', committing);
+    fixture.componentRef.setInput('reprocessing', reprocessing);
     fixture.componentRef.setInput('medicationTarget', medicationTarget);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -102,6 +103,21 @@ describe('DraftEditorComponent', () => {
     expect(save.disabled).toBe(true);
   });
 
+  it('locks every draft edit while reprocessing and announces the running work', async () => {
+    const fixture = await setup(testIntakeDraft({ status: 'ready' }), false, false, true);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('Reprocesando');
+    expect(Array.from(el.querySelectorAll('input, textarea, button')).filter((control) => !(control as HTMLButtonElement).getAttribute('aria-label')?.includes('Cerrar'))
+      .every((control) => (control as HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it('uses the direct quantity editor for normal drafts', async () => {
+    const fixture = await setup(testIntakeDraft({ status: 'ready' }));
+    expect(fixture.nativeElement.querySelector('mw-direct-quantity')).not.toBeNull();
+    const quantity = fixture.nativeElement.querySelector('mw-direct-quantity') as HTMLElement;
+    expect(quantity.querySelector('.mq__trigger')?.getAttribute('aria-label')).toBe('Unidades: 1, editar');
+  });
+
   it('edits variable medication box rows without showing a numeric quantity control', async () => {
     const draft = testIntakeDraft({
       medication_boxes: [{ id: 'box-1', position: 0, expiry_month: null, expiry_year: null, content_level: null }],
@@ -110,7 +126,7 @@ describe('DraftEditorComponent', () => {
     });
     const fixture = await setup(draft, false, true);
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('mw-quantity-stepper')).toBeNull();
+    expect(el.querySelector('mw-direct-quantity')).toBeNull();
     expect(el.querySelectorAll('fieldset.de__box-row')).toHaveLength(1);
     expect(el.querySelector('mw-expiry-input input[inputmode="numeric"]')).not.toBeNull();
     expect(el.querySelectorAll('mw-content-level-toggle [role="radio"]')).toHaveLength(2);
@@ -133,7 +149,7 @@ describe('DraftEditorComponent', () => {
       medication_boxes: [{ id: 'box-1', position: 0, expiry_month: 9, expiry_year: 2027, content_level: 'mucho' }],
     }), false, true);
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('mw-quantity-stepper')).toBeNull();
+    expect(el.querySelector('mw-direct-quantity')).toBeNull();
     expect(el.querySelector('.de__item-link')?.getAttribute('href')).toBe('/app/items/med-item-1/view');
   });
 });

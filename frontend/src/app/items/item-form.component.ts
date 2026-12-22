@@ -170,6 +170,11 @@ const INTERNAL_PHOTO = /^\/media\//;
               <ng-container *ngIf="createEntityType === 'item' || itemId">
                 <mw-chip-input formControlName="tags" label="Etiquetas" prefix="#" placeholder="Escribe y pulsa Intro" hint="Separa varias con comas." />
                 <mw-chip-input formControlName="aliases" label="Alias" placeholder="Otros nombres para encontrarlo" />
+                <mat-form-field class="full-width">
+                  <mat-label>Nota destacada</mat-label>
+                  <input matInput formControlName="highlightNote" maxlength="40" />
+                  <mat-hint>Una línea, máximo 40 caracteres.</mat-hint>
+                </mat-form-field>
               </ng-container>
             </div>
           </div>
@@ -265,7 +270,8 @@ export class ItemFormComponent implements OnInit {
     boxPhysicalLocation: [''],
     photoUrl: [''],
     tags: [[] as string[]],
-    aliases: [[] as string[]]
+    aliases: [[] as string[]],
+    highlightNote: ['']
   });
 
   readonly medicationBoxForm = this.fb.group({
@@ -423,6 +429,7 @@ export class ItemFormComponent implements OnInit {
       box_id: enforcedBoxId,
       name: raw.name?.trim() || '',
       description: raw.description || null,
+      highlight_note: raw.highlightNote?.trim() || null,
       photo_url: raw.photoUrl || null,
       tags: cleanList(raw.tags),
       aliases: cleanList(raw.aliases)
@@ -529,7 +536,7 @@ export class ItemFormComponent implements OnInit {
 
     if (type === 'box') {
       this.showUrlField = false;
-      this.form.patchValue({ photoUrl: '', tags: [], aliases: [] });
+      this.form.patchValue({ photoUrl: '', tags: [], aliases: [], highlightNote: '' });
       if (!this.route.snapshot.queryParamMap.get('boxId')) {
         this.form.controls.boxId.setValue(null);
       }
@@ -613,6 +620,7 @@ export class ItemFormComponent implements OnInit {
       name: item.name,
       boxId: item.box_id,
       description: item.description || '',
+      highlightNote: item.highlight_note || '',
       photoUrl: item.photo_url || '',
       tags: [...item.tags],
       aliases: [...item.aliases]

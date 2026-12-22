@@ -46,6 +46,7 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
                         "box_id": box_id,
                         "name": "Battery Pack",
                         "description": "Pack recargable",
+                        "highlight_note": "Cajón azul",
                         "physical_location": "Shelf B",
                         "tags": ["battery"],
                         "aliases": ["power cell"],
@@ -80,6 +81,9 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
     pull_body = pull.json()
     assert pull_body["last_seq"] >= 1
     assert any(change["entity_type"] == "item" and change["action"] == "create" for change in pull_body["changes"])
+    assert client.get(
+        f"/api/warehouses/{warehouse_id}/items/{offline_item_id}", headers=headers
+    ).json()["highlight_note"] == "Cajón azul"
 
     item_before = client.get(f"/api/warehouses/{warehouse_id}/items/{offline_item_id}", headers=headers)
     assert item_before.status_code == 200
@@ -105,6 +109,7 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
                     "base_version": base_version,
                     "payload": {
                         "name": "Battery Pack Client",
+                        "highlight_note": "Estante cliente",
                         "physical_location": "Old client shelf",
                     },
                 }
@@ -134,6 +139,7 @@ def test_sync_push_pull_and_conflict_resolution(client, assert_item_search_docum
     item_after = client.get(f"/api/warehouses/{warehouse_id}/items/{offline_item_id}", headers=headers)
     assert item_after.status_code == 200
     assert item_after.json()["name"] == "Battery Pack Client"
+    assert item_after.json()["highlight_note"] == "Estante cliente"
     assert "physical_location" not in item_after.json()
     assert_item_search_document_current(offline_item_id)
 

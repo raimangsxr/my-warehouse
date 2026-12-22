@@ -12,6 +12,7 @@ def test_search_document_normalization_ignores_vowel_accents_and_preserves_enye(
     document = build_search_document(
         name="Café Año",
         description="Lámpara",
+        highlight_note="Caja azul",
         aliases=["Año nuevo"],
         tags=["iluminación"],
     )
@@ -20,6 +21,7 @@ def test_search_document_normalization_ignores_vowel_accents_and_preserves_enye(
     assert normalize_search_text("lámpara") in document
     assert normalize_search_text("cajon") not in document
     assert normalize_search_text("año") in document
+    assert normalize_search_text("caja azul") in document
     assert normalize_search_text("ano") not in document
 
 
@@ -50,6 +52,7 @@ def test_item_search_document_refreshes_on_create_and_text_update():
             box_id=box_id,
             name="Café grinder",
             description="Manual mill",
+            highlight_note="Shelf note",
             aliases=["coffee grinder"],
             tags=["kitchen"],
         )
@@ -58,6 +61,7 @@ def test_item_search_document_refreshes_on_create_and_text_update():
         assert item.search_document == build_search_document(
             name="Café grinder",
             description="Manual mill",
+            highlight_note="Shelf note",
             aliases=["coffee grinder"],
             tags=["kitchen"],
         )
@@ -67,12 +71,14 @@ def test_item_search_document_refreshes_on_create_and_text_update():
         assert item is not None
         item.name = "Taza térmica"
         item.description = "Conserva el café"
+        item.highlight_note = "Kitchen shelf"
         item.aliases = ["vaso aislado"]
         item.tags = ["bebidas"]
         db.commit()
         assert item.search_document == build_search_document(
             name="Taza térmica",
             description="Conserva el café",
+            highlight_note="Kitchen shelf",
             aliases=["vaso aislado"],
             tags=["bebidas"],
         )

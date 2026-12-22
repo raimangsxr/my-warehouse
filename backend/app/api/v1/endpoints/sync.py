@@ -21,8 +21,10 @@ from app.models.item_tombstone import ItemTombstone
 from app.models.membership import WAREHOUSE_ROLE_ADMINISTRATOR
 from app.models.processed_command import ProcessedCommand
 from app.models.stock_movement import StockMovement
+from app.models.stock_set_command import StockSetCommand
 from app.models.sync_conflict import SyncConflict
 from app.models.user import User
+from app.schemas.item import normalize_highlight_note
 from app.schemas.sync import (
     SyncChangeEntry,
     SyncConflictResolution,
@@ -33,6 +35,7 @@ from app.schemas.sync import (
     SyncResolveRequest,
     SyncResolveResponse,
 )
+from app.services.activity import record_activity
 from app.services.box_codes import coerce_unique_short_code
 from app.services.item_tombstones import lock_item_tombstone_key
 from app.services.stock import ensure_initial_stock_movement
@@ -44,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 def _sync_item_id(command_type: str, entity_id: str | None, payload: dict) -> str | None:
     normalized_type = command_type.strip().lower()
-    if normalized_type == "stock.adjust" or normalized_type.startswith("item."):
+    if normalized_type in {"stock.adjust", "stock.set"} or normalized_type.startswith("item."):
         payload_id = payload.get("id")
         return entity_id or (payload_id if isinstance(payload_id, str) else None)
     return None
@@ -114,10 +117,18 @@ def _validate_box_move_kind(
             )
 
 
-def _get_item(db: Session, warehouse_id: str, item_id: str, include_deleted: bool = False) -> Item:
+def _get_item(
+    db: Session,
+    warehouse_id: str,
+    item_id: str,
+    include_deleted: bool = False,
+    for_update: bool = False,
+) -> Item:
     query = select(Item).where(Item.id == item_id, Item.warehouse_id == warehouse_id)
     if not include_deleted:
         query = query.where(Item.deleted_at.is_(None))
+    if for_update:
+        query = query.with_for_update()
     item = db.scalar(query)
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
@@ -144,6 +155,13 @@ def _item_payload_without_removed_fields(payload: dict) -> dict:
     if "physical_location" not in payload:
         return payload
     return {key: value for key, value in payload.items() if key != "physical_location"}
+
+
+def _validated_highlight_note(value: object) -> str | None:
+    try:
+        return normalize_highlight_note(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 def _create_or_get_conflict(
@@ -415,6 +433,7 @@ def _apply_sync_command(
                 box_id=box_id,
                 name=(payload.get("name") or "Item Sync").strip(),
                 description=payload.get("description"),
+                highlight_note=_validated_highlight_note(payload.get("highlight_note")),
                 photo_url=payload.get("photo_url"),
                 tags=payload.get("tags") or [],
                 aliases=payload.get("aliases") or [],
@@ -437,7 +456,7 @@ def _apply_sync_command(
             entity_id=item.id,
             action="create",
             entity_version=item.version,
-            payload={"name": item.name, "box_id": item.box_id},
+            payload={"name": item.name, "box_id": item.box_id, "highlight_note": item.highlight_note},
         )
         if created_initial_stock:
             append_change_log(
@@ -488,6 +507,8 @@ def _apply_sync_command(
                 item.name = str(payload["name"]).strip()
             if "description" in payload:
                 item.description = payload["description"]
+            if "highlight_note" in payload:
+                item.highlight_note = _validated_highlight_note(payload["highlight_note"])
             if "photo_url" in payload:
                 item.photo_url = payload["photo_url"]
             if "tags" in payload and payload["tags"] is not None:
@@ -561,6 +582,14 @@ def _apply_sync_command(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Medication stock must be changed with physical box operations",
             )
+        prior_set = db.scalar(
+            select(StockSetCommand.id).where(
+                StockSetCommand.item_id == item.id,
+                StockSetCommand.command_id == command_id,
+            )
+        )
+        if prior_set is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Command ID belongs to an absolute stock set")
         delta = int(payload.get("delta", 0))
         if delta not in (-1, 1):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="stock.adjust delta must be +1/-1")
@@ -591,6 +620,113 @@ def _apply_sync_command(
             )
         return None
 
+    if command_type == "stock.set":
+        item = _get_item(db, warehouse_id, entity_id or "", for_update=True)
+        item_box = _get_box(db, warehouse_id, item.box_id)
+        if item_box.kind == "medication":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication stock must be changed with physical box operations",
+            )
+        target_stock = payload.get("target_stock")
+        expected_stock = payload.get("expected_stock")
+        if (
+            not isinstance(target_stock, int)
+            or isinstance(target_stock, bool)
+            or not 0 <= target_stock <= 9999
+            or not isinstance(expected_stock, int)
+            or isinstance(expected_stock, bool)
+            or not 0 <= expected_stock <= 9999
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="stock.set target_stock and expected_stock must be between 0 and 9999",
+            )
+
+        existing_set = db.scalar(
+            select(StockSetCommand).where(
+                StockSetCommand.item_id == item.id,
+                StockSetCommand.command_id == command_id,
+            )
+        )
+        if existing_set is not None:
+            if existing_set.target_stock != target_stock:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Command ID belongs to another stock target")
+            return None
+
+        prior_movement = db.scalar(
+            select(StockMovement.id).where(
+                StockMovement.item_id == item.id,
+                StockMovement.command_id == command_id,
+            )
+        )
+        if prior_movement is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Command ID belongs to a stock adjustment")
+
+        current_stock = int(
+            db.scalar(
+                select(func.coalesce(func.sum(StockMovement.delta), 0)).where(
+                    StockMovement.item_id == item.id
+                )
+            )
+            or 0
+        )
+        if current_stock != expected_stock:
+            return _create_or_get_conflict(
+                db,
+                warehouse_id=warehouse_id,
+                command_id=command_id,
+                entity_type="stock",
+                entity_id=item.id,
+                base_version=None,
+                server_version=None,
+                client_payload=payload,
+                created_by=user.id,
+            )
+
+        delta = target_stock - current_stock
+        db.add(
+            StockSetCommand(
+                warehouse_id=warehouse_id,
+                item_id=item.id,
+                command_id=command_id,
+                expected_stock=expected_stock,
+                target_stock=target_stock,
+            )
+        )
+        if delta:
+            db.add(
+                StockMovement(
+                    warehouse_id=warehouse_id,
+                    item_id=item.id,
+                    delta=delta,
+                    command_id=command_id,
+                )
+            )
+            append_change_log(
+                db,
+                warehouse_id=warehouse_id,
+                entity_type="stock",
+                entity_id=item.id,
+                action="set",
+                payload={
+                    "target_stock": target_stock,
+                    "expected_stock": expected_stock,
+                    "command_id": command_id,
+                    "delta": delta,
+                },
+            )
+            record_activity(
+                db,
+                warehouse_id=warehouse_id,
+                actor_user_id=user.id,
+                event_type="stock.adjusted",
+                entity_type="item",
+                entity_id=item.id,
+                metadata={"delta": delta, "stock_after": target_stock, "name": item.name},
+            )
+        return None
+
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported command type: {command_type}")
 
 
@@ -615,7 +751,7 @@ def push_commands(
     # Authorize the whole batch before applying any command, including duplicates.
     membership = require_warehouse_membership(payload.warehouse_id, current_user=current_user, db=db)
     if membership.role != WAREHOUSE_ROLE_ADMINISTRATOR:
-        allowed_types = {"stock.adjust", "item.favorite", "item.unfavorite"}
+        allowed_types = {"stock.adjust", "stock.set", "item.favorite", "item.unfavorite"}
         if any(command.type.strip().lower() not in allowed_types for command in payload.commands):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Command type requires administrator role")
 
@@ -877,6 +1013,77 @@ def resolve_conflict(
             payload=source_payload,
         )
 
+    elif conflict.entity_type == "stock":
+        item = _get_item(db, payload.warehouse_id, conflict.entity_id, for_update=True)
+        item_box = _get_box(db, payload.warehouse_id, item.box_id)
+        if item_box.kind == "medication":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Medication stock must be changed with physical box operations",
+            )
+        target_stock = source_payload.get("target_stock")
+        if (
+            not isinstance(target_stock, int)
+            or isinstance(target_stock, bool)
+            or not 0 <= target_stock <= 9999
+        ):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid target stock")
+        current_stock = int(
+            db.scalar(
+                select(func.coalesce(func.sum(StockMovement.delta), 0)).where(
+                    StockMovement.item_id == item.id
+                )
+            )
+            or 0
+        )
+        existing_set = db.scalar(
+            select(StockSetCommand).where(
+                StockSetCommand.item_id == item.id,
+                StockSetCommand.command_id == conflict.command_id,
+            )
+        )
+        if existing_set is None:
+            delta = target_stock - current_stock
+            db.add(
+                StockSetCommand(
+                    warehouse_id=payload.warehouse_id,
+                    item_id=item.id,
+                    command_id=conflict.command_id,
+                    expected_stock=current_stock,
+                    target_stock=target_stock,
+                )
+            )
+            if delta:
+                db.add(
+                    StockMovement(
+                        warehouse_id=payload.warehouse_id,
+                        item_id=item.id,
+                        delta=delta,
+                        command_id=conflict.command_id,
+                    )
+                )
+                append_change_log(
+                    db,
+                    warehouse_id=payload.warehouse_id,
+                    entity_type="stock",
+                    entity_id=item.id,
+                    action="set",
+                    payload={
+                        "target_stock": target_stock,
+                        "expected_stock": current_stock,
+                        "command_id": conflict.command_id,
+                        "delta": delta,
+                    },
+                )
+                record_activity(
+                    db,
+                    warehouse_id=payload.warehouse_id,
+                    actor_user_id=current_user.id,
+                    event_type="stock.adjusted",
+                    entity_type="item",
+                    entity_id=item.id,
+                    metadata={"delta": delta, "stock_after": target_stock, "name": item.name},
+                )
     elif conflict.entity_type == "item":
         item = _get_item(db, payload.warehouse_id, conflict.entity_id, include_deleted=True)
         if "box_id" in source_payload and source_payload["box_id"] is not None:
@@ -892,6 +1099,8 @@ def resolve_conflict(
             item.name = str(source_payload["name"]).strip()
         if "description" in source_payload:
             item.description = source_payload["description"]
+        if "highlight_note" in source_payload:
+            item.highlight_note = _validated_highlight_note(source_payload["highlight_note"])
         if "photo_url" in source_payload:
             item.photo_url = source_payload["photo_url"]
         if "tags" in source_payload and source_payload["tags"] is not None:

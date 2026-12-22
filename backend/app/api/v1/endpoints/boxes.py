@@ -27,7 +27,9 @@ from app.schemas.box import (
 from app.schemas.common import MessageResponse
 from app.services.activity import record_activity
 from app.services.box_codes import generate_unique_short_code, normalize_short_code
+from app.services.inventory_search import item_search_candidate_filter, item_search_relevance
 from app.services.medication_expiry import next_expiry_by_item
+from app.services.search import normalize_search_text
 from app.services.sync_log import append_change_log
 
 router = APIRouter(prefix="/warehouses/{warehouse_id}/boxes", tags=["boxes"])
@@ -390,10 +392,35 @@ def get_box_items_recursive(
         Item.box_id.in_(subtree_ids),
         Item.deleted_at.is_(None),
     )
-    if q:
-        needle = f"%{q.strip().lower()}%"
-        query = query.where(func.lower(Item.name).like(needle))
-    items = db.scalars(query.order_by(Item.name.asc())).all()
+    box_path_texts = {
+        candidate_id: normalize_search_text(" > ".join(_box_path(boxes, candidate_id)))
+        for candidate_id in subtree_ids
+    }
+    normalized_q = normalize_search_text(q.strip()) if q and q.strip() else ""
+    if normalized_q:
+        matching_box_ids = {
+            candidate_id
+            for candidate_id, path_text in box_path_texts.items()
+            if normalized_q in path_text
+        }
+        query = query.where(item_search_candidate_filter(normalized_q, matching_box_ids))
+    items = db.scalars(query).all()
+    if normalized_q:
+        ranked = [
+            (
+                item_search_relevance(
+                    item,
+                    normalized_q,
+                    box_path_texts.get(item.box_id, ""),
+                ),
+                item,
+            )
+            for item in items
+        ]
+        items = [item for score, item in ranked if score > 0]
+        items.sort(key=lambda item: (-item_search_relevance(item, normalized_q, box_path_texts.get(item.box_id, "")), item.name.lower(), -item.created_at.timestamp()))
+    else:
+        items.sort(key=lambda item: item.name.lower())
     item_ids = [item.id for item in items]
     stocks = _stock_map(db, item_ids)
     favorites = _favorite_set(db, current_user.id, item_ids)
@@ -406,6 +433,7 @@ def get_box_items_recursive(
             box_id=item.box_id,
             name=item.name,
             description=item.description,
+            highlight_note=item.highlight_note,
             photo_url=item.photo_url,
             tags=item.tags or [],
             aliases=item.aliases or [],

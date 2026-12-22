@@ -63,7 +63,7 @@ describe('BatchReviewComponent', () => {
   it('saves every ready draft into the box in one go', async () => {
     const fixture = await setup([testIntakeDraft({ id: 'a', status: 'ready' }), testIntakeDraft({ id: 'b', status: 'ready' })]);
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('.br__card-stepper mw-quantity-stepper')).not.toBeNull();
+    expect(el.querySelector('.br__card-stepper mw-direct-quantity')).not.toBeNull();
     expect(el.querySelector('footer')?.getAttribute('data-mode')).toBe('complete');
     expect(saveButton(el).textContent).toContain('Guardar los 2 artículos en Garaje');
     const success = vi.spyOn(TestBed.inject(NotificationService), 'success');
@@ -191,6 +191,19 @@ describe('BatchReviewComponent', () => {
     expect(notice.textContent).toContain('La IA no está configurada');
     expect(notice.querySelector('a')?.getAttribute('href')).toBe('/app/settings#ia');
     expect(notice.textContent).toContain('Reprocesar 2 fotos');
+  });
+
+  it('clears retryable errors and locks their editors as soon as batch reprocessing starts', async () => {
+    const message = 'No hay API key de IA configurada para procesar el lote.';
+    const fixture = await setup([testIntakeDraft({ id: 'a', status: 'error', error_message: message })]);
+    (fixture.nativeElement.querySelector('.br__notice button') as HTMLButtonElement).click();
+    const start = httpMock.expectOne(`${BATCH}/start`);
+    expect(start.request.body).toEqual({ retry_errors: true });
+    start.flush({ message: 'Reprocesado secuencial de errores iniciado.', batch: testIntakeBatch({ status: 'processing' }) });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.br__notice')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.br__card-error')).toBeNull();
+    expect(fixture.componentInstance.drafts()[0].status).toBe('processing');
   });
 
   it('filters drafts by status', async () => {

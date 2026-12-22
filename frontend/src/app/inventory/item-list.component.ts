@@ -6,13 +6,15 @@ import { MatMenuModule } from '@angular/material/menu';
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwDirectQuantityComponent } from '../ui/direct-quantity.component';
 import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
+import { ItemHighlightNoteComponent } from './item-highlight-note.component';
 
 /** Desktop table of items. Every member gets the full stock stepper. */
 @Component({
   selector: 'app-item-list',
   standalone: true,
-  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent, MwMedicationExpiryBadgeComponent],
+  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent, MwDirectQuantityComponent, MwMedicationExpiryBadgeComponent, ItemHighlightNoteComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mw-table-wrap">
@@ -74,6 +76,9 @@ import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.
                     @if (item.box_kind === 'medication' && item.stock > 0 && item.next_expiry) {
                       <mw-medication-expiry-badge [nextExpiry]="item.next_expiry" />
                     }
+                    @if (item.highlight_note) {
+                      <mw-item-highlight-note [note]="item.highlight_note" />
+                    }
                     @if (item.description) {
                       <span class="mw-table__description" [attr.title]="item.description">{{ item.description }}</span>
                     } @else if (showEmptyDescription()) {
@@ -98,7 +103,11 @@ import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.
                 }
               </td>
               <td>
-                <mw-quantity-stepper label="Stock" [value]="item.stock" [itemName]="item.name" (changed)="stockAdjust.emit({ item, delta: $event })" />
+                @if (item.box_kind === 'normal') {
+                  <mw-direct-quantity label="Stock" [value]="item.stock" [itemName]="item.name" [min]="0" (confirmedWithExpected)="stockSet.emit({ item, target: $event.target, expected: $event.expected })" />
+                } @else {
+                  <mw-quantity-stepper label="Stock" [value]="item.stock" [itemName]="item.name" (changed)="stockAdjust.emit({ item, delta: $event })" />
+                }
               </td>
               <td>
                 <div class="mw-table__tags">
@@ -148,6 +157,8 @@ import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.
     `
       :host { display: block; min-width: 0; }
       .mw-table-wrap { overflow-x: auto; border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface); }
+      .mw-table-wrap:has(.mq--sheet-open) { overflow: visible; }
+      .mw-table tr:has(.mq--sheet-open) { position: relative; z-index: 1302; }
       .mw-table { width: 100%; border-collapse: collapse; font-family: var(--mw-font-family); font-size: var(--mw-font-size-sm); color: var(--mw-color-ink-2); }
       .mw-table th {
         padding: var(--mw-space-2) var(--mw-space-3); text-align: left; border-bottom: 1px solid var(--mw-color-border);
@@ -211,6 +222,7 @@ export class ItemListComponent {
   readonly selectionToggle = output<string>();
   readonly favoriteToggle = output<Item>();
   readonly stockAdjust = output<{ item: Item; delta: 1 | -1 }>();
+  readonly stockSet = output<{ item: Item; target: number; expected: number }>();
   readonly reprocess = output<Item>();
   readonly deleteItem = output<Item>();
   readonly avatarMouseEnter = output<{ item: Item; event: MouseEvent }>();

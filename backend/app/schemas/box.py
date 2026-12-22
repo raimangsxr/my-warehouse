@@ -60,6 +60,7 @@ class BoxItemResponse(BaseModel):
     box_id: str
     name: str
     description: str | None
+    highlight_note: str | None
     photo_url: str | None
     tags: list[str]
     aliases: list[str]

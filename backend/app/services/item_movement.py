@@ -7,7 +7,7 @@ from app.models.item import Item
 from app.services.activity import record_activity
 from app.services.sync_log import append_change_log
 
-_TRACKED_ITEM_FIELDS = ("name", "description", "photo_url", "tags", "aliases")
+_TRACKED_ITEM_FIELDS = ("name", "description", "highlight_note", "photo_url", "tags", "aliases")
 
 
 def item_change_payload(item: Item) -> dict:
@@ -15,6 +15,7 @@ def item_change_payload(item: Item) -> dict:
         "box_id": item.box_id,
         "name": item.name,
         "description": item.description,
+        "highlight_note": item.highlight_note,
         "photo_url": item.photo_url,
         "tags": item.tags or [],
         "aliases": item.aliases or [],
@@ -32,6 +33,7 @@ def _record_item_update_activity(
     current = {
         "name": item.name,
         "description": item.description,
+        "highlight_note": item.highlight_note,
         "photo_url": item.photo_url,
         "tags": list(item.tags or []),
         "aliases": list(item.aliases or []),

@@ -4,8 +4,10 @@ import { MatIconModule } from '@angular/material/icon';
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwDirectQuantityComponent } from '../ui/direct-quantity.component';
 import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
 import { MwSwipeDirective, prefersReducedMotion } from '../ui/swipe.directive';
+import { ItemHighlightNoteComponent } from './item-highlight-note.component';
 
 /** Swiping left past this reveals the actions. */
 export const REVEAL_THRESHOLD_PX = 70;
@@ -22,7 +24,7 @@ export const FAVORITE_THRESHOLD_PX = 80;
 @Component({
   selector: 'app-item-row',
   standalone: true,
-  imports: [PrivateMediaDirective, MatIconModule, MwQuantityStepperComponent, MwMedicationExpiryBadgeComponent, MwSwipeDirective],
+  imports: [PrivateMediaDirective, MatIconModule, MwQuantityStepperComponent, MwDirectQuantityComponent, MwMedicationExpiryBadgeComponent, ItemHighlightNoteComponent, MwSwipeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mw-row" [class.mw-row--selected]="isSelected()" [class.mw-row--dragging]="dragging()">
@@ -69,6 +71,9 @@ export const FAVORITE_THRESHOLD_PX = 80;
           @if (item().box_kind === 'medication' && item().stock > 0 && item().next_expiry) {
             <mw-medication-expiry-badge [nextExpiry]="item().next_expiry" />
           }
+          @if (item().highlight_note) {
+            <mw-item-highlight-note [note]="item().highlight_note!" />
+          }
           @if (showDescription()) {
             <span class="mw-row__description" [class.mw-row__description--empty]="!item().description">{{ item().description || 'Sin descripción' }}</span>
           }
@@ -78,7 +83,11 @@ export const FAVORITE_THRESHOLD_PX = 80;
             <span class="mw-row__path" [class.mw-row__path--inbound]="item().box_is_inbound">{{ item().box_path.join(' › ') }}</span>
           }
         </button>
-        <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
+        @if (item().box_kind === 'normal') {
+          <mw-direct-quantity label="Stock" [value]="item().stock" [itemName]="item().name" [min]="0" (confirmedWithExpected)="stockSet.emit({ item: item(), target: $event.target, expected: $event.expected })" />
+        } @else {
+          <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
+        }
       </div>
     </div>
   `,
@@ -86,6 +95,7 @@ export const FAVORITE_THRESHOLD_PX = 80;
     `
       :host { display: block; min-width: 0; }
       .mw-row { position: relative; overflow: hidden; background: var(--mw-color-surface); }
+      .mw-row:has(.mq--sheet-open) { z-index: 1302; overflow: visible; }
       .mw-row__track {
         position: relative; z-index: 1; display: flex; align-items: center; gap: var(--mw-space-2); min-width: 0;
         padding: var(--mw-space-2) var(--mw-space-3); background: var(--mw-color-surface);
@@ -130,6 +140,7 @@ export const FAVORITE_THRESHOLD_PX = 80;
       .mw-row__description--empty { color: var(--mw-color-subtle); font-style: italic; }
       .mw-row__path--inbound { color: var(--mw-color-warning); }
       .mw-row mw-quantity-stepper { flex: none; }
+      .mw-row mw-direct-quantity { flex: none; }
       .mw-row button:focus-visible, .mw-row input:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: -2px; }
       @media (max-width: 359px) {
         .mw-row__photo { width: 44px; height: 44px; }
@@ -154,6 +165,7 @@ export class ItemRowComponent implements OnDestroy {
   readonly selectionToggle = output<void>();
   readonly favoriteToggle = output<void>();
   readonly stockAdjust = output<1 | -1>();
+  readonly stockSet = output<{ item: Item; target: number; expected: number }>();
   readonly move = output<void>();
   readonly trash = output<void>();
   readonly longPress = output<void>();

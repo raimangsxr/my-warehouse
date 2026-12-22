@@ -33,13 +33,16 @@ describe('ItemRowComponent', () => {
     expect(el.querySelector('mw-quantity-stepper')).not.toBeNull();
   });
 
-  it('shows the name, the box path and a stepper, and opens the item', () => {
-    const { el, events, button } = render();
+  it('shows the name, the box path and direct quantity editing, and opens the item', () => {
+    const { fixture, el, events, button } = render();
     expect(el.querySelector('.mw-row__name-text')?.textContent?.trim()).toBe('Martillo');
     expect(el.querySelector('.mw-row__path')?.textContent?.trim()).toBe('Garaje › Taller');
     button('Abrir Martillo').click();
-    button('Sumar una unidad a Martillo').click();
-    expect(events).toEqual(['open', 'stock:1']);
+    expect(el.querySelector('mw-direct-quantity')).not.toBeNull();
+    (el.querySelector('.mq__trigger') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(events).toEqual(['open']);
   });
 
   it('keeps the actions out of reach until the row is revealed', () => {

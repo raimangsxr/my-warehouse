@@ -1,7 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.item import normalize_highlight_note
 
 
 class ExportWarehouse(BaseModel):
@@ -28,11 +30,17 @@ class ExportItem(BaseModel):
     box_id: str
     name: str
     description: str | None
+    highlight_note: str | None = None
     photo_url: str | None
     tags: list[str]
     aliases: list[str]
     version: int
     deleted_at: datetime | None
+
+    @field_validator("highlight_note", mode="before")
+    @classmethod
+    def clean_highlight_note(cls, value: object) -> str | None:
+        return normalize_highlight_note(value)
 
 
 class ExportStockMovement(BaseModel):

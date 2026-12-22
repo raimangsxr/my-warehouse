@@ -73,6 +73,16 @@ describe('ItemDetailPreviewComponent', () => {
     expect(root.querySelector('.item-detail-favorite')?.textContent).toContain('Favorito');
   });
 
+  it('renders the full highlighted note accessibly over a photo', async () => {
+    const note = 'Caja azul, balda superior';
+    const fixture = await createPreview(testItem({ photo_url: 'https://example.com/item.png', highlight_note: note }));
+    const visible = fixture.nativeElement.querySelector('.mw-highlight-note') as HTMLElement;
+    expect(visible.textContent).toContain(note);
+    expect(visible.getAttribute('title')).toBe(note);
+    expect(visible.getAttribute('aria-label')).toBe(`Nota destacada: ${note}`);
+    expect(visible.classList.contains('mw-highlight-note--overlay')).toBe(true);
+  });
+
   it('omits empty optional fields', async () => {
     const fixture = await createPreview(testItem({ box_path: [], tags: [], aliases: [] }));
     const root: HTMLElement = fixture.nativeElement;

@@ -15,7 +15,7 @@ import { MwBottomSheetComponent } from '../ui/bottom-sheet.component';
 import { MwButtonDirective } from '../ui/button.directive';
 import { ConfirmDialogService } from '../ui/confirm-dialog';
 import { MwEmptyStateComponent } from '../ui/empty-state.component';
-import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwDirectQuantityComponent } from '../ui/direct-quantity.component';
 import { relativeTime } from '../ui/relative-time.pipe';
 import { MwStatusBadgeComponent } from '../ui/status-badge.component';
 import { BatchCaptureComponent } from './batch-capture.component';
@@ -24,6 +24,7 @@ import {
   DraftFilter,
   FILTERS,
   UI_STATUS_LABEL,
+  aiIssueOf,
   aiNotice,
   canAdjustQuantity,
   countByStatus,
@@ -58,7 +59,7 @@ type Step = 'capture' | 'review' | 'save';
     MwBottomSheetComponent,
     MwButtonDirective,
     MwEmptyStateComponent,
-    MwQuantityStepperComponent,
+    MwDirectQuantityComponent,
     MwStatusBadgeComponent,
     BatchCaptureComponent,
     DraftEditorComponent,
@@ -89,9 +90,6 @@ type Step = 'capture' | 'review' | 'save';
             <li [attr.aria-current]="step() === 'save' ? 'step' : null">3 · Guardar</li>
           </ol>
           <div class="br__actions" role="group" aria-label="Acciones del lote">
-            <button type="button" mwButton="primary" [disabled]="committing()" (click)="capture()?.open()">
-              <mat-icon aria-hidden="true">add_a_photo</mat-icon>Añadir fotos
-            </button>
             <button type="button" mwButton="secondary" [disabled]="isProcessing() || errorCount() === 0" (click)="reprocessErrors()">
               <mat-icon aria-hidden="true">auto_awesome</mat-icon>Reprocesar errores
             </button>
@@ -150,18 +148,24 @@ type Step = 'capture' | 'review' | 'save';
                           <mw-status-badge [tone]="tone(draft)">{{ statusLabel(draft) }}</mw-status-badge>
                           <span class="br__card-title" [class.br__card-title--empty]="!draft.name">{{ draftTitle(draft) }}</span>
                           <span class="br__card-sub">{{ cardSub(draft) }}</span>
+                          @if (reprocessingDraftIds().has(draft.id) && draft.status !== 'processing') {
+                            <span class="br__card-progress" role="status">Reprocesando…</span>
+                          }
+                          @if (draft.status === 'error' && draft.error_message && !hasGroupedAiError(draft)) {
+                            <span class="br__card-error">{{ draft.error_message }}</span>
+                          }
                         </span>
                       </button>
                       @if (canAdjust(draft)) {
                         <div class="br__card-stepper">
-                          <mw-quantity-stepper
+                          <mw-direct-quantity
                             [label]="draft.status === 'committed' ? 'Stock' : 'Unidades'"
                             [itemName]="draftTitle(draft)"
                             [value]="draft.quantity"
                             [min]="1"
                             [max]="9999"
-                            [disabled]="committing()"
-                            (changed)="adjustQuantity(draft, $event)"
+                            [disabled]="committing() || reprocessingDraftIds().has(draft.id) || !canAdjust(draft)"
+                            (confirmed)="setDraftQuantity(draft, $event)"
                           />
                         </div>
                       }
@@ -172,9 +176,7 @@ type Step = 'capture' | 'review' | 'save';
                 <p class="br__none">No hay borradores con este estado.</p>
               }
             } @else {
-              <mw-empty-state icon="add_a_photo" title="Todavía no hay artículos en este lote." description="Haz fotos de los artículos o súbelas desde la galería; la IA los identificará.">
-                <button type="button" mwButton="primary" (click)="capture()?.open()">Añadir fotos</button>
-              </mw-empty-state>
+              <mw-empty-state icon="add_a_photo" title="Todavía no hay artículos en este lote." description="Haz fotos de los artículos o súbelas desde la galería; la IA los identificará." />
             }
           </section>
 
@@ -185,6 +187,7 @@ type Step = 'capture' | 'review' | 'save';
                   [draft]="draft"
                   [state]="editorOf(draft)"
                   [committing]="committing() || isMedicationSaving(draft.id)"
+                  [reprocessing]="reprocessingDraftIds().has(draft.id)"
                   [medicationTarget]="batch.target_box_kind === 'medication'"
                   (changed)="onFieldChange(draft, $event.field, $event.value)"
                   (medicationBoxesChanged)="onMedicationBoxesChange(draft, $event)"
@@ -192,7 +195,7 @@ type Step = 'capture' | 'review' | 'save';
                   (reprocess)="reprocessDraft(draft, $event)"
                   (markReady)="markReady(draft)"
                   (remove)="deleteDraft(draft)"
-                  (quantity)="adjustQuantity(draft, $event)"
+                  (quantity)="setDraftQuantity(draft, $event)"
                   (closed)="closeEditor()"
                 />
               </aside>
@@ -208,6 +211,7 @@ type Step = 'capture' | 'review' | 'save';
                 [draft]="draft"
                 [state]="editorOf(draft)"
                 [committing]="committing() || isMedicationSaving(draft.id)"
+                [reprocessing]="reprocessingDraftIds().has(draft.id)"
                 [medicationTarget]="batch.target_box_kind === 'medication'"
                 (changed)="onFieldChange(draft, $event.field, $event.value)"
                 (medicationBoxesChanged)="onMedicationBoxesChange(draft, $event)"
@@ -215,7 +219,7 @@ type Step = 'capture' | 'review' | 'save';
                 (reprocess)="reprocessDraft(draft, $event)"
                 (markReady)="markReady(draft)"
                 (remove)="deleteDraft(draft)"
-                (quantity)="adjustQuantity(draft, $event)"
+                (quantity)="setDraftQuantity(draft, $event)"
                 (closed)="closeEditor()"
               />
             }
@@ -313,6 +317,7 @@ type Step = 'capture' | 'review' | 'save';
         display: grid; overflow: hidden; border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface);
         box-shadow: var(--mw-shadow-sm);
       }
+      .br__card:has(.mq--sheet-open) { position: relative; z-index: 1302; overflow: visible; }
       .br__card--on { border-color: var(--mw-color-accent); box-shadow: 0 0 0 2px var(--mw-color-accent-soft); }
       .br__card-open {
         display: grid; gap: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer;
@@ -323,6 +328,8 @@ type Step = 'capture' | 'review' | 'save';
       .br__card-title { max-width: 100%; overflow: hidden; color: var(--mw-color-ink); font-weight: var(--mw-font-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
       .br__card-title--empty { color: var(--mw-color-subtle); font-style: italic; }
       .br__card-sub { max-width: 100%; overflow: hidden; color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
+      .br__card-progress { color: var(--mw-color-accent-strong); font-size: var(--mw-font-size-xs); }
+      .br__card-error { max-width: 100%; color: var(--mw-color-danger); font-size: var(--mw-font-size-xs); overflow-wrap: anywhere; }
       .br__card-stepper { padding: 0 var(--mw-space-3) var(--mw-space-3); }
       .br__none { margin: 0; color: var(--mw-color-muted); }
       .br__aside {
@@ -397,6 +404,8 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   readonly selectedId = signal<string | null>(null);
   readonly filter = signal<DraftFilter>('all');
   readonly committing = signal(false);
+  readonly reprocessingDraftIds = signal<ReadonlySet<string>>(new Set());
+  private readonly acceptedReprocessingDraftIds = signal<ReadonlySet<string>>(new Set());
   readonly errorMessage = signal('');
   private readonly medicationSaveErrorIds = signal<ReadonlySet<string>>(new Set());
   readonly loadFailed = signal(false);
@@ -428,7 +437,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   readonly notice = computed(() => aiNotice(this.drafts()));
   /** Drafts «Reprocesar errores» would retry (rejected ones are not retried). */
   readonly errorCount = computed(() => this.drafts().filter((draft) => draft.status === 'error').length);
-  readonly isProcessing = computed(() => this.batch()?.status === 'processing' || this.drafts().some((draft) => draft.status === 'processing'));
+  readonly isProcessing = computed(() => this.reprocessingDraftIds().size > 0 || this.batch()?.status === 'processing' || this.drafts().some((draft) => draft.status === 'processing'));
   readonly uploading = computed(() => this.capture()?.busy() ?? false);
   readonly visibleDrafts = computed(() => {
     const filter = this.filter();
@@ -443,6 +452,10 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
     if (drafts.length === 0) return 'capture';
     return this.save().pending === 0 ? 'save' : 'review';
   });
+
+  hasGroupedAiError(draft: IntakeDraft): boolean {
+    return aiIssueOf(draft) !== null;
+  }
 
   /** Batch whose idle `uploaded` drafts were already sent to `start`, until new photos arrive. */
   private autoStarted: string | null = null;
@@ -489,6 +502,8 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
         this.closedManually = false;
         this.autoStarted = null;
         this.selectedId.set(null);
+        this.reprocessingDraftIds.set(new Set());
+        this.acceptedReprocessingDraftIds.set(new Set());
         this.batch.set(null);
         this.drafts.set([]);
         this.editors.set(new Map());
@@ -512,11 +527,11 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   }
 
   statusLabel(draft: IntakeDraft): string {
-    return UI_STATUS_LABEL[uiStatusOf(draft)];
+    return this.reprocessingDraftIds().has(draft.id) ? UI_STATUS_LABEL.processing : UI_STATUS_LABEL[uiStatusOf(draft)];
   }
 
   tone(draft: IntakeDraft) {
-    return STATUS_TONE[uiStatusOf(draft)];
+    return this.reprocessingDraftIds().has(draft.id) ? STATUS_TONE.processing : STATUS_TONE[uiStatusOf(draft)];
   }
 
   canAdjust(draft: IntakeDraft): boolean {
@@ -582,10 +597,9 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
     this.startRefresh(response.batch.id);
   }
 
-  adjustQuantity(draft: IntakeDraft, delta: 1 | -1): void {
-    const next = draft.quantity + delta;
-    if (next < 1 || next > 9999 || this.committing() || this.batch()?.target_box_kind === 'medication' || !canAdjustQuantity(draft)) return;
-    this.intakeService.updateDraft(this.warehouseId, draft.id, { quantity: next }).subscribe({
+  setDraftQuantity(draft: IntakeDraft, target: number): void {
+    if (!Number.isInteger(target) || target < 1 || target > 9999 || target === draft.quantity || this.committing() || this.reprocessingDraftIds().has(draft.id) || this.batch()?.target_box_kind === 'medication' || !canAdjustQuantity(draft)) return;
+    this.intakeService.updateDraft(this.warehouseId, draft.id, { quantity: target }).subscribe({
       next: (updated) => this.replaceDraft(updated),
       error: () => this.setError(`No se pudo actualizar ${draft.status === 'committed' ? 'el stock' : 'la cantidad'} del artículo.`),
     });
@@ -644,25 +658,38 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   }
 
   reprocessDraft(draft: IntakeDraft, mode: 'photo' | 'name'): void {
-    if (this.isReadOnly(draft)) return;
+    if (this.isReadOnly(draft) || this.reprocessingDraftIds().has(draft.id)) return;
+    this.closedManually = false;
+    this.selectedId.set(draft.id);
     this.clearMedicationSaveTimer(draft.id);
     const fields = this.fieldsOf(draft);
     if (mode === 'name' && !fields.name) {
       this.setError('El artículo necesita un título para reprocesar por nombre.');
       return;
     }
+    this.reprocessingDraftIds.update((ids) => new Set(ids).add(draft.id));
+    this.acceptedReprocessingDraftIds.update((ids) => {
+      const next = new Set(ids);
+      next.delete(draft.id);
+      return next;
+    });
     this.intakeService
       .updateDraft(this.warehouseId, draft.id, fields)
       .pipe(switchMap(() => this.intakeService.reprocessDraft(this.warehouseId, draft.id, mode)))
       .subscribe({
         next: (response) => {
           this.notificationService.info(response.message);
-          if (this.batch()?.id !== response.batch.id) return;
-          this.clearDirty(draft.id);
-          this.load(response.batch.id, true);
+          if (this.batch()?.id !== response.batch.id) {
+            this.finishDraftReprocessing(draft.id);
+            return;
+          }
+          this.acceptedReprocessingDraftIds.update((ids) => new Set(ids).add(draft.id));
+          // Keep the editor state until the next batch refresh. The draft held here still has
+          // pre-reprocess values, and dropping its state would recreate the editor from that stale copy.
           this.startRefresh(response.batch.id);
         },
         error: () => {
+          this.finishDraftReprocessing(draft.id);
           if (this.batch()?.target_box_kind === 'medication') this.setMedicationSaveError(draft.id, true);
           this.setError('No se pudo iniciar el reprocesado del artículo.');
         },
@@ -720,6 +747,13 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
       next: (response) => {
         this.notificationService.info(response.message);
         if (this.batch()?.id !== response.batch.id) return;
+        if (response.batch.status === 'processing') {
+          this.drafts.update((drafts) => drafts.map((draft) =>
+            draft.status === 'error'
+              ? { ...draft, status: 'processing', error_message: null, can_save: false }
+              : draft,
+          ));
+        }
         this.batch.set(response.batch);
         this.startRefresh(response.batch.id);
       },
@@ -757,7 +791,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
   }
 
   private isReadOnly(draft: IntakeDraft): boolean {
-    return this.committing() || draft.status === 'processing' || draft.status === 'committed';
+    return this.committing() || this.reprocessingDraftIds().has(draft.id) || draft.status === 'processing' || draft.status === 'committed';
   }
 
   private fieldsOf(draft: IntakeDraft) {
@@ -765,6 +799,7 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
     return {
       name: editor.name.trim() || null,
       description: editor.description.trim() || null,
+      highlight_note: editor.highlight_note.trim() || null,
       tags: editor.tags.map((tag) => tag.trim().toLowerCase()).filter((tag, index, all) => !!tag && all.indexOf(tag) === index),
       aliases: editor.aliases.map((alias) => alias.trim().toLowerCase()).filter((alias, index, all) => !!alias && all.indexOf(alias) === index),
       ...(this.batch()?.target_box_kind === 'medication'
@@ -836,14 +871,6 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
     });
   }
 
-  private clearDirty(draftId: string): void {
-    this.editors.update((current) => {
-      const next = new Map(current);
-      next.delete(draftId);
-      return next;
-    });
-  }
-
   private load(batchId: string, silent = false): void {
     if (this.destroyed) return;
     if (this.loadInFlight) {
@@ -894,8 +921,26 @@ export class BatchReviewComponent implements OnInit, OnDestroy {
     const next = new Map<string, DraftEditorState>();
     for (const draft of drafts) next.set(draft.id, mergeEditorState(draft, current.get(draft.id)));
     this.editors.set(next);
+    this.reprocessingDraftIds.update((ids) => new Set([...ids].filter((id) => {
+      if (!this.acceptedReprocessingDraftIds().has(id)) return true;
+      return drafts.some((draft) => draft.id === id && (draft.status === 'processing' || draft.status === 'uploaded'));
+    })));
+    this.acceptedReprocessingDraftIds.update((ids) => new Set([...ids].filter((id) => this.reprocessingDraftIds().has(id))));
     this.syncSelection();
     this.startIdleUploads();
+  }
+
+  private finishDraftReprocessing(draftId: string): void {
+    this.reprocessingDraftIds.update((ids) => {
+      const next = new Set(ids);
+      next.delete(draftId);
+      return next;
+    });
+    this.acceptedReprocessingDraftIds.update((ids) => {
+      const next = new Set(ids);
+      next.delete(draftId);
+      return next;
+    });
   }
 
   /**

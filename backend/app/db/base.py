@@ -14,6 +14,7 @@ from app.models.refresh_token import RefreshToken
 from app.models.reorganization import ReorganizationPlan, ReorganizationStep  # noqa: F401
 from app.models.smtp_setting import SMTPSetting
 from app.models.stock_movement import StockMovement
+from app.models.stock_set_command import StockSetCommand
 from app.models.user import User
 from app.models.warehouse import Warehouse
 from app.models.warehouse_invite import WarehouseInvite
@@ -34,6 +35,7 @@ __all__ = [
     "RefreshToken",
     "SMTPSetting",
     "StockMovement",
+    "StockSetCommand",
     "User",
     "Warehouse",
     "WarehouseInvite",

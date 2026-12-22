@@ -76,16 +76,26 @@ describe('ItemCardComponent', () => {
     expect(fixture.nativeElement.querySelectorAll('.mw-card__path-link')).toHaveLength(2);
   });
 
-  it('gives every member the labelled stock stepper, disabling «−» at zero', async () => {
+  it('uses direct stock editing for normal items and keeps the physical stepper for medication', async () => {
     const fixture = await createCard(testItem({ name: 'Martillo', stock: 0 }), { canReprocess: false });
-    const spy = vi.fn();
-    fixture.componentInstance.stockAdjust.subscribe(spy);
+    expect(fixture.nativeElement.querySelector('mw-direct-quantity')).not.toBeNull();
+    expect(query(fixture, '[aria-label="Stock: 0, editar"]')).not.toBeNull();
+    fixture.componentRef.setInput('item', testItem({ name: 'Analgésico', box_kind: 'medication', stock: 1 }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('mw-direct-quantity')).toBeNull();
+    expect(fixture.nativeElement.querySelector('mw-quantity-stepper')).not.toBeNull();
+  });
 
-    const minus = query(fixture, '[aria-label="Restar una unidad de Martillo"]') as HTMLButtonElement;
-    expect(minus.disabled).toBe(true);
-    expect(query(fixture, '.mw-stepper__value--zero')).toBeTruthy();
-    (query(fixture, '[aria-label="Sumar una unidad a Martillo"]') as HTMLButtonElement).click();
-    expect(spy).toHaveBeenCalledWith(1);
+  it('shows a truncated accessible note over the photo and inline when there is no photo', async () => {
+    const note = 'Objeto frágil en el estante superior junto a la ventana';
+    const fixture = await createCard(testItem({ photo_url: '/media/item.png', highlight_note: note }));
+    const visibleNote = fixture.nativeElement.querySelector('mw-item-highlight-note') as HTMLElement;
+    expect(visibleNote.querySelector('[title]')?.getAttribute('title')).toBe(note);
+    expect(visibleNote.querySelector('.mw-highlight-note')?.classList.contains('mw-highlight-note--overlay')).toBe(true);
+    fixture.componentRef.setInput('item', testItem({ highlight_note: note }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mw-highlight-note--overlay')).toBeNull();
+    expect(fixture.nativeElement.querySelector('mw-item-highlight-note')).not.toBeNull();
   });
 
   it('emits favourite toggles and exposes the state', async () => {

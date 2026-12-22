@@ -320,6 +320,7 @@ def export_warehouse(
                 box_id=item.box_id,
                 name=item.name,
                 description=item.description,
+                highlight_note=item.highlight_note,
                 photo_url=item.photo_url,
                 tags=item.tags or [],
                 aliases=item.aliases or [],
@@ -485,6 +486,7 @@ def import_warehouse(
                     box_id=mapped_box_id,
                     name=item_payload.name,
                     description=item_payload.description,
+                    highlight_note=item_payload.highlight_note,
                     photo_url=item_payload.photo_url,
                     tags=item_payload.tags,
                     aliases=item_payload.aliases,
@@ -496,6 +498,7 @@ def import_warehouse(
             existing_item.box_id = mapped_box_id
             existing_item.name = item_payload.name
             existing_item.description = item_payload.description
+            existing_item.highlight_note = item_payload.highlight_note
             existing_item.photo_url = item_payload.photo_url
             existing_item.tags = item_payload.tags
             existing_item.aliases = item_payload.aliases
@@ -509,7 +512,11 @@ def import_warehouse(
             entity_id=mapped_item_id,
             action="import",
             entity_version=item_payload.version,
-            payload={"name": item_payload.name, "box_id": mapped_box_id},
+            payload={
+                "name": item_payload.name,
+                "box_id": mapped_box_id,
+                "highlight_note": item_payload.highlight_note,
+            },
         )
         items_upserted += 1
 

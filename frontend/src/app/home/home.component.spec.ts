@@ -251,9 +251,15 @@ describe('HomeComponent', () => {
     await vi.waitFor(() => expect(component.items()[0].is_favorite).toBe(true));
 
     fixture.detectChanges();
-    (fixture.nativeElement.querySelector('[aria-label="Sumar una unidad a Martillo"]') as HTMLButtonElement).click();
-    const stock = httpMock.expectOne(`${ITEMS_URL}/item-1/stock/adjust`);
-    expect(stock.request.body.delta).toBe(1);
+    (fixture.nativeElement.querySelector('[aria-label="Stock: 2, editar"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const stockInput = fixture.nativeElement.querySelector('.mq__input') as HTMLInputElement;
+    stockInput.value = '3';
+    stockInput.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.mq__actions button[type="submit"]') as HTMLButtonElement).click();
+    const stock = httpMock.expectOne(`${ITEMS_URL}/item-1/stock/set`);
+    expect(stock.request.body).toEqual({ target_stock: 3, expected_stock: 2, command_id: expect.any(String) });
     stock.flush(testItem({ id: 'item-1', name: 'Martillo', is_favorite: true, stock: 3 }));
     await vi.waitFor(() => expect(component.items()[0].stock).toBe(3));
   });

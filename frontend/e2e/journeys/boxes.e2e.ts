@@ -5,6 +5,17 @@ const actions = (page: Page) => page.getByRole('group', { name: 'Acciones de la 
 const tree = (page: Page) => page.getByRole('list', { name: 'Cajas', exact: true });
 const treeLink = (page: Page, name: string) => tree(page).getByRole('link', { name: new RegExp(`^${name}\\b`) });
 
+async function setBoxItemStock(page: Page, itemName: string, expected: number, target: number): Promise<void> {
+  const control = page.locator('app-item-row, app-item-card, tbody tr')
+    .filter({ hasText: itemName })
+    .locator('mw-direct-quantity')
+    .first();
+  await control.getByRole('button', { name: `Stock: ${expected}, editar` }).click();
+  const dialog = page.getByRole('dialog', { name: `Editar stock de ${itemName}` });
+  await dialog.getByRole('spinbutton', { name: 'Stock' }).fill(String(target));
+  await dialog.getByRole('button', { name: 'Confirmar' }).click();
+}
+
 /** Opens the create/move dialog's select by its label and picks an option by its text. */
 async function selectParent(page: Page, label: string, option: RegExp) {
   const select = page.getByRole('dialog').getByRole('combobox', { name: label });
@@ -97,6 +108,21 @@ test.describe('Detalle de caja', () => {
     await expectNoHorizontalOverflow(page, testInfo);
   });
 
+  test('la búsqueda de caja encuentra notas, restringe su subárbol y muestra vacío', async ({ page, api }, testInfo) => {
+    api.items.find((item) => item.id === 'item-taladro')!.highlight_note = 'Cajón azul';
+    api.items.find((item) => item.id === 'item-sarten')!.highlight_note = 'Cajón azul';
+    await visit(page, testInfo, '/app/boxes/box-garaje', 'Taladro percutor');
+    await page.getByRole('searchbox', { name: 'Buscar dentro de esta caja' }).fill('cajon azul');
+    await expect(page.getByText('1 resultados')).toBeVisible();
+    await expect(page.getByText('Taladro percutor', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Sartén 28 cm', { exact: true })).toHaveCount(0);
+    expect(api.callsTo('GET', /\/boxes\/box-garaje\/items$/).at(-1)?.query.get('q')).toBe('cajon azul');
+
+    await page.getByRole('searchbox', { name: 'Buscar dentro de esta caja' }).fill('no existe');
+    await expect(page.getByRole('status', { name: 'Ningún artículo coincide con la búsqueda' })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
   test('cada artículo muestra su descripción o «Sin descripción», dónde está y su stock', async ({ page, api }, testInfo) => {
     void api;
     await visit(page, testInfo, '/app/boxes/box-garaje', 'Taladro percutor');
@@ -108,7 +134,7 @@ test.describe('Detalle de caja', () => {
     await expect(entry('Taladro percutor')).toContainText('Herramientas');
     await expect(entry('Alargador 5 m')).toContainText('Sin descripción');
     await expect(entry('Alargador 5 m')).toContainText('Directamente aquí');
-    await expect(entry('Juego de destornilladores').getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' })).toBeVisible();
+    await expect(entry('Juego de destornilladores').getByRole('button', { name: 'Stock: 4, editar' })).toBeVisible();
   });
 
   test('la vista de lista se recuerda entre cajas', async ({ page, api }, testInfo) => {
@@ -211,7 +237,7 @@ test.describe('Detalle de caja', () => {
 
   test('ajustar stock y enviar un artículo a la papelera desde la caja', async ({ page, api, nativeDialogs }, testInfo) => {
     await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
-    await page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' }).first().click();
+    await setBoxItemStock(page, 'Juego de destornilladores', 4, 5);
     await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(5);
     if (isMobileProject(testInfo)) {
       const row = page.locator('app-item-row').filter({ has: page.getByRole('button', { name: 'Abrir Juego de destornilladores' }) });

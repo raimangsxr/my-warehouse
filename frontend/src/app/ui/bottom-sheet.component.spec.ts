@@ -8,13 +8,17 @@ import { MwBottomSheetComponent } from './bottom-sheet.component';
   standalone: true,
   imports: [MwBottomSheetComponent],
   template: `
-    <mw-bottom-sheet [open]="open()" label="Cambiar de almacén" (closed)="open.set(false)">
-      <button type="button">Casa</button>
-    </mw-bottom-sheet>
+    <div (keydown.escape)="onOuterEscape()">
+      <mw-bottom-sheet [open]="open()" label="Cambiar de almacén" (closed)="open.set(false)">
+        <button type="button">Casa</button>
+      </mw-bottom-sheet>
+    </div>
   `,
 })
 class HostComponent {
   readonly open = signal(false);
+  outerEscapeCount = 0;
+  onOuterEscape(): void { this.outerEscapeCount += 1; }
 }
 
 describe('MwBottomSheetComponent', () => {
@@ -50,12 +54,24 @@ describe('MwBottomSheetComponent', () => {
     }
   });
 
+  it('prevents Escape from bubbling to an enclosing sheet', () => {
+    const fixture = render();
+    fixture.componentInstance.open.set(true);
+    fixture.detectChanges();
+    const dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+    dialog.dispatchEvent(event);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.outerEscapeCount).toBe(0);
+    expect(fixture.componentInstance.open()).toBe(false);
+  });
+
   it('closes when the grip is dragged down past the threshold, and not before', () => {
     const fixture = render();
     fixture.componentInstance.open.set(true);
     fixture.detectChanges();
     const drag = (to: number) => {
-      const handle = fixture.nativeElement.querySelector('.mw-sheet__handle') as HTMLElement;
+      const handle = fixture.nativeElement.querySelector('.mw-sheet__grip-hit-area') as HTMLElement;
       for (const [type, y] of [['pointerdown', 0], ['pointermove', to], ['pointerup', to]] as const) {
         const event = new MouseEvent(type, { bubbles: true, clientX: 0, clientY: y });
         Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'touch' } });

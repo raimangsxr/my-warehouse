@@ -3,6 +3,7 @@ export { MwButtonDirective, type MwButtonSize, type MwButtonVariant } from './bu
 export { MwChipComponent } from './chip.component';
 export { MwEmptyStateComponent } from './empty-state.component';
 export { MwQuantityStepperComponent } from './quantity-stepper.component';
+export { MwDirectQuantityComponent } from './direct-quantity.component';
 export { MwSectionCardComponent } from './section-card.component';
 export { MwSkeletonComponent } from './skeleton.component';
 export { MwStatusBadgeComponent, type MwTone } from './status-badge.component';

@@ -107,6 +107,7 @@ def test_intake_batch_full_lifecycle(client, assert_item_search_document_current
             json={
                 "name": draft.get("name") or "Articulo",  # fallback local
                 "description": draft.get("description") or "Descripcion",
+                "highlight_note": "Caja azul" if draft is drafts[0] else None,
                 "tags": draft.get("tags") or ["inventario"],
                 "aliases": draft.get("aliases") or ["articulo"],
                 "quantity": expected_quantities[draft["id"]],
@@ -135,9 +136,16 @@ def test_intake_batch_full_lifecycle(client, assert_item_search_document_current
     assert all(item["box_id"] == box_id for item in items.json())
     assert sorted(item["stock"] for item in items.json()) == [2, 4]
     assert all(item["photo_url"] for item in items.json())
+    noted_item = next(item for item in items.json() if item["highlight_note"] == "Caja azul")
     assert all(f"/media/{warehouse_id}/items/" in item["photo_url"] for item in items.json())
     for item in items.json():
         assert_item_search_document_current(item["id"])
+    note_search = client.get(
+        f"/api/warehouses/{warehouse_id}/items",
+        params={"q": "caja azul"},
+        headers=headers,
+    )
+    assert [item["id"] for item in note_search.json()] == [noted_item["id"]]
     assert not intake_dir.exists()
 
 

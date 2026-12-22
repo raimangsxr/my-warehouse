@@ -156,7 +156,7 @@ def test_moving_and_editing_an_item_records_what_changed(client, shared):
     edited = client.patch(
         api(wh, f"/items/{shared['taladro']}"),
         headers=ana,
-        json={"name": "Taladro percutor", "description": "Con maletín privado", "tags": ["bricolaje"]},
+        json={"name": "Taladro percutor", "description": "Con maletín privado", "highlight_note": "Cajón azul", "tags": ["bricolaje"]},
     )
     assert edited.status_code == 200
     same = client.patch(api(wh, f"/items/{shared['taladro']}"), headers=ana, json={"description": "Con maletín privado"})
@@ -175,7 +175,7 @@ def test_moving_and_editing_an_item_records_what_changed(client, shared):
         "to_box_name": "Cocina",
     }
     update = next(row for row in events if row["event_type"] == "item.updated")
-    assert update["metadata"] == {"name": "Taladro percutor", "fields": ["description", "tags"]}
+    assert update["metadata"] == {"name": "Taladro percutor", "fields": ["description", "highlight_note", "tags"]}
     assert "Con maletín privado" not in str(update["metadata"])
     assert [row["event_type"] for row in activity(client, ana, wh, event_group="move")] == ["item.moved"]
 

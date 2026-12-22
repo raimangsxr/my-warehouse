@@ -336,3 +336,113 @@ def test_search_ignores_vowel_accents_in_all_fields_and_preserves_enye(client):
         headers=headers,
     )
     assert [row["id"] for row in enye_response.json()] == [year_with_enye["id"]]
+
+
+def test_search_notes_uses_same_subtree_scope_order_accents_and_escaped_wildcards(client):
+    headers = auth_headers(client)
+    warehouse_id = create_warehouse(client, headers)
+    garage = create_box(client, headers, warehouse_id, "Garage")
+    shelf = create_box(client, headers, warehouse_id, "Shelf", garage["id"])
+    kitchen = create_box(client, headers, warehouse_id, "Kitchen")
+    first = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": garage["id"], "name": "A item", "highlight_note": "Cajón azul"},
+    )
+    second = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": shelf["id"], "name": "B item", "highlight_note": "Cajón azul alto"},
+    )
+    outside = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": kitchen["id"], "name": "Outside", "highlight_note": "Cajón azul"},
+    )
+    wildcard = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": shelf["id"], "name": "Marked", "highlight_note": "50%_off"},
+    )
+    enye = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": shelf["id"], "name": "Year", "highlight_note": "Año próximo"},
+    )
+
+    home = client.get(
+        f"/api/warehouses/{warehouse_id}/items",
+        params={"q": "cajon azul"},
+        headers=headers,
+    )
+    box = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{garage['id']}/items",
+        params={"q": "cajon azul"},
+        headers=headers,
+    )
+    assert home.status_code == box.status_code == 200
+    assert [row["id"] for row in box.json()] == [row["id"] for row in home.json() if row["id"] != outside["id"]]
+    assert {row["id"] for row in box.json()} == {first["id"], second["id"]}
+
+    special = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{garage['id']}/items",
+        params={"q": "%_"},
+        headers=headers,
+    )
+    assert [row["id"] for row in special.json()] == [wildcard["id"]]
+    plain_enye = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{garage['id']}/items",
+        params={"q": "ano"},
+        headers=headers,
+    )
+    assert plain_enye.json() == []
+    accented_enye = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{garage['id']}/items",
+        params={"q": "año"},
+        headers=headers,
+    )
+    assert [row["id"] for row in accented_enye.json()] == [enye["id"]]
+
+
+def test_search_terms_split_across_note_name_and_description_rank_with_home(client):
+    headers = auth_headers(client)
+    warehouse_id = create_warehouse(client, headers)
+    garage = create_box(client, headers, warehouse_id, "Garage")
+    higher_ranked = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {"box_id": garage["id"], "name": "Mallet Cedar", "description": "Top shelf"},
+    )
+    spread_across_note = create_item(
+        client,
+        headers,
+        warehouse_id,
+        {
+            "box_id": garage["id"],
+            "name": "Mallet",
+            "description": "Cedar handle",
+            "highlight_note": "Top shelf",
+        },
+    )
+
+    query = "mallet cedar shelf"
+    home = client.get(
+        f"/api/warehouses/{warehouse_id}/items",
+        params={"q": query},
+        headers=headers,
+    )
+    box = client.get(
+        f"/api/warehouses/{warehouse_id}/boxes/{garage['id']}/items",
+        params={"q": query},
+        headers=headers,
+    )
+
+    expected_order = [higher_ranked["id"], spread_across_note["id"]]
+    assert [row["id"] for row in home.json()] == expected_order
+    assert [row["id"] for row in box.json()] == expected_order

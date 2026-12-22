@@ -6,8 +6,10 @@ import { MatMenuModule } from '@angular/material/menu';
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
 import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwDirectQuantityComponent } from '../ui/direct-quantity.component';
 import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
 import { MwSwipeDirective } from '../ui/swipe.directive';
+import { ItemHighlightNoteComponent } from './item-highlight-note.component';
 
 /**
  * Inventory card: large photo (hover/tap preview), name, box path, labelled stock stepper,
@@ -17,7 +19,7 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
 @Component({
   selector: 'app-item-card',
   standalone: true,
-  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent, MwMedicationExpiryBadgeComponent, MwSwipeDirective],
+  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MatMenuModule, MwQuantityStepperComponent, MwDirectQuantityComponent, MwMedicationExpiryBadgeComponent, ItemHighlightNoteComponent, MwSwipeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <article class="mw-card" mwSwipe [class.mw-card--selected]="isSelected()" [class.mw-card--active]="active()">
@@ -44,6 +46,9 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
             <input type="checkbox" [checked]="isSelected()" [attr.aria-label]="'Seleccionar ' + item().name" (change)="selectionToggle.emit()" />
           </label>
         }
+        @if (item().highlight_note && item().photo_url) {
+          <mw-item-highlight-note [note]="item().highlight_note!" variant="overlay" />
+        }
         <button
           type="button"
           class="mw-card__star"
@@ -65,6 +70,9 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
         }
         @if (item().box_kind === 'medication' && item().stock > 0 && item().next_expiry) {
           <mw-medication-expiry-badge [nextExpiry]="item().next_expiry" />
+        }
+        @if (item().highlight_note && !item().photo_url) {
+          <mw-item-highlight-note [note]="item().highlight_note!" />
         }
         @if (item().description) {
           <p class="mw-card__description">{{ item().description }}</p>
@@ -93,7 +101,11 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
 
       <div class="mw-card__footer">
         <span class="mw-card__stock-label" aria-hidden="true">Stock</span>
-        <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
+        @if (item().box_kind === 'normal') {
+          <mw-direct-quantity label="Stock" [value]="item().stock" [itemName]="item().name" [min]="0" (confirmedWithExpected)="stockSet.emit({ item: item(), target: $event.target, expected: $event.expected })" />
+        } @else {
+          <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
+        }
         <button type="button" class="mw-card__more" [matMenuTriggerFor]="moreMenu" [attr.aria-label]="'Más acciones para ' + item().name">
           <mat-icon aria-hidden="true">more_vert</mat-icon>
         </button>
@@ -118,6 +130,7 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
         border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-lg); background: var(--mw-color-surface);
         box-shadow: var(--mw-shadow-sm); transition: box-shadow 120ms ease, border-color 120ms ease;
       }
+      .mw-card:has(.mq--sheet-open) { z-index: 1302; overflow: visible; }
       @media (hover: hover) { .mw-card:hover { box-shadow: var(--mw-shadow-md); border-color: var(--mw-color-border-strong); } }
       .mw-card--selected, .mw-card--active { border-color: var(--mw-color-accent); box-shadow: 0 0 0 2px var(--mw-color-accent-soft); }
       .mw-card:focus-within { border-color: var(--mw-color-accent); }
@@ -163,7 +176,7 @@ import { MwSwipeDirective } from '../ui/swipe.directive';
       .mw-card__path-link { position: relative; z-index: 2; color: inherit; }
 
       .mw-card__footer { display: flex; align-items: center; gap: var(--mw-space-2); margin-top: auto; padding: var(--mw-space-3); }
-      .mw-card__footer mw-quantity-stepper, .mw-card__more { position: relative; z-index: 2; }
+      .mw-card__footer mw-quantity-stepper, .mw-card__footer mw-direct-quantity, .mw-card__more { position: relative; z-index: 2; }
       .mw-card__stock-label { color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-semibold); text-transform: uppercase; letter-spacing: 0.04em; }
       .mw-card__more {
         display: grid; place-items: center; width: var(--mw-touch-target); height: var(--mw-touch-target); margin-left: auto;
@@ -197,6 +210,7 @@ export class ItemCardComponent {
   readonly selectionToggle = output<void>();
   readonly favoriteToggle = output<void>();
   readonly stockAdjust = output<1 | -1>();
+  readonly stockSet = output<{ item: Item; target: number; expected: number }>();
   readonly reprocess = output<void>();
   readonly deleteItem = output<void>();
   readonly avatarMouseEnter = output<MouseEvent>();
