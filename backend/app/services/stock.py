@@ -1,11 +1,23 @@
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.stock_movement import StockMovement
 
 logger = logging.getLogger(__name__)
+
+
+def stock_by_item(db: Session, item_ids: list[str]) -> dict[str, int]:
+    """Current stock of each item: the sum of its stock movements (items without any are omitted)."""
+    if not item_ids:
+        return {}
+    rows = db.execute(
+        select(StockMovement.item_id, func.coalesce(func.sum(StockMovement.delta), 0))
+        .where(StockMovement.item_id.in_(item_ids))
+        .group_by(StockMovement.item_id)
+    ).all()
+    return {item_id: int(stock) for item_id, stock in rows}
 
 
 def initial_stock_command_id(item_id: str) -> str:

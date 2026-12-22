@@ -1,8 +1,11 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Directive, ElementRef, HostListener, Input, OnDestroy, inject } from '@angular/core';
+import { Directive, ElementRef, EventEmitter, HostListener, Input, OnDestroy, Output, inject } from '@angular/core';
 import { Subscription } from 'rxjs';
 
 import { environment } from './environment';
+
+/** How a photo ended: shown, or not available (missing, forbidden, offline, invalid or undecodable). */
+export type MediaSettlement = 'loaded' | 'error';
 
 const PRIVATE_MEDIA_PATH = /^\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/((?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp|heic|heif))$/i;
 
@@ -14,12 +17,20 @@ export class PrivateMediaDirective implements OnDestroy {
   private observer?: IntersectionObserver;
   private objectUrl?: string;
   private activePrivateUrl?: string;
+  private awaitingSettlement = false;
+
+  /**
+   * Emits once per photo assigned, when it has been displayed or has definitely failed, so a
+   * container (such as a printable report) can wait for every photo before printing.
+   */
+  @Output() readonly mediaSettled = new EventEmitter<MediaSettlement>();
 
   @Input() set privateMedia(value: string | null) {
     this.cancelCurrentLoad();
     this.element.removeAttribute('src');
     this.element.removeAttribute('data-media-error');
     this.element.removeAttribute('aria-busy');
+    this.awaitingSettlement = !!value;
     if (!value) return;
 
     let photoUrl: URL;
@@ -27,6 +38,7 @@ export class PrivateMediaDirective implements OnDestroy {
       photoUrl = new URL(value, window.location.origin);
     } catch {
       this.element.setAttribute('data-media-error', 'invalid');
+      this.settle('error');
       return;
     }
     const privateMediaPath = photoUrl.pathname.match(PRIVATE_MEDIA_PATH);
@@ -45,6 +57,16 @@ export class PrivateMediaDirective implements OnDestroy {
     this.cancelCurrentLoad();
   }
 
+  @HostListener('load')
+  private onImageLoad(): void {
+    if (this.element.getAttribute('src')) this.settle('loaded');
+  }
+
+  @HostListener('error')
+  private onImageError(): void {
+    if (this.element.getAttribute('src')) this.settle('error');
+  }
+
   @HostListener('window:offline')
   private onOffline(): void {
     if (!this.activePrivateUrl) return;
@@ -55,6 +77,7 @@ export class PrivateMediaDirective implements OnDestroy {
     this.element.removeAttribute('src');
     this.element.removeAttribute('aria-busy');
     this.element.setAttribute('data-media-error', 'unavailable');
+    this.settle('error');
   }
 
   @HostListener('window:online')
@@ -65,6 +88,7 @@ export class PrivateMediaDirective implements OnDestroy {
   private schedulePrivateMediaLoad(url: string): void {
     if (!navigator.onLine) {
       this.element.setAttribute('data-media-error', 'unavailable');
+      this.settle('error');
       return;
     }
     if (this.element.getAttribute('loading')?.toLowerCase() === 'lazy' && typeof IntersectionObserver !== 'undefined') {
@@ -85,6 +109,7 @@ export class PrivateMediaDirective implements OnDestroy {
     if (this.activePrivateUrl !== url) return;
     if (!navigator.onLine) {
       this.element.setAttribute('data-media-error', 'unavailable');
+      this.settle('error');
       return;
     }
     this.element.removeAttribute('data-media-error');
@@ -105,8 +130,15 @@ export class PrivateMediaDirective implements OnDestroy {
             : 'unavailable'
         );
         this.request = undefined;
+        this.settle('error');
       }
     });
+  }
+
+  private settle(outcome: MediaSettlement): void {
+    if (!this.awaitingSettlement) return;
+    this.awaitingSettlement = false;
+    this.mediaSettled.emit(outcome);
   }
 
   private cancelCurrentLoad(): void {

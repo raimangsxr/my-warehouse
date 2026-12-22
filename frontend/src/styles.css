@@ -863,3 +863,52 @@ mat-divider {
     width: 4px;
   }
 }
+
+/*
+ * Printed inventory report (/app/reports). Scoped to the class the report puts on <body> while it is
+ * open, so printing any other screen is unaffected. The document itself is styled by its component.
+ */
+@page mw-report {
+  size: A4;
+  margin: 14mm 12mm 18mm;
+
+  /* Chromium prints these margin boxes; other engines use the report's fixed footer instead. */
+  @bottom-left {
+    content: var(--mw-report-footer, "");
+    font: 8pt 'Inter', system-ui, sans-serif;
+    color: #4b5563;
+  }
+  @bottom-right {
+    content: "Página " counter(page) " de " counter(pages);
+    font: 8pt 'Inter', system-ui, sans-serif;
+    color: #4b5563;
+  }
+}
+
+@media print {
+  body.mw-report-open {
+    /* The whole printed document uses the report page, so no page break precedes it. */
+    page: mw-report;
+    background: #fff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body.mw-report-open .mw-skip,
+  body.mw-report-open .mw-sidebar,
+  body.mw-report-open .mw-backdrop,
+  body.mw-report-open .mw-topbar,
+  body.mw-report-open .mw-tabbar,
+  body.mw-report-open .cdk-overlay-container,
+  body.mw-report-open mw-sync-indicator {
+    display: none !important;
+  }
+  body.mw-report-open .mw-shell,
+  body.mw-report-open .mw-main,
+  body.mw-report-open .shell-content {
+    display: block !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+}

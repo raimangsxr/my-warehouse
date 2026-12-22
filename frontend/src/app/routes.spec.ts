@@ -17,7 +17,7 @@ describe('routes', () => {
     expect(appRoute?.children?.some((child) => child.path === 'warehouses' && !child.canActivate)).toBe(true);
     expect(appRoute?.children?.some((child) => child.path === 'profile' && !child.canActivate)).toBe(true);
     expect(appRoute?.children?.some((child) => child.path === 'home')).toBe(true);
-    const administrativePaths = ['conflicts', 'members', 'settings'];
+    const administrativePaths = ['conflicts', 'members', 'reports', 'settings'];
     for (const path of administrativePaths) {
       expect(appRoute?.children?.find((child) => child.path === path)?.canActivate?.length).toBe(2);
     }

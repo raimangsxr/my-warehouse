@@ -10,7 +10,7 @@ describe('navigation config', () => {
 
   it('puts every non-tab entry in Más', () => {
     const more = moreSectionsFor(true).flatMap((section) => section.entries.map((entry) => entry.id));
-    expect(more).toEqual(['activity', 'trash', 'members', 'conflicts', 'settings']);
+    expect(more).toEqual(['activity', 'trash', 'members', 'conflicts', 'reports', 'settings']);
     expect(moreSectionsFor(false).flatMap((section) => section.entries.map((entry) => entry.id))).toEqual(['activity', 'trash']);
     expect([...TAB_ENTRIES, ...NAV_ENTRIES.filter((entry) => !entry.tab)]).toHaveLength(NAV_ENTRIES.length);
   });

@@ -48,6 +48,16 @@ class LazyHostComponent {
   photo = `${environment.apiBaseUrl.replace(/\/api$/, '')}/media/${WAREHOUSE_A}/photo.png`;
 }
 
+@Component({
+  standalone: true,
+  imports: [PrivateMediaDirective],
+  template: '<img [privateMedia]="photo" alt="Foto" (mediaSettled)="settled.push($event)" />'
+})
+class SettledHostComponent {
+  photo: string | null = `${environment.apiBaseUrl.replace(/\/api$/, '')}/media/${WAREHOUSE_A}/photo.png`;
+  settled: string[] = [];
+}
+
 class MockIntersectionObserver {
   static instances: MockIntersectionObserver[] = [];
 
@@ -243,5 +253,68 @@ describe('PrivateMediaDirective', () => {
     http.verify();
     if (descriptor) Object.defineProperty(navigator, 'onLine', descriptor);
     else Reflect.deleteProperty(navigator, 'onLine');
+  });
+
+  describe('settlement', () => {
+    function settledFixture(photo?: string | null) {
+      URL.createObjectURL = vi.fn(() => 'blob:private-photo');
+      URL.revokeObjectURL = vi.fn();
+      TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+      const fixture = TestBed.createComponent(SettledHostComponent);
+      if (photo !== undefined) fixture.componentInstance.photo = photo;
+      fixture.detectChanges();
+      return {
+        fixture,
+        http: TestBed.inject(HttpTestingController),
+        image: fixture.nativeElement.querySelector('img') as HTMLImageElement,
+      };
+    }
+
+    it('loads without waiting for an observer and reports once the image is displayed', () => {
+      const observer = vi.fn();
+      vi.stubGlobal('IntersectionObserver', observer);
+      const { fixture, http, image } = settledFixture();
+      http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_A}/photo.png`)
+        .flush(new Blob(['image'], { type: 'image/png' }));
+      expect(observer).not.toHaveBeenCalled();
+      expect(fixture.componentInstance.settled).toEqual([]);
+
+      image.dispatchEvent(new Event('load'));
+      image.dispatchEvent(new Event('load'));
+      expect(fixture.componentInstance.settled).toEqual(['loaded']);
+      fixture.destroy();
+      http.verify();
+    });
+
+    it('reports failed downloads and undecodable images as errors', () => {
+      const { fixture, http, image } = settledFixture();
+      http.expectOne(`${environment.apiBaseUrl}/private-media/${WAREHOUSE_A}/photo.png`)
+        .flush(new Blob([]), { status: 404, statusText: 'Not Found' });
+      expect(fixture.componentInstance.settled).toEqual(['error']);
+
+      fixture.componentInstance.photo = 'https://example.com/broken.png';
+      fixture.detectChanges();
+      image.dispatchEvent(new Event('error'));
+      expect(fixture.componentInstance.settled).toEqual(['error', 'error']);
+      fixture.destroy();
+      http.verify();
+    });
+
+    it('reports offline photos as errors and never settles an empty photo', () => {
+      const descriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+      const offline = settledFixture();
+      expect(offline.fixture.componentInstance.settled).toEqual(['error']);
+      offline.http.expectNone(() => true);
+      offline.fixture.destroy();
+      if (descriptor) Object.defineProperty(navigator, 'onLine', descriptor);
+      else Reflect.deleteProperty(navigator, 'onLine');
+
+      TestBed.resetTestingModule();
+      const empty = settledFixture(null);
+      empty.image.dispatchEvent(new Event('error'));
+      expect(empty.fixture.componentInstance.settled).toEqual([]);
+      empty.fixture.destroy();
+    });
   });
 });

@@ -36,6 +36,7 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
   { id: 'trash', label: 'Papelera', icon: 'delete', route: '/app/trash', section: 'history', badge: 'trash' },
   { id: 'members', label: 'Miembros', icon: 'group', route: '/app/members', section: 'admin', adminOnly: true },
   { id: 'conflicts', label: 'Conflictos', icon: 'sync_problem', route: '/app/conflicts', section: 'admin', adminOnly: true },
+  { id: 'reports', label: 'Informes', icon: 'summarize', route: '/app/reports', section: 'admin', adminOnly: true },
   { id: 'settings', label: 'Configuración', icon: 'settings', route: '/app/settings', section: 'admin', adminOnly: true },
 ];
 
