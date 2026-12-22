@@ -499,7 +499,7 @@ export class ScanComponent implements OnInit, OnDestroy {
         this.resolving.set(false);
         this.result.set(null);
         if (err?.status === 403) {
-          this.setActionError('No tienes acceso al almacén de esta caja.');
+          this.setActionError('No tienes acceso a esta caja porque no pertenece a ninguno de tus almacenes.');
         } else if (err?.status === 404) {
           this.setActionError('Código o QR no válido, o caja no encontrada.');
         } else if (err?.status === 409) {

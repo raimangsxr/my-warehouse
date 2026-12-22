@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.api import api_router
 from app.core.config import settings
 from app.db.session import SessionLocal
+from app.services.box_transfer_workers import resume_box_transfers, shutdown_box_transfer_workers
 from app.services.item_media import recover_quarantined_item_photos
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
@@ -39,7 +40,14 @@ async def lifespan(_app: FastAPI):
         logger.exception("Could not recover staged item photos during startup")
     finally:
         db.close()
+    try:
+        resumed = resume_box_transfers()
+        if resumed:
+            logger.info("Resumed persisted box transfers count=%s", resumed)
+    except Exception:
+        logger.exception("Could not resume persisted box transfers during startup")
     yield
+    shutdown_box_transfer_workers(timeout_seconds=5.0)
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

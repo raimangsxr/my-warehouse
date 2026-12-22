@@ -339,7 +339,7 @@ test.describe('Escanear', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'Ese código coincide con varias cajas accesibles' })).toBeVisible();
     api.fail('GET', /^\/boxes\/resolve\//, 403, 'Forbidden');
     await page.getByRole('button', { name: 'Buscar caja' }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'No tienes acceso al almacén de esta caja.' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'No tienes acceso a esta caja porque no pertenece a ninguno de tus almacenes.' })).toBeVisible();
     await expect(page).toHaveURL(/\/app\/scan$/);
     await expect(page.getByRole('region', { name: 'Caja encontrada' })).toHaveCount(0);
   });
@@ -420,7 +420,7 @@ test.describe('Escanear', () => {
     expect(membership).toBeGreaterThanOrEqual(0);
     api.memberships.splice(membership, 1);
     await page.goto('/app/scan/qr-box-estanteria');
-    await expect(page.getByRole('alert')).toContainText('No tienes acceso al almacén de esta caja.');
+    await expect(page.getByRole('alert')).toContainText('No tienes acceso a esta caja porque no pertenece a ninguno de tus almacenes.');
     await expect(page.getByRole('heading', { name: 'Estantería' })).toHaveCount(0);
 
     await page.goto('/app/scan/qr-missing-box');

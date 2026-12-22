@@ -29,6 +29,7 @@ from app.schemas.reorganization import (
 )
 from app.services.activity import record_activity
 from app.services.box_codes import generate_unique_short_code
+from app.services.box_transfer_guard import assert_transfer_write_allowed, lock_warehouse_for_write
 from app.services.item_movement import move_item
 from app.services.reorganization import _box_summary, get_valid_destination, serialize_plan
 from app.services.reorganization_suggestions import (
@@ -220,6 +221,7 @@ def create_suggestion_plan(
     db: Session = Depends(get_db),
 ) -> ReorganizationPlanResponse:
     response.headers["Cache-Control"] = "private, no-store"
+    lock_warehouse_for_write(db, warehouse_id)
     existing = db.scalar(
         select(ReorganizationPlan).where(
             ReorganizationPlan.warehouse_id == warehouse_id,
@@ -290,6 +292,12 @@ def create_suggestion_plan(
 
     source_box_ids = {item_by_id[item_id].box_id for item_id in selected_ids}
     locked_box_ids = source_box_ids | {payload.destination_box_id}
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        item_ids=selected_ids,
+        box_ids=locked_box_ids,
+    )
     locked_boxes = list(
         db.scalars(
             select(Box)
@@ -440,6 +448,7 @@ def create_division(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ReorganizationPlanResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     existing = db.scalar(
         select(ReorganizationPlan).where(
             ReorganizationPlan.warehouse_id == warehouse_id,
@@ -519,6 +528,13 @@ def create_division(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Los artículos de medicamentos no se pueden dividir.",
             )
+
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        item_ids=item_ids,
+        box_ids=[source_box.id],
+    )
 
     new_box = Box(
         warehouse_id=warehouse_id,
@@ -616,6 +632,7 @@ def update_step(
     _membership=Depends(require_warehouse_administrator),
     db: Session = Depends(get_db),
 ) -> ReorganizationPlanResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     plan = _get_plan(db, warehouse_id, plan_id, for_update=True)
     if plan.status != "active":
         raise HTTPException(
@@ -632,6 +649,16 @@ def update_step(
     )
     if step is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reorganization step not found")
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        item_ids=[step.item_id],
+        box_ids=[
+            step.source_box_id,
+            step.destination_box_id,
+            *([payload.destination_box_id] if payload.destination_box_id else []),
+        ],
+    )
     if step.status not in ("pending", "conflict"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -736,6 +763,7 @@ def confirm_group(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ReorganizationConfirmationResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     plan = _get_plan(db, warehouse_id, plan_id, for_update=True)
     confirmation_results = dict(plan.confirmation_results or {})
     previous_result = confirmation_results.get(payload.confirmation_id)
@@ -791,6 +819,12 @@ def confirm_group(
         )
 
     item_ids = sorted({step.item_id for step in selected_steps})
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        item_ids=item_ids,
+        box_ids=[box_id for step in selected_steps for box_id in (step.source_box_id, step.destination_box_id)],
+    )
     items_by_id = {
         item.id: item
         for item in db.scalars(
@@ -924,6 +958,7 @@ def undo_last_confirmation(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ReorganizationUndoResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     plan = _get_plan(db, warehouse_id, plan_id, for_update=True)
     undo_results = dict(plan.undo_results or {})
     previous_result = undo_results.get(payload.undo_id)
@@ -961,6 +996,12 @@ def undo_last_confirmation(
         )
     latest_steps = [step for step in done_steps if step.group_seq == latest_group_seq]
     item_ids = sorted({step.item_id for step in latest_steps})
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        item_ids=item_ids,
+        box_ids=[box_id for step in latest_steps for box_id in (step.source_box_id, step.destination_box_id)],
+    )
     items_by_id = {
         item.id: item
         for item in db.scalars(
@@ -1052,6 +1093,7 @@ def close_plan(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ReorganizationPlanResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     plan = _get_plan(db, warehouse_id, plan_id, for_update=True)
     if plan.status == "completed":
         return serialize_plan(db, plan)
@@ -1087,6 +1129,7 @@ def cancel_plan(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ReorganizationPlanResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     plan = _get_plan(db, warehouse_id, plan_id, for_update=True)
     if plan.status == "cancelled":
         return serialize_plan(db, plan)

@@ -3,11 +3,14 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { map } from 'rxjs/operators';
+import { EMPTY, timer } from 'rxjs';
+import { catchError, filter, map, switchMap } from 'rxjs/operators';
 
 import { BoxService } from '../services/box.service';
+import { BoxTransferProgress, BoxTransferService } from '../services/box-transfer.service';
 import { NotificationService } from '../services/notification.service';
 import { ReorganizationPlan, ReorganizationService } from '../services/reorganization.service';
+import { SyncService } from '../services/sync.service';
 import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { MwEmptyStateComponent } from '../ui/empty-state.component';
@@ -37,7 +40,7 @@ function plural(count: number, one: string, many: string): string {
     <div class="bx" [class.bx--wide]="wide()">
       @if (wide()) {
         <aside class="bx__tree">
-          <app-box-tree [forest]="forest()" [expandedIds]="expanded()" [selectedId]="boxId()" (toggled)="toggle($event)" />
+          <app-box-tree [forest]="forest()" [expandedIds]="expanded()" [selectedId]="boxId()" [transferStatuses]="transfers()" (toggled)="toggle($event)" />
           <button type="button" mwButton="secondary" class="bx__new" (click)="createBox()">
             <mat-icon aria-hidden="true">add</mat-icon>Nueva caja
           </button>
@@ -49,7 +52,7 @@ function plural(count: number, one: string, many: string): string {
           <p class="bx__error" role="alert">{{ errorMessage() }}</p>
         }
         @if (boxId(); as id) {
-          <app-box-detail [boxId]="id" [forest]="forest()" (treeChanged)="loadTree()" />
+          <app-box-detail [boxId]="id" [forest]="forest()" [transferStatuses]="transfers()" (treeChanged)="loadTree()" />
         } @else {
           <section class="bx__overview" aria-labelledby="boxes-title">
             <header class="bx__header">
@@ -80,6 +83,36 @@ function plural(count: number, one: string, many: string): string {
                 </div>
               </section>
             }
+            @if (incomingTransfers().length) {
+              <section class="bx__incoming" aria-labelledby="incoming-title">
+                <h2 id="incoming-title">Cajas que están llegando</h2>
+                @for (transfer of incomingTransfers(); track transfer.id) {
+                  <article class="bx__incoming-card" role="status">
+                    <mat-icon aria-hidden="true">move_to_inbox</mat-icon>
+                    <div class="bx__incoming-copy">
+                      <strong>{{ transfer.status === 'committing' ? 'Finalizando' : 'Recibiendo «' + transfer.root_box_name + '» · ' + progressPercent(transfer) + '%' }}</strong>
+                      @if (transfer.status === 'committing') { <span>Recibiendo «{{ transfer.root_box_name }}»</span> }
+                      <progress [value]="progressPercent(transfer)" max="100" aria-label="Progreso del traslado"></progress>
+                    </div>
+                  </article>
+                }
+              </section>
+            }
+            @if (outgoingTransfers().length) {
+              <section class="bx__incoming" aria-labelledby="outgoing-title">
+                <h2 id="outgoing-title">Cajas que están saliendo</h2>
+                @for (transfer of outgoingTransfers(); track transfer.id) {
+                  <a class="bx__incoming-card bx__transfer-link" [routerLink]="['/app/boxes', transfer.root_box_id]">
+                    <mat-icon aria-hidden="true">sync</mat-icon>
+                    <span class="bx__incoming-copy">
+                      <strong>{{ transfer.status === 'committing' ? 'Finalizando «' + transfer.root_box_name + '»' : 'Trasladando «' + transfer.root_box_name + '» · ' + progressPercent(transfer) + '%' }}</strong>
+                      <span>La caja está en solo lectura hasta que termine el traslado.</span>
+                      <progress [value]="progressPercent(transfer)" max="100" [attr.aria-label]="'Progreso del traslado de ' + transfer.root_box_name"></progress>
+                    </span>
+                  </a>
+                }
+              </section>
+            }
             @if (forest().roots.length) {
               <ul class="bx__tiles" aria-label="Cajas principales">
                 @for (root of forest().roots; track root.box.id) {
@@ -102,7 +135,7 @@ function plural(count: number, one: string, many: string): string {
                   </li>
                 }
               </ul>
-            } @else if (loaded()) {
+            } @else if (loaded() && incomingTransfers().length === 0) {
               <mw-empty-state icon="inventory_2" title="No hay cajas todavía" description="Crea la primera para empezar a guardar artículos.">
                 <button type="button" mwButton="primary" (click)="createBox()">Nueva caja</button>
               </mw-empty-state>
@@ -140,6 +173,16 @@ function plural(count: number, one: string, many: string): string {
       .bx__header .mat-icon { width: 18px; height: 18px; font-size: 18px; }
       .bx__title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-2xl); line-height: var(--mw-line-height-tight); }
       .bx__summary { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .bx__incoming { display: grid; gap: var(--mw-space-2); padding: var(--mw-space-4); border: 1px solid var(--mw-color-accent); border-radius: var(--mw-radius-lg); background: var(--mw-color-accent-tint); }
+      .bx__incoming h2 { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-md); }
+      .bx__incoming-card { display: flex; align-items: flex-start; gap: var(--mw-space-3); min-width: 0; padding: var(--mw-space-3); border-radius: var(--mw-radius-md); background: var(--mw-color-surface); }
+      .bx__incoming-card > .mat-icon { color: var(--mw-color-accent-strong); }
+      .bx__transfer-link { color: inherit; text-decoration: none; }
+      .bx__transfer-link:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: 2px; }
+      .bx__incoming-copy { display: grid; gap: var(--mw-space-2); min-width: 0; flex: 1; overflow-wrap: anywhere; }
+      .bx__incoming-copy strong { color: var(--mw-color-ink); }
+      .bx__incoming-copy span { color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
+      .bx__incoming-copy progress { width: 100%; accent-color: var(--mw-color-accent); }
       .bx__tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--mw-space-3); margin: 0; padding: 0; list-style: none; }
       .bx__tile {
         display: flex; align-items: center; gap: var(--mw-space-3); min-height: 64px; padding: var(--mw-space-3) var(--mw-space-4);
@@ -167,6 +210,8 @@ function plural(count: number, one: string, many: string): string {
 })
 export class BoxesExplorerComponent {
   private readonly boxService = inject(BoxService);
+  private readonly transferService = inject(BoxTransferService);
+  private readonly syncService = inject(SyncService);
   private readonly warehouseService = inject(WarehouseService);
   private readonly notificationService = inject(NotificationService);
   private readonly reorganizationService = inject(ReorganizationService);
@@ -180,12 +225,29 @@ export class BoxesExplorerComponent {
   });
   readonly isAdministrator = this.warehouseService.isSelectedWarehouseAdministrator;
   readonly activePlan = signal<ReorganizationPlan | null>(null);
+  readonly transfers = signal<BoxTransferProgress[]>([]);
   readonly forest = signal<BoxForest>(EMPTY_FOREST);
   readonly loaded = signal(false);
   readonly errorMessage = signal('');
   readonly wide = signal(false);
   readonly expanded = signal<ReadonlySet<string>>(new Set());
   private expansionSeeded = false;
+  private readonly completedTransferIds = new Set<string>();
+
+  readonly incomingTransfers = computed(() => {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    return this.transfers().filter((transfer) =>
+      transfer.destination_warehouse_id === warehouseId &&
+      ['queued', 'preparing', 'committing'].includes(transfer.status),
+    );
+  });
+  readonly outgoingTransfers = computed(() => {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    return this.transfers().filter((transfer) =>
+      transfer.origin_warehouse_id === warehouseId &&
+      ['queued', 'preparing', 'committing'].includes(transfer.status),
+    );
+  });
 
   readonly summary = computed(() => {
     const forest = this.forest();
@@ -204,6 +266,38 @@ export class BoxesExplorerComponent {
       return;
     }
     this.loadTree();
+    this.syncService.synced$
+      .pipe(
+        filter((warehouseId) => warehouseId === this.warehouseService.getSelectedWarehouseId()),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.loadTree(true));
+    timer(0, 2000)
+      .pipe(
+        switchMap(() => {
+          const warehouseId = this.warehouseService.getSelectedWarehouseId();
+          return warehouseId ? this.transferService.list(warehouseId).pipe(catchError(() => EMPTY)) : EMPTY;
+        }),
+        takeUntilDestroyed(),
+      )
+      .subscribe((transfers) => {
+        this.transfers.set(transfers);
+        for (const transfer of transfers) {
+          if (transfer.status !== 'completed' || this.completedTransferIds.has(transfer.id)) continue;
+          this.completedTransferIds.add(transfer.id);
+          const warehouseId = this.warehouseService.getSelectedWarehouseId();
+          const currentNode = this.boxId() ? this.forest().byId.get(this.boxId()!) : undefined;
+          const viewingTransferredSubtree = currentNode?.path_ids.includes(transfer.root_box_id) ?? false;
+          if (transfer.origin_warehouse_id === warehouseId) {
+            this.notificationService.success(`El traslado de «${transfer.root_box_name}» se completó.`);
+            if (viewingTransferredSubtree) void this.router.navigateByUrl('/app/boxes');
+            this.loadTree();
+          } else if (transfer.destination_warehouse_id === warehouseId) {
+            this.notificationService.success(`«${transfer.root_box_name}» ya está disponible en este almacén.`);
+            this.loadTree();
+          }
+        }
+      });
     effect(() => {
       const warehouseId = this.warehouseService.getSelectedWarehouseId();
       if (!warehouseId || !this.isAdministrator()) {
@@ -263,6 +357,12 @@ export class BoxesExplorerComponent {
     return plural(count, 'subcaja', 'subcajas');
   }
 
+  progressPercent(transfer: BoxTransferProgress): number {
+    const total = transfer.total_boxes + transfer.total_items + transfer.total_photos;
+    const prepared = transfer.prepared_boxes + transfer.prepared_items + transfer.prepared_photos;
+    return total ? Math.min(100, Math.round((prepared / total) * 100)) : 0;
+  }
+
   toggle(boxId: string): void {
     this.expanded.update((current) => {
       const next = new Set(current);
@@ -272,7 +372,7 @@ export class BoxesExplorerComponent {
     });
   }
 
-  loadTree(): void {
+  loadTree(redirectMissingSelectedBox = false): void {
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) {
       this.errorMessage.set('Selecciona un warehouse.');
@@ -284,6 +384,10 @@ export class BoxesExplorerComponent {
         this.forest.set(forest);
         this.loaded.set(true);
         this.errorMessage.set('');
+        const selectedBoxId = this.boxId();
+        if (redirectMissingSelectedBox && selectedBoxId && !forest.byId.has(selectedBoxId)) {
+          void this.router.navigateByUrl('/app/boxes');
+        }
         const expandable = new Set(forest.nodes.filter((node) => node.children.length > 0).map((node) => node.box.id));
         if (!this.expansionSeeded) {
           this.expansionSeeded = true;

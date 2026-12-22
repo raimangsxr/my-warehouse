@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
     auth,
+    box_transfers,
     boxes,
     intake,
     items,
@@ -16,6 +17,7 @@ from app.api.v1.endpoints import (
     transfer,
     warehouses,
 )
+from app.api.v1.endpoints.box_transfers import progress_router as box_transfer_progress_router
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
@@ -23,6 +25,8 @@ api_router.include_router(warehouses.router)
 api_router.include_router(warehouses.invites_router)
 api_router.include_router(boxes.router)
 api_router.include_router(boxes.qr_router)
+api_router.include_router(box_transfers.router)
+api_router.include_router(box_transfer_progress_router)
 api_router.include_router(reorganization.router)
 api_router.include_router(reports.router)
 api_router.include_router(items.router)

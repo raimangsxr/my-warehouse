@@ -39,6 +39,7 @@ from app.schemas.intake import (
     IntakeDraftUpdateRequest,
 )
 from app.services.activity import record_activity
+from app.services.box_transfer_guard import assert_transfer_write_allowed, lock_warehouse_for_write
 from app.services.intake_processing import (
     refresh_batch_rollup,
     resolve_batch_status_counts,
@@ -456,6 +457,7 @@ def create_batch(
         payload.target_box_id,
         payload.name,
     )
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[payload.target_box_id])
     _get_intake_target_box(db, warehouse_id, payload.target_box_id)
 
     batch = IntakeBatch(
@@ -492,6 +494,7 @@ def get_batch(
     db: Session = Depends(get_db),
 ) -> IntakeBatchDetailResponse:
     batch = _get_batch(db, warehouse_id, batch_id)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
     drafts = db.scalars(
         select(IntakeDraft)
         .options(selectinload(IntakeDraft.medication_boxes))
@@ -541,6 +544,7 @@ def upload_batch_photos(
         len(files) if files else 0,
     )
     batch = _get_batch(db, warehouse_id, batch_id)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
 
     if not files:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No files provided")
@@ -626,6 +630,7 @@ def start_batch_processing(
     batch = _get_batch(db, warehouse_id, batch_id)
     if batch.status == IntakeBatchStatus.committed.value:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Batch already committed")
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
 
     draft_ids_to_process: list[str] | None = None
     max_parallel_workers = resolve_intake_parallelism_for_warehouse(db, warehouse_id)
@@ -727,6 +732,7 @@ def update_draft(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> IntakeDraftResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     logger.debug(
         "Update intake draft requested warehouse_id=%s draft_id=%s fields=%s",
         warehouse_id,
@@ -735,6 +741,12 @@ def update_draft(
     )
     draft = _get_draft(db, warehouse_id, draft_id, for_update=True)
     batch = _get_batch(db, warehouse_id, draft.batch_id)
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        box_ids=[batch.target_box_id],
+        item_ids=[draft.created_item_id] if draft.created_item_id else (),
+    )
     target_kind = batch.target_box.kind
     changed_fields = payload.model_fields_set
 
@@ -879,10 +891,11 @@ def reprocess_draft(
         payload.mode.value,
     )
     draft = _get_draft(db, warehouse_id, draft_id)
+    batch = _get_batch(db, warehouse_id, draft.batch_id)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
     if draft.status == IntakeDraftStatus.committed.value:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Draft already committed")
 
-    batch = _get_batch(db, warehouse_id, draft.batch_id)
     if batch.status == IntakeBatchStatus.committed.value:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Batch already committed")
     if batch.status == IntakeBatchStatus.processing.value:
@@ -955,6 +968,7 @@ def delete_draft(
     logger.debug("Delete intake draft requested warehouse_id=%s draft_id=%s", warehouse_id, draft_id)
     draft = _get_draft(db, warehouse_id, draft_id)
     batch = _get_batch(db, warehouse_id, draft.batch_id)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
     if batch.status == IntakeBatchStatus.processing.value or draft.status == IntakeDraftStatus.processing.value:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete draft while batch is processing")
     draft_photo_url = draft.photo_url
@@ -988,6 +1002,7 @@ def commit_batch(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> IntakeBatchCommitResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     logger.info(
         "Commit intake batch requested warehouse_id=%s batch_id=%s user_id=%s include_review=%s",
         warehouse_id,
@@ -996,6 +1011,7 @@ def commit_batch(
         payload.include_review,
     )
     batch = _get_batch(db, warehouse_id, batch_id, for_update=True)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
     _get_intake_target_box(db, warehouse_id, batch.target_box_id, for_update=True)
 
     candidates = db.scalars(
@@ -1178,6 +1194,7 @@ def delete_batch(
 ) -> MessageResponse:
     logger.debug("Delete intake batch requested warehouse_id=%s batch_id=%s", warehouse_id, batch_id)
     batch = _get_batch(db, warehouse_id, batch_id)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
     if batch.status == IntakeBatchStatus.processing.value:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete batch while processing")
 

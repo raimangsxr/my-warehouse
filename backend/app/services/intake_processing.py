@@ -17,6 +17,7 @@ from app.models.intake_batch import IntakeBatch
 from app.models.intake_draft import IntakeDraft
 from app.models.llm_setting import LLMSetting
 from app.schemas.intake import IntakeBatchStatus, IntakeDraftStatus
+from app.services.box_transfer_guard import assert_transfer_write_allowed
 from app.services.llm_enrichment import generate_item_draft_from_photo
 from app.services.secret_store import decrypt_secret
 
@@ -63,6 +64,7 @@ def refresh_batch_rollup(db: Session, batch: IntakeBatch) -> dict[str, int]:
     if processing_count > 0:
         batch.status = IntakeBatchStatus.processing.value
         batch.finished_at = None
+        db.commit()
     elif total > 0 and committed_count == total:
         batch.status = IntakeBatchStatus.committed.value
         batch.finished_at = utcnow()
@@ -107,12 +109,17 @@ def process_intake_batch(
     )
     db = SessionLocal()
     try:
+        # Serialize intake state changes with transfer confirmation. A processing
+        # draft becomes a review blocker until inference writes its final result.
+        assert_transfer_write_allowed(db, warehouse_id=warehouse_id)
         batch = db.scalar(
             select(IntakeBatch).where(IntakeBatch.id == batch_id, IntakeBatch.warehouse_id == warehouse_id)
         )
         if batch is None:
             logger.error("Intake worker aborted: batch not found warehouse_id=%s batch_id=%s", warehouse_id, batch_id)
             return 0
+
+        assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
 
         query = (
             select(IntakeDraft)
@@ -145,7 +152,6 @@ def process_intake_batch(
             batch.started_at = utcnow()
         batch.status = IntakeBatchStatus.processing.value
         batch.finished_at = None
-        db.commit()
 
         llm_setting = db.scalar(select(LLMSetting).where(LLMSetting.warehouse_id == warehouse_id))
         api_key: str | None = None
@@ -217,6 +223,7 @@ def process_intake_batch(
                         "error": f"Error inesperado de procesamiento: {str(exc)[:220]}"
                     }
 
+        assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[batch.target_box_id])
         processed_drafts = db.scalars(
             select(IntakeDraft).where(
                 IntakeDraft.id.in_(list(results.keys())),

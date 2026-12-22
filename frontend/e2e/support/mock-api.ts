@@ -20,6 +20,7 @@ import type {
 import type { Item, ItemPhotoDraft, TagCloudEntry, UploadedPhoto } from '../../src/app/services/item.service';
 import type { MedicationBox } from '../../src/app/services/medication-box.service';
 import type { InventoryReport, InventoryReportBox } from '../../src/app/services/report.service';
+import type { BoxTransferProgress, BoxTransferReview } from '../../src/app/services/box-transfer.service';
 import type {
   ReorganizationConfirmationResult,
   ReorganizationConfirmationStatus,
@@ -175,10 +176,13 @@ export class MockApi {
   ];
 
   readonly medicationBoxes: MedicationBox[] = [];
+  readonly boxTransfers: BoxTransferProgress[] = [];
   readonly reorganizationPlans: ReorganizationPlan[] = [];
   readonly reorganizationConfirmationResults = new Map<string, ReorganizationConfirmationResult>();
   suggestionsAvailable = true;
   private reorganizationSequence = 0;
+  private transferSequence = 0;
+  private transferReviewsToBlock = 0;
 
   /** Adds medication fixtures for journeys without changing existing inventory counts. */
   /** Inventory report fixtures: medication, photos (one that fails), notes and an empty box. */
@@ -322,6 +326,61 @@ export class MockApi {
   /** Make the next `times` matching requests answer with an error. */
   fail(method: string, pattern: RegExp, status: number, detail = 'Simulated failure', times = 1): void {
     this.overrides.push({ method, pattern, status, body: { detail }, times });
+  }
+
+  seedFailedBoxTransfer(
+    rootBoxId = 'box-herramientas',
+    originWarehouseId = CASA,
+    destinationWarehouseId = TRASTERO,
+  ): BoxTransferProgress {
+    const root = this.findBox(originWarehouseId, rootBoxId);
+    const transfer: BoxTransferProgress = {
+      id: `transfer-${++this.transferSequence}`,
+      origin_warehouse_id: originWarehouseId,
+      destination_warehouse_id: destinationWarehouseId,
+      root_box_id: root.id,
+      root_box_name: root.name,
+      status: 'failed',
+      total_boxes: 1,
+      prepared_boxes: 1,
+      total_items: this.items.filter((entry) => entry.warehouse_id === originWarehouseId && entry.box_id === rootBoxId).length,
+      prepared_items: 0,
+      total_photos: 0,
+      prepared_photos: 0,
+      error_message: 'No se pudo copiar una foto. La caja sigue en el almacén de origen.',
+      created_at: new Date(Date.now() + this.transferSequence).toISOString(),
+      started_at: new Date().toISOString(),
+      finished_at: new Date().toISOString(),
+    };
+    this.boxTransfers.push(transfer);
+    return transfer;
+  }
+
+  blockNextTransferReview(): void {
+    this.transferReviewsToBlock = 1;
+  }
+
+  completeBoxTransfer(transferId: string): void {
+    const transfer = this.boxTransfers.find((entry) => entry.id === transferId);
+    if (!transfer || !transfer.destination_warehouse_id) throw new Error(`Unknown transfer: ${transferId}`);
+    const root = this.findBox(transfer.origin_warehouse_id, transfer.root_box_id);
+    const subtree = [root, ...this.descendants(root.id)];
+    const boxIds = new Set(subtree.map((entry) => entry.id));
+    for (const entry of subtree) {
+      entry.warehouse_id = transfer.destination_warehouse_id;
+      if (entry.id === root.id) entry.parent_box_id = null;
+    }
+    for (const entry of this.items) {
+      if (entry.warehouse_id === transfer.origin_warehouse_id && boxIds.has(entry.box_id)) {
+        entry.warehouse_id = transfer.destination_warehouse_id;
+      }
+    }
+    transfer.status = 'completed';
+    transfer.prepared_boxes = transfer.total_boxes;
+    transfer.prepared_items = transfer.total_items;
+    transfer.prepared_photos = transfer.total_photos;
+    transfer.error_message = null;
+    transfer.finished_at = new Date().toISOString();
   }
 
   conflictNextStockSet(itemId: string, currentStock: number): void {
@@ -469,6 +528,9 @@ export class MockApi {
       this.requireAdmin(user.id, body?.warehouse_id);
       const conflict = this.conflicts.find((entry) => entry.id === body?.conflict_id);
       if (!conflict) throw new HttpError(404, 'Conflict not found');
+      if (body?.resolution === 'keep_client' && conflict.reason === 'transferred') {
+        throw new HttpError(409, 'Transferred item changes can only be discarded');
+      }
       if (body?.resolution === 'keep_client' && conflict.entity_type === 'stock') {
         const target = this.findItem(body.warehouse_id, conflict.entity_id);
         target.stock = Number(conflict.client_payload['target_stock'] ?? target.stock);
@@ -522,6 +584,63 @@ export class MockApi {
     if (rest === '/report' && method === 'GET') {
       this.requireAdmin(userId, warehouseId);
       return { body: this.inventoryReport(warehouseId, query, userId) };
+    }
+    if (rest === '/transfers' && method === 'GET') {
+      return {
+        body: this.boxTransfers
+          .filter((transfer) => transfer.origin_warehouse_id === warehouseId || transfer.destination_warehouse_id === warehouseId)
+          .sort((left, right) => right.created_at.localeCompare(left.created_at)),
+      };
+    }
+    if ((match = m(/^\/transfers\/([^/]+)$/))) {
+      const transfer = this.boxTransfers.find((entry) => entry.id === match![1]);
+      if (!transfer || (transfer.origin_warehouse_id !== warehouseId && transfer.destination_warehouse_id !== warehouseId)) {
+        throw new HttpError(404, 'Transfer not found');
+      }
+      if (method === 'GET') return { body: transfer };
+      if (method === 'DELETE') {
+        this.requireAdmin(userId, warehouseId);
+        if (transfer.origin_warehouse_id !== warehouseId) throw new HttpError(404, 'Transfer not found');
+        if (transfer.status !== 'failed') throw new HttpError(409, 'Only failed transfers can be discarded');
+        this.boxTransfers.splice(this.boxTransfers.indexOf(transfer), 1);
+        return { body: { message: 'Transfer discarded' } };
+      }
+    }
+
+    if ((match = m(/^\/boxes\/([^/]+)\/transfer-review$/)) && method === 'POST') {
+      const review = this.reviewBoxTransfer(userId, warehouseId, match[1], body);
+      if (this.transferReviewsToBlock > 0) {
+        this.transferReviewsToBlock -= 1;
+        review.pending_offline_command_count = 1;
+        review.blockers = [{ code: 'pending_offline_commands', message: 'Sincroniza los comandos pendientes antes de trasladar.' }];
+        review.blocked = true;
+      }
+      return { body: review };
+    }
+    if ((match = m(/^\/boxes\/([^/]+)\/transfer$/)) && method === 'POST') {
+      this.requireAdmin(userId, warehouseId);
+      const review = this.reviewBoxTransfer(userId, warehouseId, match[1], body);
+      if (review.blocked || review.fingerprint !== body?.fingerprint) throw new HttpError(409, 'The transfer review is stale');
+      const transfer: BoxTransferProgress = {
+        id: `transfer-${++this.transferSequence}`,
+        origin_warehouse_id: warehouseId,
+        destination_warehouse_id: review.destination_warehouse_id,
+        root_box_id: match[1],
+        root_box_name: review.root_box_name,
+        status: 'queued',
+        total_boxes: review.box_count,
+        prepared_boxes: 0,
+        total_items: review.item_count,
+        prepared_items: 0,
+        total_photos: review.photo_count,
+        prepared_photos: 0,
+        error_message: null,
+        created_at: new Date(Date.now() + this.transferSequence).toISOString(),
+        started_at: null,
+        finished_at: null,
+      };
+      this.boxTransfers.push(transfer);
+      return { status: 202, body: transfer };
     }
     if (rest === '/invites' && method === 'POST') {
       this.requireAdmin(userId, warehouseId);
@@ -860,6 +979,48 @@ export class MockApi {
     }
     void role;
     return undefined;
+  }
+
+  private reviewBoxTransfer(userId: string, originWarehouseId: string, rootBoxId: string, body: any): BoxTransferReview {
+    this.requireAdmin(userId, originWarehouseId);
+    const destinationWarehouseId = String(body?.destination_warehouse_id ?? '');
+    if (!destinationWarehouseId || destinationWarehouseId === originWarehouseId) throw new HttpError(400, 'Invalid destination warehouse');
+    this.requireAdmin(userId, destinationWarehouseId);
+    const root = this.findBox(originWarehouseId, rootBoxId);
+    const subtree = [root, ...this.descendants(root.id)];
+    const boxIds = new Set(subtree.map((entry) => entry.id));
+    const items = this.items.filter((entry) => entry.warehouse_id === originWarehouseId && boxIds.has(entry.box_id));
+    const batches = this.batches.filter((entry) => entry.warehouse_id === originWarehouseId && boxIds.has(entry.target_box_id));
+    const batchIds = new Set(batches.map((entry) => entry.id));
+    const pendingCommands = Array.isArray(body?.pending_commands) ? body.pending_commands : [];
+    const pendingCount = pendingCommands.length;
+    const duplicateNames = this.boxes
+      .filter((entry) => entry.warehouse_id === destinationWarehouseId && !entry.deleted_at && !entry.parent_box_id && entry.name === root.name)
+      .map((entry) => entry.name);
+    const blockers = pendingCount
+      ? [{ code: 'pending_offline_commands', message: 'Sincroniza los comandos pendientes antes de trasladar.' }]
+      : [];
+    const photos = items.filter((entry) => entry.photo_url?.startsWith('/media/')).length;
+    const unsavedDraftCount = this.drafts.filter((entry) => batchIds.has(entry.batch_id) && entry.status !== 'committed').length;
+    return {
+      origin_warehouse_id: originWarehouseId,
+      destination_warehouse_id: destinationWarehouseId,
+      destination_warehouse_name: this.warehouses.find((entry) => entry.id === destinationWarehouseId)?.name ?? 'Almacén',
+      root_box_id: root.id,
+      root_box_name: root.name,
+      box_count: subtree.length,
+      item_count: items.length,
+      deleted_item_count: items.filter((entry) => !!entry.deleted_at).length,
+      photo_count: photos,
+      duplicate_top_level_names: duplicateNames,
+      intake_batch_count: batches.length,
+      unsaved_draft_count: unsavedDraftCount,
+      pending_offline_command_count: pendingCount,
+      arrival_parent_box_id: null,
+      fingerprint: 'a'.repeat(64),
+      blockers,
+      blocked: blockers.length > 0,
+    };
   }
 
   private reorganizationRoute(

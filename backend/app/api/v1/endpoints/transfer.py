@@ -26,6 +26,7 @@ from app.schemas.transfer import (
     WarehouseImportResponse,
 )
 from app.services.box_codes import coerce_unique_short_code
+from app.services.box_transfer_guard import assert_warehouse_has_no_active_transfer
 from app.services.sync_log import append_change_log
 
 router = APIRouter(prefix="/warehouses/{warehouse_id}", tags=["transfer"])
@@ -369,6 +370,7 @@ def import_warehouse(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> WarehouseImportResponse:
+    assert_warehouse_has_no_active_transfer(db, warehouse_id)
     warehouse = _get_warehouse(db, warehouse_id)
     box_id_map, item_id_map, medication_box_id_map, _item_kinds, mapped_parent_by_source = _prepare_import(
         db, warehouse_id, payload

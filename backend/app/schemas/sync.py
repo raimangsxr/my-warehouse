@@ -32,6 +32,7 @@ class SyncConflictResponse(BaseModel):
     base_version: int | None
     server_version: int | None
     client_payload: dict
+    reason: str | None = None
     status: str
     created_at: datetime
     resolved_at: datetime | None

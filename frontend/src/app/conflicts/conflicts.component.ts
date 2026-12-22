@@ -101,9 +101,21 @@ const BOX_FIELDS: ReadonlyArray<[string, string]> = [
                 <p class="cf__plain">Este dispositivo quería borrar o restaurar este elemento, pero había cambiado en el servidor.</p>
               }
 
+              @if (view.conflict.reason === 'transferred' || view.conflict.reason === 'transfer_in_progress') {
+                <p class="cf__transfer-reason" role="status">
+                  {{ view.conflict.reason === 'transferred'
+                    ? 'El elemento se trasladó a otro almacén. Puedes descartar este cambio offline; no se aplicará en el origen.'
+                    : 'El cambio coincide con un traslado en curso. El servidor no lo aplicará mientras se resuelve el traslado.' }}
+                </p>
+              }
+
               <div class="cf__actions">
-                <button type="button" mwButton="secondary" [disabled]="loading()" (click)="resolve(view.conflict, 'keep_server')">Mantener servidor</button>
-                <button type="button" mwButton="primary" [disabled]="loading()" (click)="resolve(view.conflict, 'keep_client')">Mantener cliente</button>
+                <button type="button" mwButton="secondary" [disabled]="loading()" (click)="resolve(view.conflict, 'keep_server')">
+                  {{ view.conflict.reason === 'transferred' ? 'Descartar' : 'Mantener servidor' }}
+                </button>
+                @if (view.conflict.reason !== 'transferred') {
+                  <button type="button" mwButton="primary" [disabled]="loading()" (click)="resolve(view.conflict, 'keep_client')">Mantener cliente</button>
+                }
               </div>
 
               <details class="cf__details">
@@ -149,6 +161,7 @@ const BOX_FIELDS: ReadonlyArray<[string, string]> = [
       .cf__diff tbody th { width: 28%; font-weight: var(--mw-font-weight-medium); }
       .cf__client { color: var(--mw-color-ink); font-weight: var(--mw-font-weight-medium); }
       .cf__plain { margin: 0; }
+      .cf__transfer-reason { margin: 0; padding: var(--mw-space-3); border-left: 3px solid var(--mw-color-warning); border-radius: var(--mw-radius-md); background: var(--mw-color-warning-tint); color: var(--mw-color-ink); overflow-wrap: anywhere; }
       .cf__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
       .cf__details summary { cursor: pointer; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
       .cf__details summary:focus-visible { outline: 2px solid var(--mw-color-focus); outline-offset: 2px; }

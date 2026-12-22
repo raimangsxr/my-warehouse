@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 
 import { BoxTreeNode } from '../services/box.service';
+import { BoxTransferProgress } from '../services/box-transfer.service';
 
 /** A tree node with its full path and children, as the explorer shows it. */
 export interface BoxNode extends BoxTreeNode {
@@ -120,6 +121,9 @@ interface TreeRow {
                   @if (query()) {
                     <span class="tree__path">{{ row.node.path_names.slice(0, -1).join(' › ') || 'Sin caja superior' }}</span>
                   }
+                  @if (transferForNode(row.node); as transfer) {
+                    <span class="tree__transfer">{{ transfer.status === 'committing' ? 'Finalizando traslado' : 'Trasladándose · ' + progressPercent(transfer) + '%' }}</span>
+                  }
                 </span>
                 @if (row.node.box.is_inbound) {
                   <span class="tree__inbound">Entrada</span>
@@ -180,6 +184,7 @@ interface TreeRow {
       .tree__name { display: grid; flex: 1; min-width: 0; }
       .tree__name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .tree__path { overflow: hidden; color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-regular); text-overflow: ellipsis; white-space: nowrap; }
+      .tree__transfer { color: var(--mw-color-accent-strong); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-semibold); }
       .tree__inbound {
         flex: none; padding: 1px var(--mw-space-2); border-radius: var(--mw-radius-pill); background: var(--mw-color-warning-tint);
         color: var(--mw-color-warning); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-semibold);
@@ -202,6 +207,7 @@ export class BoxTreeComponent {
   readonly forest = input<BoxForest>(EMPTY_FOREST);
   readonly expandedIds = input<ReadonlySet<string>>(new Set<string>());
   readonly selectedId = input<string | null>(null);
+  readonly transferStatuses = input<BoxTransferProgress[]>([]);
   readonly toggled = output<string>();
 
   readonly filter = signal('');
@@ -213,6 +219,20 @@ export class BoxTreeComponent {
     const items = forest.roots.reduce((sum, root) => sum + root.total_items_recursive, 0);
     return `${boxes} ${boxes === 1 ? 'caja' : 'cajas'} · ${items} ${items === 1 ? 'artículo' : 'artículos'}`;
   });
+
+  transferForNode(node: BoxNode): BoxTransferProgress | null {
+    return this.transferStatuses().find((transfer) =>
+      transfer.origin_warehouse_id === node.box.warehouse_id &&
+      node.path_ids.includes(transfer.root_box_id) &&
+      ['queued', 'preparing', 'committing'].includes(transfer.status),
+    ) ?? null;
+  }
+
+  progressPercent(transfer: BoxTransferProgress): number {
+    const total = transfer.total_boxes + transfer.total_items + transfer.total_photos;
+    const prepared = transfer.prepared_boxes + transfer.prepared_items + transfer.prepared_photos;
+    return total ? Math.min(100, Math.round((prepared / total) * 100)) : 0;
+  }
 
   /** Visible rows: the expanded tree, or the flat list of matches while filtering. */
   readonly rows = computed<TreeRow[]>(() => {

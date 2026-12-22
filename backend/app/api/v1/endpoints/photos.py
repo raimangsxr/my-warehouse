@@ -1,10 +1,15 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from sqlalchemy.orm import Session
 
-from app.api.deps import require_warehouse_membership
+from app.api.deps import get_current_user, require_warehouse_membership
 from app.core.config import settings
+from app.db.session import get_db
+from app.models.private_media_upload import PrivateMediaUpload
+from app.models.user import User
 from app.schemas.photo import PhotoUploadResponse
 
 router = APIRouter(prefix="/photos", tags=["photos"])
@@ -25,6 +30,8 @@ async def upload_photo(
     warehouse_id: str,
     file: UploadFile = File(...),
     _membership=Depends(require_warehouse_membership),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> PhotoUploadResponse:
     content_type = (file.content_type or "").lower()
     ext = _ALLOWED_CONTENT_TYPES.get(content_type)
@@ -51,6 +58,20 @@ async def upload_photo(
 
     relative_url = f"{settings.media_url_path.rstrip('/')}/{warehouse_id}/{filename}"
     photo_url = f"{str(request.base_url).rstrip('/')}{relative_url}"
+    db.add(
+        PrivateMediaUpload(
+            warehouse_id=warehouse_id,
+            relative_path=filename,
+            uploaded_by=current_user.id,
+            expires_at=datetime.now(UTC) + timedelta(hours=24),
+        )
+    )
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        target.unlink(missing_ok=True)
+        raise
     return PhotoUploadResponse(
         photo_url=photo_url,
         content_type=content_type,

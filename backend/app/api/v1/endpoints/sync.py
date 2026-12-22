@@ -18,7 +18,7 @@ from app.models.change_log import ChangeLog
 from app.models.item import Item
 from app.models.item_favorite import ItemFavorite
 from app.models.item_tombstone import ItemTombstone
-from app.models.membership import WAREHOUSE_ROLE_ADMINISTRATOR
+from app.models.membership import WAREHOUSE_ROLE_ADMINISTRATOR, Membership
 from app.models.processed_command import ProcessedCommand
 from app.models.stock_movement import StockMovement
 from app.models.stock_set_command import StockSetCommand
@@ -37,6 +37,8 @@ from app.schemas.sync import (
 )
 from app.services.activity import record_activity
 from app.services.box_codes import coerce_unique_short_code
+from app.services.box_transfer_guard import lock_warehouse_for_write, transfer_blocker_for_entities
+from app.services.item_media import consume_pending_private_media
 from app.services.item_tombstones import lock_item_tombstone_key
 from app.services.stock import ensure_initial_stock_movement
 from app.services.sync_log import append_change_log, wait_for_committed_change_log
@@ -145,6 +147,7 @@ def _serialize_conflict(conflict: SyncConflict) -> SyncConflictResponse:
         base_version=conflict.base_version,
         server_version=conflict.server_version,
         client_payload=conflict.client_payload_json or {},
+        reason=conflict.reason,
         status=conflict.status,
         created_at=conflict.created_at,
         resolved_at=conflict.resolved_at,
@@ -175,6 +178,7 @@ def _create_or_get_conflict(
     server_version: int | None,
     client_payload: dict,
     created_by: str,
+    reason: str | None = None,
 ) -> SyncConflict:
     existing = db.scalar(select(SyncConflict).where(SyncConflict.command_id == command_id))
     if existing is not None:
@@ -195,6 +199,7 @@ def _create_or_get_conflict(
         base_version=base_version,
         server_version=server_version,
         client_payload_json=client_payload,
+        reason=reason,
         status="open",
         created_by=created_by,
     )
@@ -209,6 +214,29 @@ def _create_or_get_conflict(
         entity_id,
     )
     return conflict
+
+
+def _transfer_conflict_scope(command_type: str, entity_id: str | None, payload: dict) -> tuple[str, str, list[str], list[str]]:
+    normalized_type = command_type.strip().lower()
+    normalized_entity_id = entity_id or payload.get("id")
+    if normalized_type.startswith("box."):
+        box_ids: list[str] = []
+        if isinstance(normalized_entity_id, str):
+            box_ids.append(normalized_entity_id)
+        for key in ("parent_box_id", "new_parent_box_id"):
+            value = payload.get(key)
+            if isinstance(value, str):
+                box_ids.append(value)
+        return "box", str(normalized_entity_id or (box_ids[0] if box_ids else "")), box_ids, []
+
+    item_id = _sync_item_id(normalized_type, entity_id, payload)
+    box_ids = []
+    if normalized_type == "item.create" or normalized_type == "item.update":
+        target_box_id = payload.get("box_id")
+        if isinstance(target_box_id, str):
+            box_ids.append(target_box_id)
+    entity_type = "stock" if normalized_type.startswith("stock.") else "item"
+    return entity_type, str(item_id or (box_ids[0] if box_ids else "")), box_ids, [item_id] if item_id else []
 
 
 def _check_version_conflict(
@@ -441,6 +469,7 @@ def _apply_sync_command(
             )
             db.add(item)
             db.flush()
+            consume_pending_private_media(db, warehouse_id=warehouse_id, photo_url=item.photo_url)
         else:
             item = existing
         initial_stock_command_id, created_initial_stock = ensure_initial_stock_movement(
@@ -511,6 +540,7 @@ def _apply_sync_command(
                 item.highlight_note = _validated_highlight_note(payload["highlight_note"])
             if "photo_url" in payload:
                 item.photo_url = payload["photo_url"]
+                consume_pending_private_media(db, warehouse_id=warehouse_id, photo_url=item.photo_url)
             if "tags" in payload and payload["tags"] is not None:
                 item.tags = payload["tags"]
             if "aliases" in payload and payload["aliases"] is not None:
@@ -748,7 +778,8 @@ def push_commands(
     rejected_command_ids: list[str] = []
     conflicts: list[SyncConflictResponse] = []
 
-    # Authorize the whole batch before applying any command, including duplicates.
+    # Check membership before taking the item tombstone locks; those locks must precede
+    # warehouse write locks so a purge and a stale sync replay keep one lock order.
     membership = require_warehouse_membership(payload.warehouse_id, current_user=current_user, db=db)
     if membership.role != WAREHOUSE_ROLE_ADMINISTRATOR:
         allowed_types = {"stock.adjust", "stock.set", "item.favorite", "item.unfavorite"}
@@ -779,6 +810,24 @@ def push_commands(
     for item_id in item_ids:
         lock_item_tombstone_key(db, payload.warehouse_id, item_id)
 
+    # Revalidate membership under the same warehouse lock used by transfer confirmation.
+    lock_warehouse_for_write(db, payload.warehouse_id)
+    membership = db.scalar(
+        select(Membership)
+        .where(
+            Membership.warehouse_id == payload.warehouse_id,
+            Membership.user_id == current_user.id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No access to warehouse")
+    if membership.role != WAREHOUSE_ROLE_ADMINISTRATOR:
+        allowed_types = {"stock.adjust", "stock.set", "item.favorite", "item.unfavorite"}
+        if any(command.type.strip().lower() not in allowed_types for command in payload.commands):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Command type requires administrator role")
+
     seen_in_request: set[str] = set()
     for command in payload.commands:
         if command.command_id in seen_in_request:
@@ -791,6 +840,35 @@ def push_commands(
         if processed is not None:
             skipped_command_ids.append(command.command_id)
             logger.debug("Sync push skipped already processed command_id=%s", command.command_id)
+            continue
+
+        transfer_entity_type, transfer_entity_id, transfer_box_ids, transfer_item_ids = _transfer_conflict_scope(
+            command.type,
+            command.entity_id,
+            command.payload,
+        )
+        transfer_blocker = transfer_blocker_for_entities(
+            db,
+            warehouse_id=payload.warehouse_id,
+            box_ids=transfer_box_ids,
+            item_ids=transfer_item_ids,
+            include_box_descendants=command.type.strip().lower() in {"box.delete", "box.restore"},
+        )
+        if transfer_blocker is not None:
+            reason = "transferred" if transfer_blocker[0] == "transferred" else "transfer_in_progress"
+            conflict = _create_or_get_conflict(
+                db,
+                warehouse_id=payload.warehouse_id,
+                command_id=command.command_id,
+                entity_type=transfer_entity_type,
+                entity_id=transfer_entity_id,
+                base_version=command.base_version,
+                server_version=None,
+                client_payload=command.payload,
+                created_by=current_user.id,
+                reason=reason,
+            )
+            conflicts.append(_serialize_conflict(conflict))
             continue
 
         item_id = _sync_item_id(command.type, command.entity_id, command.payload)
@@ -977,6 +1055,32 @@ def resolve_conflict(
         logger.debug("Sync resolve skipped: conflict already resolved conflict_id=%s", conflict.id)
         return SyncResolveResponse(message="Conflict already resolved", conflict=_serialize_conflict(conflict))
 
+    source_payload = payload.payload or conflict.client_payload_json or {}
+    if payload.resolution == SyncConflictResolution.keep_client:
+        lock_warehouse_for_write(db, payload.warehouse_id)
+        referenced_box_ids = [
+            value
+            for key in ("box_id", "parent_box_id", "new_parent_box_id")
+            if isinstance((value := source_payload.get(key)), str)
+        ]
+        is_box_conflict = conflict.entity_type == "box"
+        is_item_conflict = conflict.entity_type in {"item", "stock"}
+        transfer_box_ids = [conflict.entity_id] if is_box_conflict else []
+        transfer_item_ids = [conflict.entity_id] if is_item_conflict else []
+        transfer_box_ids.extend(referenced_box_ids)
+        blocker = transfer_blocker_for_entities(
+            db,
+            warehouse_id=payload.warehouse_id,
+            box_ids=transfer_box_ids,
+            item_ids=transfer_item_ids,
+            include_box_descendants=is_box_conflict,
+        )
+        if conflict.reason == "transferred" or blocker is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="El elemento se trasladó a otro almacén; el conflicto debe descartarse sin aplicar el cambio offline.",
+            )
+
     if payload.resolution == SyncConflictResolution.keep_server:
         conflict.status = "resolved"
         conflict.resolved_at = utcnow()
@@ -985,10 +1089,6 @@ def resolve_conflict(
         db.refresh(conflict)
         logger.info("Sync conflict resolved with server state conflict_id=%s", conflict.id)
         return SyncResolveResponse(message="Conflict resolved with server state", conflict=_serialize_conflict(conflict))
-
-    source_payload = payload.payload or {}
-    if payload.resolution == SyncConflictResolution.keep_client and not source_payload:
-        source_payload = conflict.client_payload_json or {}
 
     if conflict.entity_type == "box":
         box = _get_box(db, payload.warehouse_id, conflict.entity_id, include_deleted=True)

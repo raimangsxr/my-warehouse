@@ -1,5 +1,6 @@
 from app.models.activity_event import ActivityEvent
 from app.models.box import Box
+from app.models.box_transfer import BoxTransfer, TransferredEntityMarker
 from app.models.change_log import ChangeLog
 from app.models.intake_batch import IntakeBatch
 from app.models.intake_draft import IntakeDraft, IntakeDraftMedicationBox
@@ -12,6 +13,7 @@ from app.models.medication_expiry_delivery import MedicationExpiryDelivery
 from app.models.medication_expiry_setting import MedicationExpirySetting
 from app.models.membership import Membership
 from app.models.password_reset_token import PasswordResetToken
+from app.models.private_media_upload import PrivateMediaUpload
 from app.models.processed_command import ProcessedCommand
 from app.models.refresh_token import RefreshToken
 from app.models.reorganization import ReorganizationPlan, ReorganizationStep
@@ -26,6 +28,7 @@ from app.models.warehouse_invite import WarehouseInvite
 __all__ = [
     "ActivityEvent",
     "Box",
+    "BoxTransfer",
     "ChangeLog",
     "IntakeBatch",
     "IntakeDraft",
@@ -39,6 +42,7 @@ __all__ = [
     "MedicationExpirySetting",
     "Membership",
     "PasswordResetToken",
+    "PrivateMediaUpload",
     "ProcessedCommand",
     "RefreshToken",
     "ReorganizationPlan",
@@ -47,6 +51,7 @@ __all__ = [
     "StockMovement",
     "StockSetCommand",
     "SyncConflict",
+    "TransferredEntityMarker",
     "User",
     "Warehouse",
     "WarehouseInvite",

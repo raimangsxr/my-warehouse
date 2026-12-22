@@ -16,6 +16,7 @@ class SyncConflict(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     base_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     server_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     client_payload_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)
     created_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -20,6 +20,7 @@ from app.schemas.medication_box import (
     MedicationBoxUpdateRequest,
 )
 from app.services.activity import record_activity
+from app.services.box_transfer_guard import assert_transfer_write_allowed
 from app.services.medication_box_operations import create_medication_box_records
 from app.services.sync_log import append_change_log
 
@@ -171,6 +172,7 @@ def add_medication_box(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MedicationBoxActionResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item, _box = _get_item(db, warehouse_id, item_id, for_update=True)
 
     existing_box = db.scalar(
@@ -241,6 +243,7 @@ def update_medication_box(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MedicationBoxActionResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item, _box = _get_item(db, warehouse_id, item_id, for_update=True)
     medication_box = db.scalar(
         select(MedicationBox)
@@ -294,6 +297,7 @@ def remove_medication_box(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MedicationBoxActionResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item, _box = _get_item(db, warehouse_id, item_id, for_update=True)
     note = f"medication-box:remove:{medication_box_id}"
     movement = _movement(db, item_id, payload.command_id)
