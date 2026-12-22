@@ -17,7 +17,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
-import { EMPTY, Subject, of, timer } from 'rxjs';
+import { EMPTY, Subject, firstValueFrom, of, timer } from 'rxjs';
 import { catchError, switchMap, tap } from 'rxjs/operators';
 
 import { BoxOption, BoxPickerService } from '../inventory/box-picker';
@@ -30,6 +30,8 @@ import { BoxLabelPrintService } from '../services/box-label-print.service';
 import { ItemActionsService } from '../services/item-actions.service';
 import { MedicationBoxActionsService } from '../services/medication-box-actions.service';
 import { ItemService } from '../services/item.service';
+import { BoxTransferProgress, BoxTransferService } from '../services/box-transfer.service';
+import { BoxTransferDialogService } from './box-transfer-dialog';
 import { NotificationService } from '../services/notification.service';
 import { isConnectivityFailure } from '../services/offline-error';
 import { SettingsService } from '../services/settings.service';
@@ -139,6 +141,34 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
           </div>
         </header>
 
+        @if (transferForBox(); as transfer) {
+          @if (isActiveTransfer(transfer)) {
+            <section class="bd__transfer" role="status" aria-live="polite">
+              <mat-icon aria-hidden="true">sync</mat-icon>
+              <div class="bd__transfer-copy">
+                <strong>{{ transfer.status === 'committing' ? 'Finalizando traslado' : 'Trasladándose a otro almacén · ' + transferPercent(transfer) + '%' }}</strong>
+                <span>La caja está en solo lectura hasta que termine el traslado.</span>
+                <progress [value]="transferPercent(transfer)" max="100" aria-label="Progreso del traslado"></progress>
+              </div>
+            </section>
+          } @else if (transfer.status === 'failed' && isOriginTransfer(transfer)) {
+            <section class="bd__transfer bd__transfer--failed" aria-labelledby="transfer-failed-title">
+              <mat-icon aria-hidden="true">error_outline</mat-icon>
+              <div class="bd__transfer-copy">
+                <strong id="transfer-failed-title">El traslado no se completó</strong>
+                <span>{{ transfer.error_message || 'La caja permanece en este almacén.' }}</span>
+                @if (isAdministrator()) {
+                  <div class="bd__transfer-actions">
+                    <button type="button" mwButton="primary" [disabled]="busy()" (click)="retryTransfer(transfer)">Reintentar</button>
+                    <button type="button" mwButton="secondary" [disabled]="busy()" (click)="discardTransfer(transfer)">Descartar</button>
+                  </div>
+                }
+              </div>
+            </section>
+          }
+        }
+
+        @if (!transferActive()) {
         <div class="bd__actions" role="group" aria-label="Acciones de la caja">
           <a mwButton="primary" [routerLink]="['/app/items/new']" [queryParams]="{ boxId: box.id }">
             <mat-icon aria-hidden="true">add</mat-icon>Añadir artículo
@@ -157,6 +187,11 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
             <mat-icon aria-hidden="true">qr_code_2</mat-icon>Imprimir etiqueta QR
           </button>
           @if (isAdministrator()) {
+            @if (transferDestinations().length && !box.is_inbound) {
+              <button type="button" mwButton="secondary" [disabled]="busy()" (click)="startTransfer(box)">
+                <mat-icon aria-hidden="true">move_to_inbox</mat-icon>Mover a otro almacén
+              </button>
+            }
             <a mwButton="secondary" [routerLink]="['/app/reports']" [queryParams]="{ boxId: box.id, returnTo: '/app/boxes/' + box.id }">
               <mat-icon aria-hidden="true">summarize</mat-icon>Generar informe
             </a>
@@ -177,6 +212,7 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
             <mat-icon aria-hidden="true">delete</mat-icon>Papelera
           </button>
         </div>
+        }
 
         @if (children().length) {
           <section class="bd__section" aria-labelledby="box-children-title">
@@ -184,6 +220,15 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
             <ul class="bd__tiles">
               @for (child of children(); track child.box.id) {
                 <li>
+                  @if (transferActive()) {
+                    <span class="bd__tile bd__tile--disabled" aria-disabled="true">
+                      <mat-icon aria-hidden="true">inventory_2</mat-icon>
+                      <span class="bd__tile-copy">
+                        <span class="bd__tile-name">{{ child.box.name }}</span>
+                        <span class="bd__tile-meta">En traslado</span>
+                      </span>
+                    </span>
+                  } @else {
                   <a class="bd__tile" [routerLink]="['/app/boxes', child.box.id]">
                     <mat-icon aria-hidden="true">inventory_2</mat-icon>
                     <span class="bd__tile-copy">
@@ -192,6 +237,7 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
                     </span>
                     <mat-icon class="bd__tile-chevron" aria-hidden="true">chevron_right</mat-icon>
                   </a>
+                  }
                 </li>
               }
             </ul>
@@ -231,7 +277,13 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
             }
           </div>
 
-          @if (items().length === 0) {
+          @if (transferActive()) {
+            <ul class="bd__readonly-items" aria-label="Artículos en traslado">
+              @for (item of items(); track item.id) {
+                <li><strong>{{ item.name }}</strong><span>{{ whereOf(item) }} · Stock: {{ item.stock }}</span></li>
+              }
+            </ul>
+          } @else if (items().length === 0) {
             @if (itemsLoaded()) {
               <mw-empty-state
                 icon="inventory_2"
@@ -349,6 +401,15 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
       .bd__token { margin: 0; color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); overflow-wrap: anywhere; }
       .bd__actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
       .bd__actions .mat-icon { width: 18px; height: 18px; font-size: 18px; }
+      .bd__transfer { display: flex; align-items: flex-start; gap: var(--mw-space-3); padding: var(--mw-space-4); border: 1px solid var(--mw-color-accent); border-radius: var(--mw-radius-lg); background: var(--mw-color-accent-tint); }
+      .bd__transfer > .mat-icon { flex: none; color: var(--mw-color-accent-strong); }
+      .bd__transfer--failed { border-color: var(--mw-color-danger); background: var(--mw-color-danger-tint); }
+      .bd__transfer--failed > .mat-icon { color: var(--mw-color-danger); }
+      .bd__transfer-copy { display: grid; gap: var(--mw-space-2); min-width: 0; flex: 1; overflow-wrap: anywhere; }
+      .bd__transfer-copy strong { color: var(--mw-color-ink); }
+      .bd__transfer-copy span { color: var(--mw-color-muted); line-height: 1.45; }
+      .bd__transfer-copy progress { width: 100%; accent-color: var(--mw-color-accent); }
+      .bd__transfer-actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
 
       .bd__section { display: grid; gap: var(--mw-space-3); min-width: 0; }
       .bd__section-title { margin: 0; color: var(--mw-color-ink); font-size: var(--mw-font-size-lg); }
@@ -365,6 +426,11 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
       .bd__tile-name { color: var(--mw-color-ink); font-weight: var(--mw-font-weight-medium); overflow-wrap: anywhere; }
       .bd__tile-meta { color: var(--mw-color-subtle); font-size: var(--mw-font-size-xs); }
       .bd__tile-chevron { color: var(--mw-color-subtle); }
+      .bd__tile--disabled { color: var(--mw-color-muted); background: var(--mw-color-surface-muted); }
+      .bd__readonly-items { display: grid; gap: var(--mw-space-2); margin: 0; padding: 0; list-style: none; }
+      .bd__readonly-items li { display: grid; gap: var(--mw-space-1); min-width: 0; padding: var(--mw-space-3); border: 1px solid var(--mw-color-border); border-radius: var(--mw-radius-md); background: var(--mw-color-surface-muted); overflow-wrap: anywhere; }
+      .bd__readonly-items strong { color: var(--mw-color-ink); }
+      .bd__readonly-items span { color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
 
       .bd__items-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--mw-space-3); }
       .bd__count { margin: var(--mw-space-1) 0 0; color: var(--mw-color-muted); font-size: var(--mw-font-size-sm); }
@@ -399,6 +465,8 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
         .bd__actions > :first-child { grid-column: 1 / -1; }
         .bd__actions .mw-btn { justify-content: center; min-width: 0; padding-inline: var(--mw-space-2); white-space: normal; text-align: center; }
         .bd__tiles { grid-template-columns: minmax(0, 1fr); }
+        .bd__transfer-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+        .bd__transfer-actions .mw-btn { justify-content: center; }
       }
     `,
   ],
@@ -406,6 +474,8 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
 export class BoxDetailComponent {
   private readonly boxService = inject(BoxService);
   private readonly itemService = inject(ItemService);
+  private readonly transferService = inject(BoxTransferService);
+  private readonly transferDialog = inject(BoxTransferDialogService);
   private readonly settingsService = inject(SettingsService);
   private readonly labelPrint = inject(BoxLabelPrintService);
   private readonly warehouseService = inject(WarehouseService);
@@ -421,6 +491,7 @@ export class BoxDetailComponent {
 
   readonly boxId = input.required<string>();
   readonly forest = input<BoxForest>(EMPTY_FOREST);
+  readonly transferStatuses = input<BoxTransferProgress[]>([]);
   /** The tree changed (rename, move, trash or item moves): the explorer reloads it. */
   readonly treeChanged = output<void>();
 
@@ -444,6 +515,25 @@ export class BoxDetailComponent {
 
   readonly node = computed(() => this.forest().byId.get(this.boxId()) ?? null);
   readonly children = computed(() => this.node()?.children ?? []);
+  readonly transferForBox = computed(() => {
+    const pathIds = this.node()?.path_ids ?? [this.boxId()];
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    return this.transferStatuses().find((transfer) =>
+      transfer.origin_warehouse_id === warehouseId &&
+      pathIds.includes(transfer.root_box_id) &&
+      ['queued', 'preparing', 'committing', 'failed'].includes(transfer.status),
+    ) ?? null;
+  });
+  readonly transferActive = computed(() => {
+    const transfer = this.transferForBox();
+    return !!transfer && this.isActiveTransfer(transfer);
+  });
+  readonly transferDestinations = computed(() => {
+    const selectedId = this.warehouseService.getSelectedWarehouseId();
+    return this.warehouseService.warehouses().filter((warehouse) =>
+      warehouse.id !== selectedId && warehouse.role === 'administrator',
+    );
+  });
   /** Ancestors of the box, from the tree; empty until it loads. */
   readonly crumbs = computed(() => {
     const node = this.node();
@@ -532,6 +622,66 @@ export class BoxDetailComponent {
     this.labelPrint.printLabel(box);
   }
 
+  isActiveTransfer(transfer: BoxTransferProgress): boolean {
+    return ['queued', 'preparing', 'committing'].includes(transfer.status);
+  }
+
+  isOriginTransfer(transfer: BoxTransferProgress): boolean {
+    return transfer.origin_warehouse_id === this.warehouseService.getSelectedWarehouseId();
+  }
+
+  transferPercent(transfer: BoxTransferProgress): number {
+    const total = transfer.total_boxes + transfer.total_items + transfer.total_photos;
+    const prepared = transfer.prepared_boxes + transfer.prepared_items + transfer.prepared_photos;
+    return total ? Math.min(100, Math.round((prepared / total) * 100)) : 0;
+  }
+
+  async startTransfer(box: Box): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    const destinations = this.transferDestinations();
+    if (!warehouseId || !this.isAdministrator() || !destinations.length || box.is_inbound || this.transferActive()) return;
+    const accepted = await this.transferDialog.open({
+      warehouseId,
+      boxId: box.id,
+      boxName: box.name,
+      destinations,
+    });
+    if (!accepted) return;
+    this.notificationService.info('Traslado iniciado. Puedes volver a esta caja para consultar el progreso.');
+    this.treeChanged.emit();
+  }
+
+  async retryTransfer(transfer: BoxTransferProgress): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId || !this.isAdministrator() || this.busy()) return;
+    const destinations = this.transferDestinations();
+    const accepted = await this.transferDialog.open({
+      warehouseId,
+      boxId: transfer.root_box_id,
+      boxName: transfer.root_box_name,
+      destinations,
+      destinationWarehouseId: destinations.some((warehouse) => warehouse.id === transfer.destination_warehouse_id)
+        ? transfer.destination_warehouse_id
+        : null,
+    });
+    if (accepted) this.notificationService.info('Nuevo traslado en marcha.');
+  }
+
+  async discardTransfer(transfer: BoxTransferProgress): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId || !this.isAdministrator() || this.busy()) return;
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.transferService.discard(warehouseId, transfer.id));
+      this.notificationService.success('Traslado fallido descartado. La caja sigue en este almacén.');
+      this.treeChanged.emit();
+    } catch {
+      this.notificationService.error('No se pudo descartar el traslado.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   startRename(box: Box): void {
     this.renameValue.set(box.name);
     this.renaming.set(true);
@@ -553,6 +703,7 @@ export class BoxDetailComponent {
   }
 
   saveRename(): void {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     const box = this.box();
     const name = this.renameValue().trim();
@@ -578,6 +729,7 @@ export class BoxDetailComponent {
   }
 
   async moveBox(box: Box): Promise<void> {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId || box.is_inbound) return;
     const result = await this.parentDialog.open({ forest: this.forest(), mode: 'move', boxId: box.id, parentId: box.parent_box_id, boxName: box.name });
@@ -600,6 +752,7 @@ export class BoxDetailComponent {
 
   /** Sends the box to the trash; with content it confirms first and trashes it all. */
   async trashBox(box: Box): Promise<void> {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId || box.is_inbound || this.busy()) return;
     const node = this.node();
@@ -629,6 +782,7 @@ export class BoxDetailComponent {
   }
 
   async toggleFavorite(item: BoxItem): Promise<void> {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
     const updated = await this.itemActions.toggleFavorite(warehouseId, item);
@@ -636,6 +790,7 @@ export class BoxDetailComponent {
   }
 
   async adjustStock(item: BoxItem, delta: 1 | -1): Promise<void> {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
     if (item.box_kind === 'medication') {
@@ -647,6 +802,7 @@ export class BoxDetailComponent {
   }
 
   async setStock(item: BoxItem, target: number, expected: number): Promise<void> {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
     const result = await this.itemActions.setStock(warehouseId, item, target, expected);
@@ -654,6 +810,7 @@ export class BoxDetailComponent {
   }
 
   async moveItem(item: BoxItem): Promise<void> {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
     const boxes: BoxOption[] = this.forest().nodes.map((node) => ({
@@ -677,6 +834,7 @@ export class BoxDetailComponent {
   }
 
   async trashItem(item: BoxItem): Promise<void> {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId) return;
     const confirmed = await this.confirmDialog.confirm({
@@ -697,6 +855,7 @@ export class BoxDetailComponent {
   }
 
   reprocessTags(item: BoxItem): void {
+    if (this.transferActive()) return;
     const warehouseId = this.warehouseService.getSelectedWarehouseId();
     if (!warehouseId || this.reprocessingIds().has(item.id)) return;
     this.reprocessingIds.update((ids) => new Set(ids).add(item.id));

@@ -1,5 +1,5 @@
-import { confirmDestructive, expect, expectNoHorizontalOverflow, expectNoNativeDialogs, expectToast, isMobileProject, itemAction, test, touchGesture, visit } from '../support/fixtures';
-import type { Page, TestInfo } from '@playwright/test';
+import { CASA, TRASTERO, confirmDestructive, expect, expectNoHorizontalOverflow, expectNoNativeDialogs, expectToast, isMobileProject, itemAction, openNav, test, touchGesture, visit } from '../support/fixtures';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 
 const actions = (page: Page) => page.getByRole('group', { name: 'Acciones de la caja' });
 const tree = (page: Page) => page.getByRole('list', { name: 'Cajas', exact: true });
@@ -154,6 +154,7 @@ test.describe('Detalle de caja', () => {
     for (const label of ['Añadir artículo', 'Nuevo lote en esta caja', 'Imprimir etiqueta QR', 'Mover', 'Renombrar', 'Papelera']) {
       await expect(actions(page).getByRole(label.startsWith('Añadir') || label.startsWith('Nuevo') ? 'link' : 'button', { name: label })).toBeVisible();
     }
+    await expect(actions(page).getByRole('button', { name: 'Mover a otro almacén' })).toHaveCount(0);
     await expect(page.getByText(/por foto/i)).toHaveCount(0);
     await expectNoHorizontalOverflow(page, testInfo);
     await actions(page).getByRole('link', { name: 'Añadir artículo' }).click();
@@ -257,4 +258,188 @@ test.describe('Detalle de caja', () => {
     await expectToast(page, 'No se pudo cargar la caja');
     await expect(page).toHaveURL(/\/app\/boxes$/);
   });
+});
+
+test('una administradora de ambos almacenes revisa y confirma un traslado visible en origen y destino', async ({ page, api, loginAs }, testInfo) => {
+  api.memberships.find((entry) => entry.warehouse_id === TRASTERO && entry.user_id === 'u-ana')!.role = 'administrator';
+  await loginAs('ana');
+  await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
+
+  const activate = async (control: Locator) => {
+    if (isMobileProject(testInfo)) await control.tap();
+    else await control.click();
+  };
+
+  await activate(page.getByRole('button', { name: 'Mover a otro almacén' }));
+  const dialog = page.getByRole('dialog', { name: 'Mover «Herramientas» a otro almacén' });
+  const destination = dialog.getByRole('combobox', { name: 'Almacén de destino' });
+  await destination.selectOption({ label: 'Trastero' });
+  const review = dialog.getByRole('button', { name: 'Revisar traslado' });
+  await expect(review).toBeVisible();
+  if (isMobileProject(testInfo)) await review.tap();
+  else { await review.focus(); await review.press('Enter'); }
+
+  await expect(dialog.getByRole('heading', { name: 'Revisión del traslado' })).toBeVisible();
+  await expect(dialog.getByText('Destino:').locator('..')).toContainText('Trastero');
+  await expect(dialog.getByText('Cajas', { exact: true }).locator('..')).toContainText('1');
+  await expect(dialog.getByText('Artículos', { exact: true }).locator('..')).toContainText('2');
+  const confirm = dialog.getByRole('button', { name: 'Confirmar traslado' });
+  await expect(confirm).toBeVisible();
+  if (isMobileProject(testInfo)) await confirm.tap();
+  else { await confirm.focus(); await confirm.press('Enter'); }
+  await expect(dialog).toHaveCount(0);
+
+  await expect(page.getByRole('status').filter({ hasText: 'Trasladándose a otro almacén' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mover a otro almacén' })).toHaveCount(0);
+  await expectNoHorizontalOverflow(page, testInfo, 'transfer progress at origin');
+
+  await activate(page.getByRole('navigation', { name: 'Ruta' }).getByRole('link', { name: 'Todas las cajas' }));
+  await expect(page.getByRole('heading', { name: 'Cajas que están saliendo' })).toBeVisible();
+  const outgoing = page.getByRole('link', { name: /Trasladando «Herramientas»/ });
+  await expect(outgoing.getByRole('progressbar', { name: 'Progreso del traslado de Herramientas' })).toBeVisible();
+  await expectNoHorizontalOverflow(page, testInfo, 'transfer overview at origin');
+  await activate(outgoing);
+  await expect(page.getByRole('status').filter({ hasText: 'Trasladándose a otro almacén' })).toBeVisible();
+
+  const warehouseBlock = page.getByRole('button', { name: /^Almacén Casa, Administrador/ }).first();
+  await activate(warehouseBlock);
+  if (isMobileProject(testInfo)) {
+    const sheet = page.getByRole('dialog', { name: 'Cambiar de almacén' });
+    await expect(sheet.getByRole('button', { name: /Trastero/ })).toContainText('Administrador');
+    await activate(sheet.getByRole('button', { name: /Trastero/ }));
+  } else {
+    await activate(page.getByRole('menuitem', { name: 'Trastero · Administrador' }));
+  }
+  await expect(page).toHaveURL(/\/app\/home$/);
+  await openNav(page, testInfo, 'Cajas');
+  await expect(page.getByRole('heading', { name: 'Cajas que están llegando' })).toBeVisible();
+  const incoming = page.getByRole('status').filter({ hasText: 'Herramientas' });
+  await expect(incoming).toContainText('Recibiendo');
+  await expect(incoming.getByRole('progressbar', { name: 'Progreso del traslado' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Cajas principales' }).getByRole('link', { name: /Herramientas/ })).toHaveCount(0);
+  await expectNoHorizontalOverflow(page, testInfo, 'transfer progress at destination');
+
+  expect(api.callsTo('POST', /\/boxes\/box-herramientas\/transfer-review$/)).toHaveLength(1);
+  expect(api.callsTo('POST', /\/boxes\/box-herramientas\/transfer$/)).toHaveLength(1);
+  expect(api.boxTransfers[0]).toMatchObject({ status: 'queued', origin_warehouse_id: CASA, destination_warehouse_id: TRASTERO });
+});
+
+test('el traslado fallido se reintenta tras una revisión nueva', async ({ page, api, loginAs }, testInfo) => {
+  api.memberships.find((entry) => entry.warehouse_id === TRASTERO && entry.user_id === 'u-ana')!.role = 'administrator';
+  api.seedFailedBoxTransfer();
+  await loginAs('ana');
+  await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
+  await expect(page.getByRole('region', { name: 'El traslado no se completó' })).toBeVisible();
+  await expect(page.getByText('No se pudo copiar una foto. La caja sigue en el almacén de origen.')).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Reintentar' });
+  if (isMobileProject(testInfo)) await retry.tap();
+  else await retry.click();
+
+  const dialog = page.getByRole('dialog', { name: 'Mover «Herramientas» a otro almacén' });
+  const destination = dialog.getByRole('combobox', { name: 'Almacén de destino' });
+  if (await destination.inputValue() !== TRASTERO) await destination.selectOption({ label: 'Trastero' });
+  const review = dialog.getByRole('button', { name: 'Revisar traslado' });
+  if (isMobileProject(testInfo)) await review.tap();
+  else await review.click();
+  const confirm = dialog.getByRole('button', { name: 'Confirmar traslado' });
+  if (isMobileProject(testInfo)) await confirm.tap();
+  else await confirm.click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Trasladándose a otro almacén' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'El traslado no se completó' })).toHaveCount(0);
+  expect(api.boxTransfers).toHaveLength(2);
+  expect(api.callsTo('POST', /\/boxes\/box-herramientas\/transfer-review$/)).toHaveLength(1);
+  expect(api.callsTo('POST', /\/boxes\/box-herramientas\/transfer$/)).toHaveLength(1);
+  await expectNoHorizontalOverflow(page, testInfo, 'transfer retry');
+});
+
+test('el traslado fallido se descarta y la caja permanece editable en el origen', async ({ page, api, loginAs }, testInfo) => {
+  api.seedFailedBoxTransfer();
+  await loginAs('ana');
+  await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
+  await expect(page.getByRole('region', { name: 'El traslado no se completó' })).toBeVisible();
+  const discard = page.getByRole('button', { name: 'Descartar' });
+  if (isMobileProject(testInfo)) await discard.tap();
+  else await discard.click();
+  await expectToast(page, 'Traslado fallido descartado. La caja sigue en este almacén.');
+  await expect(page.getByRole('region', { name: 'El traslado no se completó' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Renombrar' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Herramientas', level: 1 })).toBeVisible();
+  expect(api.callsTo('DELETE', /\/transfers\/transfer-1$/)).toHaveLength(1);
+  expect(api.boxTransfers).toHaveLength(0);
+  await expectNoHorizontalOverflow(page, testInfo, 'discarded transfer');
+});
+
+test('el almacén de destino muestra la caja al terminar el traslado', async ({ page, api, loginAs }, testInfo) => {
+  api.memberships.find((entry) => entry.warehouse_id === TRASTERO && entry.user_id === 'u-ana')!.role = 'administrator';
+  const transfer = api.seedFailedBoxTransfer();
+  transfer.status = 'preparing';
+  transfer.error_message = null;
+  await loginAs('ana', { warehouse: TRASTERO });
+  await visit(page, testInfo, '/app/boxes', 'Cajas que están llegando');
+  await expect(page.getByRole('status').filter({ hasText: 'Herramientas' })).toContainText('Recibiendo');
+
+  api.completeBoxTransfer(transfer.id);
+  await expectToast(page, '«Herramientas» ya está disponible en este almacén.');
+  const roots = page.getByRole('list', { name: 'Cajas principales' });
+  await expect(roots.getByRole('link', { name: /Herramientas/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cajas que están llegando' })).toHaveCount(0);
+  await expectNoHorizontalOverflow(page, testInfo, 'completed transfer at destination');
+});
+
+test('el origen anuncia el fin y retira la caja del almacén', async ({ page, api, loginAs }, testInfo) => {
+  const transfer = api.seedFailedBoxTransfer();
+  transfer.status = 'preparing';
+  transfer.error_message = null;
+  await loginAs('ana');
+  await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
+  api.completeBoxTransfer(transfer.id);
+
+  await expectToast(page, 'El traslado de «Herramientas» se completó.');
+  await expect(page).toHaveURL(/\/app\/boxes$/);
+  await expect(page.getByRole('list', { name: 'Cajas principales' }).getByRole('link', { name: /Herramientas/ })).toHaveCount(0);
+  await expectNoHorizontalOverflow(page, testInfo, 'completed transfer at origin');
+});
+
+test('la revisión explica que el traslado necesita conexión', async ({ page, api, loginAs }, testInfo) => {
+  api.memberships.find((entry) => entry.warehouse_id === TRASTERO && entry.user_id === 'u-ana')!.role = 'administrator';
+  await loginAs('ana');
+  await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
+  const transferAction = page.getByRole('button', { name: 'Mover a otro almacén' });
+  if (isMobileProject(testInfo)) await transferAction.tap();
+  else await transferAction.click();
+  const dialog = page.getByRole('dialog', { name: 'Mover «Herramientas» a otro almacén' });
+  await dialog.getByRole('combobox', { name: 'Almacén de destino' }).selectOption({ label: 'Trastero' });
+  await page.context().setOffline(true);
+  await expect(dialog.getByRole('alert')).toContainText('El traslado requiere conexión');
+  await expect(dialog.getByRole('button', { name: 'Revisar traslado' })).toBeDisabled();
+  await page.context().setOffline(false);
+  await expect(dialog.getByRole('button', { name: 'Revisar traslado' })).toBeEnabled();
+  await expectNoHorizontalOverflow(page, testInfo, 'offline transfer review');
+});
+
+test('la revisión bloqueada ofrece sincronizar y volver a revisar', async ({ page, api, loginAs }, testInfo) => {
+  api.memberships.find((entry) => entry.warehouse_id === TRASTERO && entry.user_id === 'u-ana')!.role = 'administrator';
+  api.blockNextTransferReview();
+  await loginAs('ana');
+  await visit(page, testInfo, '/app/boxes/box-herramientas', 'Juego de destornilladores');
+  const transferAction = page.getByRole('button', { name: 'Mover a otro almacén' });
+  if (isMobileProject(testInfo)) await transferAction.tap();
+  else await transferAction.click();
+  const dialog = page.getByRole('dialog', { name: 'Mover «Herramientas» a otro almacén' });
+  await dialog.getByRole('combobox', { name: 'Almacén de destino' }).selectOption({ label: 'Trastero' });
+  const review = dialog.getByRole('button', { name: 'Revisar traslado' });
+  if (isMobileProject(testInfo)) await review.tap();
+  else await review.click();
+  await expect(dialog.getByRole('alert').filter({ hasText: 'comandos pendientes en este dispositivo' })).toBeVisible();
+  const syncAndReview = dialog.getByRole('button', { name: 'Sincronizar y revisar' });
+  await expect(syncAndReview).toBeVisible();
+  if (isMobileProject(testInfo)) await syncAndReview.tap();
+  else await syncAndReview.click();
+  await expect(dialog.getByRole('heading', { name: 'Revisión del traslado' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Confirmar traslado' })).toBeEnabled();
+  expect(api.callsTo('POST', /\/boxes\/box-herramientas\/transfer-review$/)).toHaveLength(2);
+  expect(api.callsTo('GET', /^\/sync\/pull$/)).toHaveLength(1);
+  await expectNoHorizontalOverflow(page, testInfo, 'blocked transfer review');
 });

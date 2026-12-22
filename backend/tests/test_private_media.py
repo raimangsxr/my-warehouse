@@ -44,6 +44,15 @@ def test_private_media_requires_membership_and_stays_inside_warehouse(client, tm
     variant_dir = tmp_path / warehouse_id / "items" / "variants"
     variant_dir.mkdir(parents=True)
     (variant_dir / "thumb.png").write_bytes(b"thumbnail")
+    box = client.post(f"/api/warehouses/{warehouse_id}/boxes", json={"name": "Photo owner"}, headers=owner)
+    assert box.status_code == 201
+    referenced_variant_url = f"/media/{warehouse_id}/items/variants/thumb.png"
+    item = client.post(
+        f"/api/warehouses/{warehouse_id}/items",
+        json={"box_id": box.json()["id"], "name": "Variant photo", "photo_url": referenced_variant_url},
+        headers=owner,
+    )
+    assert item.status_code == 201
     variant = client.get(
         f"/api/private-media/{warehouse_id}/items/variants/thumb.png", headers=owner,
     )

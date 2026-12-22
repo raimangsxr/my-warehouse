@@ -149,7 +149,7 @@ describe('ScanComponent', () => {
     expect(fixture.componentInstance.errorMessage()).toContain('varias cajas');
     fixture.componentInstance.resolveManualIdentifier();
     httpMock.expectOne(`${API}/boxes/resolve/X`).flush('', { status: 403, statusText: 'Forbidden' });
-    expect(fixture.componentInstance.errorMessage()).toContain('No tienes acceso al almacén');
+    expect(fixture.componentInstance.errorMessage()).toContain('No tienes acceso a esta caja porque no pertenece a ninguno de tus almacenes');
   });
 
   it('resolves a legacy token and a same-origin HTTPS label URL through the manual form', async () => {
@@ -195,7 +195,7 @@ describe('ScanComponent', () => {
   });
 
   it.each([
-    [403, 'No tienes acceso al almacén de esta caja.'],
+    [403, 'No tienes acceso a esta caja porque no pertenece a ninguno de tus almacenes.'],
     [404, 'Código o QR no válido, o caja no encontrada.'],
   ])('shows a safe error for a deep link rejected with HTTP %s', async (status, message) => {
     const fixture = await setup({ qrToken: 'qr-private-box' });

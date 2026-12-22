@@ -27,6 +27,7 @@ from app.schemas.box import (
 from app.schemas.common import MessageResponse
 from app.services.activity import record_activity
 from app.services.box_codes import generate_unique_short_code, normalize_short_code
+from app.services.box_transfer_guard import assert_transfer_write_allowed
 from app.services.inventory_search import item_search_candidate_filter, item_search_relevance
 from app.services.medication_expiry import next_expiry_by_item
 from app.services.search import normalize_search_text
@@ -302,6 +303,11 @@ def create_box(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> BoxResponse:
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        box_ids=[payload.parent_box_id] if payload.parent_box_id else [],
+    )
     logger.debug(
         "Create box requested warehouse_id=%s parent_box_id=%s",
         warehouse_id,
@@ -470,6 +476,7 @@ def update_box(
     _membership=Depends(require_warehouse_membership),
     db: Session = Depends(get_db),
 ) -> BoxResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[box_id])
     box = _get_box(db, warehouse_id, box_id)
 
     changed = False
@@ -515,6 +522,11 @@ def move_box(
     _membership=Depends(require_warehouse_membership),
     db: Session = Depends(get_db),
 ) -> BoxResponse:
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        box_ids=[box_id, *([payload.new_parent_box_id] if payload.new_parent_box_id else [])],
+    )
     logger.debug(
         "Move box requested warehouse_id=%s box_id=%s new_parent_box_id=%s",
         warehouse_id,
@@ -588,6 +600,12 @@ def delete_box(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        box_ids=[box_id],
+        include_box_descendants=True,
+    )
     logger.debug(
         "Delete box requested warehouse_id=%s box_id=%s force=%s",
         warehouse_id,
@@ -675,6 +693,12 @@ def restore_box(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> BoxResponse:
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        box_ids=[box_id],
+        include_box_descendants=True,
+    )
     box = _get_box(db, warehouse_id, box_id, include_deleted=True)
     if box.deleted_at is None:
         logger.debug("Restore box no-op warehouse_id=%s box_id=%s", warehouse_id, box_id)

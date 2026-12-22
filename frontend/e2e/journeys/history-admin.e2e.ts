@@ -154,6 +154,34 @@ test.describe('Conflictos', () => {
     await expectToast(page, 'Se aplica el cambio de este dispositivo.');
     expect(api.callsTo('POST', /^\/sync\/resolve$/).at(-1)!.body).toMatchObject({ conflict_id: 'conflict-2', resolution: 'keep_client' });
   });
+
+  test('el comando offline sobre un artículo trasladado solo permite descartarlo', async ({ page, api, loginAs }, testInfo) => {
+    api.conflicts.push({
+      ...api.conflicts[0],
+      id: 'conflict-transfer',
+      entity_id: 'item-taladro',
+      reason: 'transferred',
+      client_payload: { name: 'Taladro modificado sin conexión' },
+      status: 'open',
+      resolved_at: null,
+    });
+    await loginAs('ana');
+    await visit(page, testInfo, '/app/conflicts', 'Sartén 28 cm');
+    const card = page.getByRole('listitem').filter({ hasText: 'Taladro percutor' });
+    await expect(card.getByRole('status')).toContainText('El elemento se trasladó a otro almacén');
+    await expect(card.getByRole('button', { name: 'Descartar' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Mantener cliente' })).toHaveCount(0);
+    const discard = card.getByRole('button', { name: 'Descartar' });
+    if (isMobileProject(testInfo)) await discard.tap();
+    else await discard.click();
+    await expectToast(page, 'Se mantiene lo guardado en el servidor.');
+    expect(api.callsTo('POST', /^\/sync\/resolve$/).at(-1)!.body).toMatchObject({
+      conflict_id: 'conflict-transfer',
+      resolution: 'keep_server',
+    });
+    await expect(card).toHaveCount(0);
+    await expectNoHorizontalOverflow(page, testInfo, 'transferred conflict');
+  });
 });
 
 test.describe('Miembros', () => {

@@ -32,6 +32,7 @@ export interface SyncConflict {
   base_version: number | null;
   server_version: number | null;
   client_payload: Record<string, unknown>;
+  reason?: string | null;
   status: string;
   created_at: string;
   resolved_at: string | null;
@@ -139,6 +140,23 @@ export class SyncService {
   async listConflicts(warehouseId: string): Promise<SyncConflict[]> {
     const db = await this.dbPromise;
     return this.idbGetAllByIndex<SyncConflict>(db, CONFLICTS_STORE, 'warehouse_id', warehouseId);
+  }
+
+  /** Entity references held by this device, grouped by queued command for transfer review. */
+  async pendingEntityIdGroups(warehouseId: string): Promise<Array<{ entity_ids: string[] }>> {
+    const commands = await this.listQueuedCommands(warehouseId);
+    return commands.map((command) => {
+      const candidates = [
+        command.entity_id,
+        command.payload['id'],
+        command.payload['box_id'],
+        command.payload['parent_box_id'],
+        command.payload['new_parent_box_id'],
+      ];
+      return {
+        entity_ids: [...new Set(candidates.filter((value): value is string => typeof value === 'string'))].slice(0, 10),
+      };
+    });
   }
 
   async pull(warehouseId: string): Promise<SyncPullResponse> {

@@ -49,6 +49,10 @@ from app.services.activity import (
     resolve_activity_labels,
 )
 from app.services.box_codes import generate_unique_short_code
+from app.services.box_transfer_guard import (
+    assert_warehouse_has_no_active_transfer,
+    lock_warehouse_for_write,
+)
 from app.services.security import hash_token
 from app.services.smtp_mailer import SMTPConfigurationError, SMTPDeliveryError, send_smtp_message
 from app.services.sync_log import append_change_log
@@ -279,6 +283,7 @@ def delete_warehouse_endpoint(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> WarehouseDeleteResponse:
+    assert_warehouse_has_no_active_transfer(db, warehouse_id)
     logger.debug(
         "Delete warehouse requested warehouse_id=%s user_id=%s",
         warehouse_id,
@@ -356,6 +361,7 @@ def update_member_role(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MemberResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     memberships = db.scalars(
         select(Membership)
         .where(Membership.warehouse_id == warehouse_id)
@@ -417,6 +423,7 @@ def remove_member(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
+    lock_warehouse_for_write(db, warehouse_id)
     if user_id == current_user.id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -566,6 +573,8 @@ def accept_invite(
     if invite is None:
         logger.error("Accept invite failed: invite token not found")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invite not found")
+
+    lock_warehouse_for_write(db, invite.warehouse_id)
 
     if invite.accepted_at is not None or ensure_utc(invite.expires_at) < utcnow():
         logger.error("Accept invite failed: invite already used or expired invite_id=%s", invite.id)

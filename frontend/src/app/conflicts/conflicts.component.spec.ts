@@ -72,6 +72,18 @@ describe('ConflictsComponent', () => {
     expect(notificationService.success).toHaveBeenCalled();
     expect(component.conflicts).toHaveLength(0);
   });
+
+  it('only offers discard for an item transferred out', async () => {
+    const fixture = TestBed.createComponent(ConflictsComponent);
+    fixture.componentInstance.conflictList.set([{ ...conflict(), reason: 'transferred' }]);
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.cf__transfer-reason')?.textContent).toContain('se trasladó a otro almacén');
+    expect(Array.from(element.querySelectorAll('.cf__actions button')).map((button) => button.textContent?.trim())).toEqual([
+      'Descartar',
+    ]);
+  });
 });
 
 describe('ConflictsComponent names and changes', () => {

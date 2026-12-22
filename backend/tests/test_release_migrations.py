@@ -175,6 +175,7 @@ def test_release_migrations_apply_to_empty_postgres(migration_checkout, migratio
     engine = create_engine(migration_database)
     assert_item_search_schema(engine)
     assert_reorganization_schema_and_uniqueness(engine)
+    assert_box_transfer_schema(engine)
     engine.dispose()
 
 
@@ -530,6 +531,117 @@ def test_activity_index_migration_upgrades_and_downgrades(migration_checkout, mi
     assert expected <= activity_indexes()
 
 
+def assert_box_transfer_schema(engine):
+    with engine.connect() as connection:
+        inspector = inspect(connection)
+        private_upload_columns = {
+            column["name"] for column in inspector.get_columns("private_media_uploads")
+        }
+        assert {"warehouse_id", "relative_path", "uploaded_by", "expires_at"} == private_upload_columns
+        conflict_columns = {column["name"] for column in inspector.get_columns("sync_conflicts")}
+        assert "reason" in conflict_columns
+        transfer_columns = {column["name"] for column in inspector.get_columns("box_transfers")}
+        assert {
+            "origin_warehouse_id",
+            "destination_warehouse_id",
+            "root_box_id",
+            "root_box_name",
+            "requested_by_user_id",
+            "idempotency_key_hash",
+            "review_fingerprint",
+            "status",
+            "total_boxes",
+            "prepared_boxes",
+            "total_items",
+            "prepared_items",
+            "total_photos",
+            "prepared_photos",
+            "error_message",
+            "started_at",
+            "finished_at",
+            "media_manifest_json",
+            "media_cleanup_completed_at",
+        } <= transfer_columns
+        transfer_constraints = {
+            constraint["name"]
+            for constraint in inspector.get_check_constraints("box_transfers")
+            + inspector.get_unique_constraints("box_transfers")
+        }
+        assert {
+            "ck_box_transfers_status",
+            "ck_box_transfers_box_progress",
+            "ck_box_transfers_item_progress",
+            "ck_box_transfers_photo_progress",
+            "uq_box_transfers_idempotency",
+        } <= transfer_constraints
+
+        marker_columns = {
+            column["name"] for column in inspector.get_columns("transferred_entity_markers")
+        }
+        assert marker_columns == {
+            "warehouse_id",
+            "entity_type",
+            "entity_id",
+            "entity_name",
+            "transferred_at",
+        }
+        assert inspector.get_pk_constraint("transferred_entity_markers")["constrained_columns"] == [
+            "warehouse_id",
+            "entity_type",
+            "entity_id",
+        ]
+        marker_checks = {
+            constraint["name"]
+            for constraint in inspector.get_check_constraints("transferred_entity_markers")
+        }
+        assert "ck_transferred_entity_markers_type" in marker_checks
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash) VALUES "
+                "('transfer-user', 'transfer-user@example.test', 'hash')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO warehouses (id, name, created_by) VALUES "
+                "('transfer-origin', 'Origin', 'transfer-user'), "
+                "('transfer-destination', 'Destination', 'transfer-user')"
+            )
+        )
+        insert_transfer = text(
+            "INSERT INTO box_transfers (id, origin_warehouse_id, destination_warehouse_id, root_box_id, "
+            "requested_by_user_id, idempotency_key_hash, review_fingerprint) VALUES "
+            "(:id, 'transfer-origin', 'transfer-destination', 'root-box', 'transfer-user', 'key-hash', 'fingerprint')"
+        )
+        connection.execute(insert_transfer, {"id": "transfer-valid"})
+
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(insert_transfer, {"id": "transfer-duplicate-key"})
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO box_transfers (id, origin_warehouse_id, destination_warehouse_id, root_box_id, "
+                "requested_by_user_id, idempotency_key_hash, review_fingerprint, prepared_boxes) VALUES "
+                "('transfer-invalid-progress', 'transfer-origin', 'transfer-destination', 'other-root', "
+                "'transfer-user', 'other-key', 'fingerprint', 1)"
+            )
+        )
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO transferred_entity_markers (warehouse_id, entity_type, entity_id, entity_name) "
+                "VALUES ('transfer-origin', 'other', 'private-id', 'Must reject')"
+            )
+        )
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO transferred_entity_markers (warehouse_id, entity_type, entity_id, entity_name) "
+                "VALUES ('transfer-origin', 'item', 'private-item', 'Taladro')"
+            )
+        )
 def test_item_tombstone_migration_enforces_warehouse_item_pair_and_downgrades(
     migration_checkout,
     migration_database,

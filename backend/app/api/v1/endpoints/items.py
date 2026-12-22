@@ -38,8 +38,10 @@ from app.schemas.item import (
     StockSetRequest,
 )
 from app.services.activity import record_activity
+from app.services.box_transfer_guard import assert_transfer_write_allowed
 from app.services.inventory_search import item_search_candidate_filter, item_search_relevance
 from app.services.item_media import (
+    consume_pending_private_media,
     discard_quarantined_photo,
     quarantine_item_photo,
     restore_quarantined_photo,
@@ -335,6 +337,7 @@ def create_item(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, box_ids=[payload.box_id])
     logger.debug(
         "Create item requested warehouse_id=%s user_id=%s box_id=%s",
         warehouse_id,
@@ -366,6 +369,7 @@ def create_item(
     _apply_llm_autogen_if_enabled(db, warehouse_id, item, changed_text=True)
     db.add(item)
     db.flush()
+    consume_pending_private_media(db, warehouse_id=warehouse_id, photo_url=item.photo_url)
     initial_medication_box: MedicationBox | None = None
     if payload.medication_box is None:
         initial_stock_command_id, created_initial_stock = ensure_initial_stock_movement(
@@ -587,6 +591,12 @@ def update_item(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemResponse:
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        item_ids=[item_id],
+        box_ids=[payload.box_id] if payload.box_id else [],
+    )
     logger.debug(
         "Update item requested warehouse_id=%s item_id=%s user_id=%s fields=%s",
         warehouse_id,
@@ -627,6 +637,7 @@ def update_item(
         changed = True
     if payload.photo_url is not None:
         item.photo_url = payload.photo_url
+        consume_pending_private_media(db, warehouse_id=warehouse_id, photo_url=item.photo_url)
         changed = True
     if payload.tags is not None:
         item.tags = payload.tags
@@ -693,6 +704,7 @@ def delete_item(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item = _get_item(db, warehouse_id, item_id, for_update=True)
     item.deleted_at = utcnow()
     item.version += 1
@@ -728,6 +740,7 @@ def purge_item(
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     lock_item_tombstone_key(db, warehouse_id, item_id)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item = _get_item(db, warehouse_id, item_id, include_deleted=True, for_update=True)
     if item.deleted_at is None:
         raise HTTPException(
@@ -812,6 +825,7 @@ def restore_item(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item = _get_item(db, warehouse_id, item_id, include_deleted=True, for_update=True)
     _get_active_box(db, warehouse_id, item.box_id)
 
@@ -857,6 +871,7 @@ def set_favorite(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item = _get_item(db, warehouse_id, item_id)
     existing = db.scalar(
         select(ItemFavorite).where(ItemFavorite.user_id == current_user.id, ItemFavorite.item_id == item_id)
@@ -900,6 +915,7 @@ def set_stock(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemResponse:
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     # Locking the item row makes the expected-stock check and command insert one
     # operation across concurrent requests. No-op commands persist without a movement.
     item = _get_item(db, warehouse_id, item_id, for_update=True)
@@ -1028,6 +1044,7 @@ def adjust_stock(
     if payload.delta not in (-1, 1):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="delta must be +1 or -1")
 
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item = _get_item(db, warehouse_id, item_id)
     item_box = _get_active_box(db, warehouse_id, item.box_id)
     if item_box.kind == "medication":
@@ -1142,6 +1159,12 @@ def batch_action(
         len(payload.item_ids),
     )
     unique_ids = list(dict.fromkeys(payload.item_ids))
+    assert_transfer_write_allowed(
+        db,
+        warehouse_id=warehouse_id,
+        item_ids=unique_ids,
+        box_ids=[payload.target_box_id] if payload.target_box_id else [],
+    )
     items = db.scalars(
         select(Item).where(
             Item.warehouse_id == warehouse_id,

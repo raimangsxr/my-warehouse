@@ -14,6 +14,7 @@ from app.db.session import engine, get_db
 from app.main import app
 from app.models.base import Base
 from app.models.item import Item
+from app.services.box_transfer_workers import shutdown_box_transfer_workers
 from app.services.intake_workers import shutdown_batch_workers
 from app.services.search import build_search_document
 
@@ -23,6 +24,7 @@ TEST_DB_FILES = [Path("test.db"), Path("test.db-shm"), Path("test.db-wal")]
 @pytest.fixture(autouse=True)
 def setup_db():
     shutdown_batch_workers(timeout_seconds=2.0)
+    shutdown_box_transfer_workers(timeout_seconds=2.0)
     engine.dispose()
     for path in TEST_DB_FILES:
         if path.exists():
@@ -30,6 +32,7 @@ def setup_db():
     Base.metadata.create_all(bind=engine)
     yield
     shutdown_batch_workers(timeout_seconds=2.0)
+    shutdown_box_transfer_workers(timeout_seconds=2.0)
     engine.dispose()
     for path in TEST_DB_FILES:
         if path.exists():

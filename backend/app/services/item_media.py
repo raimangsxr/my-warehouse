@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.intake_draft import IntakeDraft
 from app.models.item import Item
 from app.models.item_tombstone import ItemTombstone
+from app.models.private_media_upload import PrivateMediaUpload
 from app.services.item_tombstones import lock_item_tombstone_key
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,23 @@ class QuarantinedPhoto:
     warehouse_root: Path
     source_relative_path: tuple[str, ...]
     quarantine_path: Path
+
+
+def consume_pending_private_media(db: Session, *, warehouse_id: str, photo_url: str | None) -> None:
+    if not photo_url:
+        return
+    path = unquote(urlsplit(photo_url).path or "")
+    prefix = f"{settings.media_url_path.rstrip('/')}/{warehouse_id}/"
+    if not path.startswith(prefix):
+        return
+    relative_path = path[len(prefix) :]
+    if relative_path:
+        db.execute(
+            delete(PrivateMediaUpload).where(
+                PrivateMediaUpload.warehouse_id == warehouse_id,
+                PrivateMediaUpload.relative_path == relative_path,
+            )
+        )
 
 
 def _local_photo_path(

@@ -28,6 +28,7 @@ from app.schemas.setting import (
     SMTPTestRequest,
 )
 from app.services.activity import record_activity
+from app.services.box_transfer_guard import assert_transfer_write_allowed
 from app.services.llm_enrichment import generate_tags_and_aliases
 from app.services.medication_expiry_notifications import APPLICATION_TIMEZONE
 from app.services.secret_store import decrypt_secret, encrypt_secret, mask_secret
@@ -344,6 +345,7 @@ def reprocess_llm_item(
     db: Session = Depends(get_db),
 ) -> LLMReprocessResponse:
     require_warehouse_administrator(warehouse_id, current_user=current_user, db=db)
+    assert_transfer_write_allowed(db, warehouse_id=warehouse_id, item_ids=[item_id])
     item = db.scalar(
         select(Item).where(
             Item.id == item_id,

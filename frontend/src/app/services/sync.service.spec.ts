@@ -65,6 +65,26 @@ describe('SyncService', () => {
     expect(service.pendingCounts()['wh-1']).toBe(0);
   });
 
+  it('exposes only the entity references needed to block a box transfer', async () => {
+    await service.enqueueCommand('wh-1', {
+      command_id: 'box-move',
+      type: 'box.move',
+      entity_id: 'box-1',
+      payload: { new_parent_box_id: 'parent-1' },
+    });
+    await service.enqueueCommand('wh-1', {
+      command_id: 'item-create',
+      type: 'item.create',
+      entity_id: null,
+      payload: { id: 'item-2', box_id: 'box-1' },
+    });
+
+    expect(await service.pendingEntityIdGroups('wh-1')).toEqual([
+      { entity_ids: ['box-1', 'parent-1'] },
+      { entity_ids: ['item-2', 'box-1'] },
+    ]);
+  });
+
   it('syncNow sends only the queue for a contributor and announces completion', async () => {
     const synced: string[] = [];
     service.synced$.subscribe((id) => synced.push(id));
