@@ -19,6 +19,7 @@ import type {
 } from '../../src/app/services/intake.service';
 import type { Item, ItemPhotoDraft, TagCloudEntry, UploadedPhoto } from '../../src/app/services/item.service';
 import type { MedicationBox } from '../../src/app/services/medication-box.service';
+import type { InventoryReport, InventoryReportBox } from '../../src/app/services/report.service';
 import type {
   ReorganizationConfirmationResult,
   ReorganizationConfirmationStatus,
@@ -180,6 +181,21 @@ export class MockApi {
   private reorganizationSequence = 0;
 
   /** Adds medication fixtures for journeys without changing existing inventory counts. */
+  /** Inventory report fixtures: medication, photos (one that fails), notes and an empty box. */
+  seedReportFixtures(): void {
+    this.seedMedicationFixtures();
+    this.boxes.push(box('box-vacia', CASA, 'box-garaje', 'Caja vacía', 'VAC5'));
+    const taladro = this.items.find((entry) => entry.id === 'item-taladro')!;
+    taladro.photo_url = `/media/${CASA}/photos/taladro.png`;
+    taladro.highlight_note = 'Prestado';
+    this.items.push(item('item-foto-rota', CASA, 'box-garaje', 'Caja de fusibles', {
+      description: 'Fusibles de repuesto de varios amperajes',
+      photo_url: `/media/${CASA}/photos/rota.png`,
+      stock: 3,
+    }));
+    this.fail('GET', /^\/private-media\/.*\/photos\/rota\.png$/, 404, 'Media not found', 100);
+  }
+
   seedMedicationFixtures(): void {
     this.boxes.push(box('box-botiquin', CASA, null, 'Botiquín', 'BOT1', { kind: 'medication' }));
     this.items.push(item('item-paracetamol', CASA, 'box-botiquin', 'Paracetamol infantil de uso prolongado', { box_kind: 'medication', stock: 3 }));
@@ -503,6 +519,10 @@ export class MockApi {
       return { body: { message: 'Warehouse deleted' } };
     }
     if (rest === '/activity' && method === 'GET') return { body: this.activityPage(warehouseId, query, userId) };
+    if (rest === '/report' && method === 'GET') {
+      this.requireAdmin(userId, warehouseId);
+      return { body: this.inventoryReport(warehouseId, query, userId) };
+    }
     if (rest === '/invites' && method === 'POST') {
       this.requireAdmin(userId, warehouseId);
       const token = `invite-${this.nextId()}`;
@@ -1350,6 +1370,73 @@ export class MockApi {
 
   private requireAdmin(userId: string, warehouseId: string): void {
     if (this.requireMember(userId, warehouseId) !== 'administrator') throw new HttpError(403, 'Administrator role required');
+  }
+
+  /** Same order and content rules as backend/app/services/inventory_report.py. */
+  inventoryReport(warehouseId: string, query: URLSearchParams, userId: string): InventoryReport {
+    const boxes = this.boxes.filter((entry) => entry.warehouse_id === warehouseId && !entry.deleted_at);
+    const byId = new Map(boxes.map((entry) => [entry.id, entry]));
+    const boxId = query.get('box_id');
+    const includeSubboxes = query.get('include_subboxes') !== 'false';
+    const scopeBox = boxId ? byId.get(boxId) : undefined;
+    if (boxId && !scopeBox) throw new HttpError(404, 'Box not found');
+    const key = (entry: { name: string; is_inbound?: boolean }) => `${entry.is_inbound ? 0 : 1}${normalizeSearchText(entry.name)}`;
+    const byKey = <T extends { name: string; is_inbound?: boolean }>(a: T, b: T) => key(a).localeCompare(key(b), 'es');
+    const path = (id: string): string[] => {
+      const node = byId.get(id);
+      return node ? [...(node.parent_box_id ? path(node.parent_box_id) : []), node.name] : [];
+    };
+    const ordered: Array<{ box: Box; depth: number }> = [];
+    const visit = (node: Box, depth: number, recurse: boolean) => {
+      ordered.push({ box: node, depth });
+      if (!recurse) return;
+      boxes.filter((child) => child.parent_box_id === node.id).sort(byKey).forEach((child) => visit(child, depth + 1, true));
+    };
+    if (scopeBox) visit(scopeBox, 0, includeSubboxes);
+    else boxes.filter((entry) => !entry.parent_box_id || !byId.has(entry.parent_box_id)).sort(byKey).forEach((root) => visit(root, 0, true));
+
+    let itemCount = 0;
+    let totalUnits = 0;
+    const reportBoxes: InventoryReportBox[] = ordered.map(({ box: node, depth }) => {
+      const items = this.items
+        .filter((entry) => entry.box_id === node.id && !entry.deleted_at)
+        .sort(byKey)
+        .map((entry) => {
+          itemCount += 1;
+          totalUnits += entry.stock;
+          return {
+            id: entry.id,
+            name: entry.name,
+            description: entry.description,
+            highlight_note: entry.highlight_note,
+            photo_url: entry.photo_url,
+            tags: entry.tags,
+            stock: entry.stock,
+            created_at: entry.created_at,
+            updated_at: entry.updated_at,
+            medication_boxes: this.medicationBoxes
+              .filter((physical) => physical.item_id === entry.id && physical.removed_at === null)
+              .sort((a, b) => a.expiry_year - b.expiry_year || a.expiry_month - b.expiry_month)
+              .map(({ id, expiry_month, expiry_year, content_level }) => ({ id, expiry_month, expiry_year, content_level })),
+          };
+        });
+      return { id: node.id, name: node.name, path: path(node.id), depth, kind: node.kind, is_inbound: node.is_inbound, items };
+    });
+    const user = this.users.find((entry) => entry.id === userId)!;
+    return {
+      generated_at: '2026-12-22T09:15:00.000Z',
+      generated_by: user.display_name || user.email,
+      warehouse: { id: warehouseId, name: this.warehouses.find((entry) => entry.id === warehouseId)!.name },
+      scope: scopeBox
+        ? {
+            kind: 'box',
+            include_subboxes: includeSubboxes,
+            box: { id: scopeBox.id, name: scopeBox.name, path: path(scopeBox.id), short_code: scopeBox.short_code, qr_token: scopeBox.qr_token, kind: scopeBox.kind },
+          }
+        : { kind: 'warehouse', box: null, include_subboxes: true },
+      summary: { box_count: reportBoxes.length, item_count: itemCount, total_units: totalUnits },
+      boxes: reportBoxes,
+    };
   }
 
   roleOf(userId: string, warehouseId: string): WarehouseRole | null {

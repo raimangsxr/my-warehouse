@@ -2,7 +2,7 @@ import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -50,7 +50,7 @@ from app.services.llm_enrichment import generate_item_draft_from_photo, generate
 from app.services.medication_expiry import next_expiry_by_item
 from app.services.search import normalize_search_text as _normalize_search_text
 from app.services.secret_store import decrypt_secret
-from app.services.stock import ensure_initial_stock_movement
+from app.services.stock import ensure_initial_stock_movement, stock_by_item
 from app.services.sync_log import append_change_log
 
 router = APIRouter(prefix="/warehouses/{warehouse_id}/items", tags=["items"])
@@ -93,14 +93,7 @@ def _get_item(
 
 
 def _stock_map(db: Session, item_ids: list[str]) -> dict[str, int]:
-    if not item_ids:
-        return {}
-    rows = db.execute(
-        select(StockMovement.item_id, func.coalesce(func.sum(StockMovement.delta), 0))
-        .where(StockMovement.item_id.in_(item_ids))
-        .group_by(StockMovement.item_id)
-    ).all()
-    return {item_id: int(stock) for item_id, stock in rows}
+    return stock_by_item(db, item_ids)
 
 
 def _is_duplicate_stock_command_error(exc: IntegrityError) -> bool:

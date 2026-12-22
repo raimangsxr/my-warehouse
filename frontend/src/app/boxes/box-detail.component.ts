@@ -64,8 +64,9 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
 
 /**
  * Detail of one box inside the explorer: breadcrumbs, labelled actions (Añadir artículo, Nuevo lote
- * en esta caja, Imprimir etiqueta QR, Mover, Renombrar, Papelera), sub-box tiles and the items of the
- * whole subtree with their description and where they are, with a recursive search.
+ * en esta caja, Imprimir etiqueta QR, Generar informe for Administrators, Mover, Renombrar, Papelera),
+ * sub-box tiles and the items of the whole subtree with their description and where they are, with a
+ * recursive search.
  */
 @Component({
   selector: 'app-box-detail',
@@ -155,6 +156,11 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
           <button type="button" mwButton="secondary" (click)="printLabel(box)">
             <mat-icon aria-hidden="true">qr_code_2</mat-icon>Imprimir etiqueta QR
           </button>
+          @if (isAdministrator()) {
+            <a mwButton="secondary" [routerLink]="['/app/reports']" [queryParams]="{ boxId: box.id, returnTo: '/app/boxes/' + box.id }">
+              <mat-icon aria-hidden="true">summarize</mat-icon>Generar informe
+            </a>
+          }
           <button type="button" mwButton="secondary" [disabled]="box.is_inbound || busy()" (click)="moveBox(box)">
             <mat-icon aria-hidden="true">drive_file_move</mat-icon>Mover
           </button>

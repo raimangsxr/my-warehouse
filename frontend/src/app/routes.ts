@@ -27,6 +27,7 @@ import { ShellComponent } from './shell/shell.component';
 import { TrashComponent } from './trash/trash.component';
 import { WarehousesComponent } from './warehouses/warehouses.component';
 import { ProfileComponent } from './profile/profile.component';
+import { InventoryReportComponent } from './reports/inventory-report.component';
 import { MoreComponent } from './shell/more.component';
 
 /** Matches `boxes` and `boxes/:id`, exposing the box as the `id` parameter. */
@@ -71,6 +72,7 @@ export const routes: Routes = [
       { path: 'activity', component: ActivityComponent, canActivate: [warehouseSelectedGuard] },
       { path: 'conflicts', component: ConflictsComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard] },
       { path: 'members', component: MembersComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard] },
+      { path: 'reports', component: InventoryReportComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard] },
       { path: 'settings', component: SettingsComponent, canActivate: [warehouseSelectedGuard, warehouseAdministratorGuard] },
       { path: '', pathMatch: 'full', canActivate: [warehouseEntryGuard], component: WarehousesComponent }
     ]

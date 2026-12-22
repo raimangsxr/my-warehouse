@@ -54,7 +54,7 @@ describe('ShellComponent', () => {
     expect(links).toEqual([
       '/app/home', '/app/boxes', '/app/batches', '/app/scan',
       '/app/activity', '/app/trash',
-      '/app/members', '/app/conflicts', '/app/settings',
+      '/app/members', '/app/conflicts', '/app/reports', '/app/settings',
     ]);
   });
 
@@ -62,6 +62,7 @@ describe('ShellComponent', () => {
     const fixture = await createShell('contributor');
     expect(text(fixture)).not.toContain('Administración');
     expect(text(fixture)).not.toContain('Miembros');
+    expect(text(fixture)).not.toContain('Informes');
     expect(text(fixture)).toContain('Papelera');
   });
 

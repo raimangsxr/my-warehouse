@@ -133,6 +133,22 @@ describe('BoxDetailComponent', () => {
     expect(host().querySelector('.bd__actions a[href^="/app/reorganization/divide/"]')).toBeNull();
   });
 
+  it('offers administrators a report of the box that returns to it', async () => {
+    await setup('garaje', ITEMS, 'administrator');
+    expect(actionLabels()).toContain('Generar informe');
+    const reportLink = host().querySelector('.bd__actions a[href^="/app/reports"]') as HTMLAnchorElement;
+    const url = new URL(reportLink.getAttribute('href')!, 'https://example.test');
+    expect(url.pathname).toBe('/app/reports');
+    expect(url.searchParams.get('boxId')).toBe('garaje');
+    expect(url.searchParams.get('returnTo')).toBe('/app/boxes/garaje');
+  });
+
+  it('hides the box report from contributors', async () => {
+    await setup('garaje', ITEMS, 'contributor');
+    expect(actionLabels()).not.toContain('Generar informe');
+    expect(host().querySelector('.bd__actions a[href^="/app/reports"]')).toBeNull();
+  });
+
   it('lists sub-boxes as tiles that open them', async () => {
     await setup('garaje');
     const tile = host().querySelector('.bd__tile') as HTMLAnchorElement;
