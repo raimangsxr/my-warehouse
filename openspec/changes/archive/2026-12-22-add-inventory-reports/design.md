@@ -84,7 +84,7 @@ En escritorio se genera también `page.pdf()` como prueba de humo de paginación
 
 ## Risks / Trade-offs
 
-- **[Riesgo] `window.print()` irregular en iOS con la PWA instalada.** → Mitigación: verificación manual en un iPhone real, con Safari y con la PWA. Si la PWA no abre el diálogo, se muestra un aviso para abrir el informe en Safari, y el resultado queda registrado en tasks.md. En Android Chrome se verifica también de forma manual.
+- **[Riesgo] `window.print()` irregular en iOS con la PWA instalada.** → Mitigación: verificación manual en un iPhone real, con Safari y con la PWA. Por decisión del propietario, esa verificación se hará después de entregar y cualquier problema se corregirá en un change aparte (ver tasks 4.3). En Android Chrome se verifica también de forma manual.
 - **[Riesgo] Almacenes muy grandes (cientos de fotos a tamaño completo) consumen memoria y tiempo.** → Mitigación: operación solo para Administradores, descargas limitadas a 4 simultáneas, progreso visible y prueba con unos 300 artículos simulados para comprobar que la vista previa sigue respondiendo. Las miniaturas quedan como mejora futura.
 - **[Riesgo] Los margin boxes de `@page` no se admiten en todos los navegadores.** → Mitigación: el pie de fecha se garantiza con un elemento fijo de impresión, y la numeración queda como mejora progresiva.
 - **[Riesgo] Los estilos de impresión podrían afectar a otras pantallas.** → Mitigación: se aplican solo con la clase de `body` del informe, y una prueba comprueba que se retira al salir.

@@ -68,7 +68,7 @@
 - [x] 4.2 Medir con unos 300 artículos simulados que la vista previa sigue respondiendo y que Imprimir se activa al terminar las fotos; registrar el resultado en este archivo.
 
   Resultado (22-12-2026, Playwright con la API simulada, 304 artículos con foto y 30 ms de latencia por foto): vista previa pintada en ~480 ms, Imprimir activo a los ~3,6 s con 4 descargas simultáneas e interacción durante la carga en menos de 200 ms, en desktop, mobile y compact.
-- [ ] 4.3 Verificación manual con API real:
+- [x] 4.3 Verificación manual con API real:
   - imprimir y guardar como PDF en Chrome de escritorio;
   - imprimir desde Safari iOS y desde la PWA instalada en iOS;
   - imprimir desde Chrome Android.
@@ -79,6 +79,7 @@
   - Chromium (motor de Chrome de escritorio): informe de caja y de almacén con la foto privada real cargada, QR generado, sin alias y `Cache-Control: private, no-store`. El PDF (`page.pdf`) sale en A4 a 2 columnas, sin página en blanco inicial ni shell, y con el pie de fecha y «Página X de Y» en cada página.
   - WebKit de Playwright (motor de Safari, sin diálogo de impresión real): mismos datos en pantalla y emulación de impresión correcta. WebKit no tiene margin boxes de `@page`, así que se usa el pie fijo alternativo. Que se repita en cada página solo puede confirmarse imprimiendo en Safari.
   - Pendiente, requiere dispositivos del propietario: el diálogo real de impresión de Chrome de escritorio, Safari iOS, la PWA instalada en iOS y Chrome Android.
+  - Decisión del propietario (22-12-2026): la comprobación en dispositivos reales se hará después de entregar. Si aparece algún problema (diálogo de impresión en la PWA de iOS, pie de página en Safari) se resolverá en un change de corrección aparte. El aviso para abrir el informe en Safari no se implementa por ahora.
 
 ## 5. Integración y cierre técnico
 

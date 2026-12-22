@@ -7,12 +7,12 @@ Define la estructura de navegación de la aplicación autenticada en escritorio 
 ## Requirements
 
 ### Requirement: Navegacion agrupada en escritorio
-La aplicación SHALL presentar en escritorio una barra lateral persistente con las secciones Inventario (Inicio, Cajas, Lotes, Escanear), Historial (Actividad, Papelera) y Administración (Miembros, Conflictos, Configuración), marcando la sección activa.
+La aplicación SHALL presentar en escritorio una barra lateral persistente con las secciones Inventario (Inicio, Cajas, Lotes, Escanear), Historial (Actividad, Papelera) y Administración (Miembros, Conflictos, Informes, Configuración), marcando la sección activa.
 
 #### Scenario: Administrador en escritorio
 - **GIVEN** un Administrador con un almacén activo en un viewport de escritorio
 - **WHEN** abre cualquier pantalla autenticada
-- **THEN** ve las tres secciones con sus entradas y la entrada de la pantalla actual aparece marcada como activa.
+- **THEN** ve las tres secciones con sus entradas, incluida Informes en Administración, y la entrada de la pantalla actual aparece marcada como activa.
 
 #### Scenario: Contribuidor en escritorio
 - **GIVEN** un Contribuidor con un almacén activo
