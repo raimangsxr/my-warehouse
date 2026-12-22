@@ -1,4 +1,5 @@
 import { Injectable, inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, Subject, firstValueFrom, forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
@@ -97,6 +98,42 @@ export class ItemActionsService {
     });
     this.notificationService.info('Sin conexión: ajuste de stock en cola para sincronizar.');
     return { ...item, stock: item.stock + delta };
+  }
+
+  /** Sets an absolute stock with compare-and-set semantics and an idempotent offline retry. */
+  async setStock<T extends ActionableItem>(
+    warehouseId: string,
+    item: T,
+    targetStock: number,
+    expectedStock: number,
+  ): Promise<{ item: T; conflict: boolean } | null> {
+    const commandId = generateUuid();
+    const result = await settle(this.itemService.setStock(warehouseId, item.id, targetStock, expectedStock, commandId));
+    if (result.ok) return { item: { ...item, ...result.value }, conflict: false };
+
+    if (result.error instanceof HttpErrorResponse && result.error.status === 409) {
+      const currentStock = result.error.error?.detail?.current_stock;
+      if (typeof currentStock === 'number' && Number.isInteger(currentStock) && currentStock >= 0 && currentStock <= 9999) {
+        this.notificationService.info('El stock cambió. Comprueba el valor y confirma otra vez.');
+        return { item: { ...item, stock: currentStock }, conflict: true };
+      }
+    }
+    if (!isConnectivityFailure(result.error)) {
+      this.notificationService.error('No se pudo actualizar el stock.');
+      return null;
+    }
+    if (item.box_kind !== 'normal') {
+      this.notificationService.error('Sin conexión: el ajuste requiere confirmar una caja física.');
+      return null;
+    }
+    await this.syncService.enqueueCommand(warehouseId, {
+      command_id: commandId,
+      type: 'stock.set',
+      entity_id: item.id,
+      payload: { target_stock: targetStock, expected_stock: expectedStock },
+    });
+    this.notificationService.info('Sin conexión: cambio de stock en cola para sincronizar.');
+    return { item: { ...item, stock: targetStock }, conflict: false };
   }
 
   /** Moves items to a box. Resolves to true on success. */

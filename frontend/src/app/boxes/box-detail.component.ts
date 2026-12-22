@@ -245,6 +245,7 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
                     (open)="openItem(item)"
                     (favoriteToggle)="toggleFavorite(item)"
                     (stockAdjust)="adjustStock(item, $event)"
+                    (stockSet)="setStock(item, $event.target, $event.expected)"
                     (move)="moveItem(item)"
                     (trash)="trashItem(item)"
                     (revealChange)="revealedRowId.set($event ? item.id : null)"
@@ -265,6 +266,7 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
               [boxPathIdsByItemId]="pathIdsByItemId()"
               (favoriteToggle)="toggleFavorite($event)"
               (stockAdjust)="adjustStock($event.item, $event.delta)"
+              (stockSet)="setStock($event.item, $event.target, $event.expected)"
               (reprocess)="reprocessTags($event)"
               (deleteItem)="trashItem($event)"
               (avatarMouseEnter)="preview.onPhotoEnter($event.item, $event.event)"
@@ -285,6 +287,7 @@ export function whereInBox(item: Pick<BoxItem, 'box_id' | 'box_path' | 'box_path
                   [boxPathIds]="item.box_path_ids"
                   (favoriteToggle)="toggleFavorite(item)"
                   (stockAdjust)="adjustStock(item, $event)"
+                  (stockSet)="setStock(item, $event.target, $event.expected)"
                   (reprocess)="reprocessTags(item)"
                   (deleteItem)="trashItem(item)"
                   (avatarMouseEnter)="preview.onPhotoEnter(item, $event)"
@@ -635,6 +638,13 @@ export class BoxDetailComponent {
     }
     const updated = await this.itemActions.adjustStock(warehouseId, item, delta);
     if (updated) this.upsertItem(updated);
+  }
+
+  async setStock(item: BoxItem, target: number, expected: number): Promise<void> {
+    const warehouseId = this.warehouseService.getSelectedWarehouseId();
+    if (!warehouseId) return;
+    const result = await this.itemActions.setStock(warehouseId, item, target, expected);
+    if (result) this.upsertItem(result.item);
   }
 
   async moveItem(item: BoxItem): Promise<void> {

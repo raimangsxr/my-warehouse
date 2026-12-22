@@ -24,7 +24,7 @@ describe('BatchCaptureComponent', () => {
   }
 
   function choose(fixture: Awaited<ReturnType<typeof setup>>, names: string[]) {
-    const input = fixture.nativeElement.querySelector('input[type="file"]') as HTMLInputElement;
+    const input = fixture.nativeElement.querySelector('[data-testid="batch-gallery-input"]') as HTMLInputElement;
     const files = names.map((name) => new File(['x'], name, { type: 'image/jpeg' }));
     Object.defineProperty(input, 'files', { value: files, configurable: true });
     input.dispatchEvent(new Event('change'));
@@ -66,19 +66,27 @@ describe('BatchCaptureComponent', () => {
     expect(uploaded).not.toHaveBeenCalled();
   });
 
-  it('opens the file picker when the device has no camera', async () => {
+  it('keeps camera capture separate from the multiple gallery picker', async () => {
     const fixture = await setup();
-    const input = fixture.nativeElement.querySelector('input[type="file"]') as HTMLInputElement;
-    const click = vi.spyOn(input, 'click').mockImplementation(() => undefined);
+    const cameraInput = fixture.nativeElement.querySelector('[data-testid="batch-camera-input"]') as HTMLInputElement;
+    const galleryInput = fixture.nativeElement.querySelector('[data-testid="batch-gallery-input"]') as HTMLInputElement;
+    const cameraClick = vi.spyOn(cameraInput, 'click').mockImplementation(() => undefined);
+    const galleryClick = vi.spyOn(galleryInput, 'click').mockImplementation(() => undefined);
     const original = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
     Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true });
     try {
-      fixture.componentInstance.open();
+      fixture.componentInstance.openCamera();
+      fixture.componentInstance.openPicker();
     } finally {
       if (original) Object.defineProperty(navigator, 'mediaDevices', original);
       else delete (navigator as unknown as Record<string, unknown>)['mediaDevices'];
     }
-    expect(click).toHaveBeenCalled();
+    expect(cameraClick).toHaveBeenCalledOnce();
+    expect(galleryClick).toHaveBeenCalledOnce();
+    expect(cameraInput.getAttribute('capture')).toBe('environment');
+    expect(cameraInput.multiple).toBe(false);
+    expect(galleryInput.hasAttribute('capture')).toBe(false);
+    expect(galleryInput.multiple).toBe(true);
     expect(fixture.componentInstance.overlayOpen()).toBe(false);
   });
 });

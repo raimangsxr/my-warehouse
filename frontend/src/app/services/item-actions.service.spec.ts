@@ -77,6 +77,43 @@ describe('ItemActionsService', () => {
     expect((await pending)?.stock).toBe(0);
   });
 
+  it('sets stock with the opening value and returns the server response', async () => {
+    const item = testItem({ id: 'set-stock', stock: 1 });
+    const pending = service.setStock('wh-test', item, 300, 1);
+    const req = httpMock.expectOne(`${base}/set-stock/stock/set`);
+    expect(req.request.body).toMatchObject({ target_stock: 300, expected_stock: 1 });
+    expect(req.request.body.command_id).toEqual(expect.any(String));
+    req.flush(testItem({ id: 'set-stock', stock: 300 }));
+    expect(await pending).toMatchObject({ conflict: false, item: { stock: 300 } });
+  });
+
+  it('queues the exact same absolute command id after a connectivity failure', async () => {
+    const item = testItem({ id: 'offline-set', stock: 4 });
+    const pending = service.setStock('wh-test', item, 300, 4);
+    const req = httpMock.expectOne(`${base}/offline-set/stock/set`);
+    const commandId = req.request.body.command_id;
+    req.error(new ProgressEvent('error'), { status: 0, statusText: 'offline' });
+    expect(await pending).toMatchObject({ conflict: false, item: { stock: 300 } });
+    expect(enqueue).toHaveBeenCalledWith('wh-test', {
+      command_id: commandId,
+      type: 'stock.set',
+      entity_id: 'offline-set',
+      payload: { target_stock: 300, expected_stock: 4 },
+    });
+  });
+
+  it('surfaces the current value after a 409 and requires another edit', async () => {
+    const info = vi.spyOn(notifications, 'info');
+    const pending = service.setStock('wh-test', testItem({ id: 'conflicted-set', stock: 4 }), 300, 4);
+    httpMock.expectOne(`${base}/conflicted-set/stock/set`).flush(
+      { detail: { message: 'Stock changed', current_stock: 8 } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    expect(await pending).toMatchObject({ conflict: true, item: { stock: 8 } });
+    expect(info).toHaveBeenCalledWith('El stock cambió. Comprueba el valor y confirma otra vez.');
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
   it('does not queue or optimistically adjust a medication when the simple stock request is offline', async () => {
     const error = vi.spyOn(notifications, 'error');
     const item = testItem({ id: 'med-offline', stock: 2, box_kind: 'medication' });

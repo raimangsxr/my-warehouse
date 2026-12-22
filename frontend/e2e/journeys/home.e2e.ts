@@ -15,13 +15,24 @@ import {
 const results = (page: import('@playwright/test').Page) => page.getByRole('main');
 const summary = (page: import('@playwright/test').Page) => page.locator('.home__summary');
 
+async function setVisibleStock(page: import('@playwright/test').Page, itemName: string, expected: number, target: number): Promise<void> {
+  const control = page.locator('app-item-row, app-item-card, tbody tr')
+    .filter({ hasText: itemName })
+    .locator('mw-direct-quantity')
+    .first();
+  await control.getByRole('button', { name: `Stock: ${expected}, editar` }).click();
+  const dialog = page.getByRole('dialog', { name: `Editar stock de ${itemName}` });
+  await dialog.getByRole('spinbutton', { name: 'Stock' }).fill(String(target));
+  await dialog.getByRole('button', { name: 'Confirmar' }).click();
+}
+
 test.describe('Inicio', () => {
   test.beforeEach(async ({ loginAs }) => {
     await loginAs('ana');
   });
 
   test('buscar filtra por nombre, descripción, tags y alias, sin ubicación propia', async ({ page, api }, testInfo) => {
-    void api;
+    api.items.find((item) => item.id === 'item-taladro')!.highlight_note = 'Caja azul';
     await visit(page, testInfo, '/app/home', 'Taladro percutor');
     await expect(summary(page)).toContainText('4 artículos');
     await expect(summary(page)).toContainText('7 unidades');
@@ -34,6 +45,9 @@ test.describe('Inicio', () => {
     await page.getByRole('searchbox', { name: 'Buscar artículo' }).fill('balda');
     await expect(summary(page)).toContainText('0 artículos');
     await expect(page.getByText('No hay artículos para los filtros seleccionados')).toBeVisible();
+    await page.getByRole('searchbox', { name: 'Buscar artículo' }).fill('caja azul');
+    await expect(summary(page)).toContainText('1 artículo ');
+    await expect(results(page).getByText('Taladro percutor', { exact: true }).first()).toBeVisible();
   });
 
   test('filtros rápidos: Todos, Favoritos, Sin stock y Con foto', async ({ page, api }, testInfo) => {
@@ -89,13 +103,16 @@ test.describe('Inicio', () => {
     await expect(summary(page)).toContainText('4 artículos');
   });
 
-  test('ajustar stock, con el restar deshabilitado en cero, y marcar favorito', async ({ page, api }, testInfo) => {
+  test('editar el stock directamente desde tarjeta o fila y marcar favorito', async ({ page, api }, testInfo) => {
     await visit(page, testInfo, '/app/home', 'Juego de destornilladores');
-    await page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' }).first().click();
-    await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(5);
-    await page.getByRole('button', { name: 'Restar una unidad de Juego de destornilladores' }).first().click();
+    await setVisibleStock(page, 'Juego de destornilladores', 4, 5);
+    expect(api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(5);
+    await setVisibleStock(page, 'Juego de destornilladores', 5, 4);
     await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(4);
-    await expect(page.getByRole('button', { name: 'Restar una unidad de Alargador 5 m' }).first()).toBeDisabled();
+    const zeroStockControl = page.locator('app-item-row, app-item-card, app-item-list')
+      .filter({ hasText: 'Alargador 5 m' })
+      .getByRole('button', { name: 'Stock: 0, editar' });
+    await expect(zeroStockControl.first()).toBeEnabled();
 
     if (isMobileProject(testInfo)) {
       const detail = await openItem(page, testInfo, 'Juego de destornilladores');
@@ -107,8 +124,31 @@ test.describe('Inicio', () => {
     await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.is_favorite).toBe(true);
   });
 
+  test('un conflicto online muestra el stock vigente y exige confirmar otra vez', async ({ page, api }, testInfo) => {
+    await visit(page, testInfo, '/app/home', 'Juego de destornilladores');
+    api.conflictNextStockSet('item-destornilladores', 6);
+    const before = api.callsTo('POST', /\/stock\/set$/).length;
+    await setVisibleStock(page, 'Juego de destornilladores', 4, 5);
+    await expectToast(page, 'El stock cambió. Comprueba el valor y confirma otra vez.');
+    await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(6);
+
+    const currentControl = page.locator('app-item-row, app-item-card, app-item-list')
+      .filter({ hasText: 'Juego de destornilladores' })
+      .locator('mw-direct-quantity')
+      .first();
+    await currentControl.getByRole('button', { name: 'Stock: 6, editar' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Editar stock de Juego de destornilladores' });
+    await dialog.getByRole('spinbutton', { name: 'Stock' }).fill('5');
+    await dialog.getByRole('button', { name: 'Cancelar' }).click();
+    expect(api.callsTo('POST', /\/stock\/set$/)).toHaveLength(before + 1);
+    expect(api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(6);
+
+    await setVisibleStock(page, 'Juego de destornilladores', 6, 5);
+    await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(5);
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
   test('el detalle muestra los datos del artículo y se cierra con Escape', async ({ page, api }, testInfo) => {
-    void api;
     await visit(page, testInfo, '/app/home', 'Taladro percutor');
     if (!isMobileProject(testInfo)) {
       await page.getByRole('button', { name: 'Abrir Taladro percutor' }).focus();
@@ -123,7 +163,12 @@ test.describe('Inicio', () => {
     await expect(detail).toContainText('#eléctrico');
     await expect(detail).toContainText('taladradora');
     await expect(detail.getByRole('navigation', { name: 'Ruta de la caja' }).getByRole('link', { name: 'Herramientas' })).toHaveAttribute('href', '/app/boxes/box-herramientas');
-    await expect(detail.getByRole('button', { name: 'Sumar una unidad a Taladro percutor' })).toBeVisible();
+    await expect(detail.getByRole('button', { name: /Stock: 1, editar/ })).toBeVisible();
+    await detail.getByRole('button', { name: 'Stock: 1, editar' }).click();
+    const stockDialog = page.getByRole('dialog', { name: 'Editar stock de Taladro percutor' });
+    await stockDialog.getByRole('spinbutton', { name: 'Stock' }).fill('12');
+    await stockDialog.getByRole('button', { name: 'Confirmar' }).click();
+    await expect.poll(() => api.items.find((item) => item.id === 'item-taladro')!.stock).toBe(12);
     await expectNoHorizontalOverflow(page, testInfo, 'item detail');
 
     if (isMobileProject(testInfo)) {
@@ -241,9 +286,9 @@ test.describe('Inicio', () => {
     await page.addInitScript(() => localStorage.setItem('home_view_mode', 'list'));
     await visit(page, testInfo, '/app/home', 'Juego de destornilladores');
     await expect(page.getByRole('table')).toBeVisible();
-    await page.getByRole('button', { name: 'Restar una unidad de Juego de destornilladores' }).click();
+    await setVisibleStock(page, 'Juego de destornilladores', 4, 3);
     await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(3);
-    await page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' }).click();
+    await setVisibleStock(page, 'Juego de destornilladores', 3, 4);
     await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(4);
   });
 
@@ -265,10 +310,14 @@ test.describe('Inicio', () => {
     await visit(page, testInfo, '/app/home', 'Juego de destornilladores');
     await expect(page.getByRole('button', { name: /Enviar (comandos )?pendientes/ })).toHaveCount(0);
     await context.setOffline(true);
-    const stockRoute = /\/api\/warehouses\/[^/]+\/items\/[^/]+\/stock\/adjust$/;
-    await page.route(stockRoute, (route) => route.abort('internetdisconnected'));
-    await page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' }).first().click();
-    await expectToast(page, 'Sin conexión: ajuste de stock en cola para sincronizar');
+    const stockRoute = /\/api\/warehouses\/[^/]+\/items\/[^/]+\/stock\/set$/;
+    let requestCommandId = '';
+    await page.route(stockRoute, (route) => {
+      requestCommandId = String(route.request().postDataJSON().command_id);
+      return route.abort('internetdisconnected');
+    });
+    await setVisibleStock(page, 'Juego de destornilladores', 4, 5);
+    await expectToast(page, 'Sin conexión: cambio de stock en cola para sincronizar');
     await page.unroute(stockRoute);
     await context.setOffline(false);
     const pill = page.getByRole('button', { name: /^Estado de sincronización/ });
@@ -277,7 +326,7 @@ test.describe('Inicio', () => {
     await page.getByRole('button', { name: 'Sincronizar ahora' }).click();
     await expectToast(page, 'Sincronización completada.');
     expect(api.pushed).toHaveLength(1);
-    expect(api.pushed[0]).toMatchObject({ type: 'stock.adjust', entity_id: 'item-destornilladores', payload: { delta: 1 } });
+    expect(api.pushed[0]).toMatchObject({ type: 'stock.set', command_id: requestCommandId, entity_id: 'item-destornilladores', payload: { target_stock: 5, expected_stock: 4 } });
     expect(api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(5);
   });
 
@@ -356,10 +405,12 @@ test.describe('Inicio en móvil: gestos', () => {
     await expect(page).toHaveURL(/\/app\/home$/);
   });
 
-  test('un deslizamiento sobre un botón no lo activa ni abre el artículo', async ({ page, api }, testInfo) => {
+  test('un deslizamiento sobre la edición directa no la activa ni abre el artículo', async ({ page, api }, testInfo) => {
+    test.skip(!isMobileProject(testInfo), 'La fila compacta y los gestos solo aparecen en móvil; escritorio prueba stock en tarjeta, lista y detalle.');
     await visit(page, testInfo, '/app/home', 'Juego de destornilladores');
-    const plus = page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' });
-    await touchGesture(plus, [[-15, 0], [-40, 1]]);
+    const editor = page.locator('app-item-row').filter({ hasText: 'Juego de destornilladores' }).locator('mw-direct-quantity');
+    const trigger = editor.getByRole('button', { name: 'Stock: 4, editar' });
+    await touchGesture(trigger, [[-15, 0], [-40, 1]]);
     await page.waitForTimeout(100);
     expect(api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(4);
     await expect(page).toHaveURL(/\/app\/home$/);
@@ -367,8 +418,10 @@ test.describe('Inicio en móvil: gestos', () => {
     await touchGesture(row(page, 'Juego de destornilladores').locator('.mw-row__track'), [[2, 20], [3, 60]], { click: false });
     await expect(page.getByRole('button', { name: 'Papelera Juego de destornilladores' })).toBeHidden();
     // A plain tap still works.
-    await plus.click();
-    await expect.poll(() => api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(5);
+    await trigger.click();
+    await expect(page.getByRole('dialog', { name: 'Editar stock de Juego de destornilladores' })).toBeVisible();
+    await page.getByRole('dialog', { name: 'Editar stock de Juego de destornilladores' }).getByRole('button', { name: 'Cancelar' }).click();
+    expect(api.items.find((item) => item.id === 'item-destornilladores')!.stock).toBe(4);
   });
 
   test('mantener pulsada una fila inicia la selección con ese artículo', async ({ page, api }, testInfo) => {
@@ -412,7 +465,7 @@ test.describe('Inicio en móvil: gestos', () => {
     await visit(page, testInfo, '/app/home', 'Taladro percutor');
     await page.getByRole('button', { name: 'Añadir', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: 'Añadir' });
-    const handle = sheet.locator('.mw-sheet__handle');
+    const handle = sheet.locator('.mw-sheet__grip-hit-area');
     await touchGesture(handle, [[0, 20], [0, 40]], { click: false });
     await expect(sheet).toBeVisible();
     await touchGesture(handle, [[0, 40], [0, 130]], { click: false });

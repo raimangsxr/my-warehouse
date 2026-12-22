@@ -94,6 +94,18 @@ export interface RecordedCall {
 
 const T0 = '2026-11-02T09:00:00.000Z';
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+function normalizeSearchText(value: string): string {
+  const decomposed = value.toLocaleLowerCase().normalize('NFD');
+  let normalized = '';
+  for (const character of decomposed) {
+    if (/\p{Mark}/u.test(character)) {
+      if (character === '\u0303' && normalized.endsWith('n')) normalized += character;
+      continue;
+    }
+    normalized += character;
+  }
+  return normalized;
+}
 
 // 1x1 transparent PNG
 const PNG = Buffer.from(
@@ -296,6 +308,29 @@ export class MockApi {
     this.overrides.push({ method, pattern, status, body: { detail }, times });
   }
 
+  conflictNextStockSet(itemId: string, currentStock: number): void {
+    const target = this.items.find((entry) => entry.id === itemId);
+    if (!target) throw new Error(`Unknown item: ${itemId}`);
+    target.stock = currentStock;
+    this.overrides.push({
+      method: 'POST',
+      pattern: new RegExp(`/items/${itemId}/stock/set$`),
+      status: 409,
+      body: { detail: { message: 'Stock changed since editing began', current_stock: currentStock } },
+      times: 1,
+    });
+  }
+
+  completeDraftReprocessing(draftId: string, status: 'ready' | 'error', errorMessage?: string): void {
+    const target = this.drafts.find((entry) => entry.id === draftId);
+    if (!target) throw new Error(`Unknown draft: ${draftId}`);
+    target.status = status;
+    target.error_message = status === 'error' ? errorMessage ?? 'No se pudo reprocesar el borrador.' : null;
+    target.can_save = status === 'ready' && target.is_complete;
+    const parent = this.batches.find((entry) => entry.id === target.batch_id);
+    if (parent) this.refreshBatch(parent);
+  }
+
   callsTo(method: string, pattern: RegExp): RecordedCall[] {
     return this.calls.filter((call) => call.method === method && pattern.test(call.path));
   }
@@ -418,6 +453,10 @@ export class MockApi {
       this.requireAdmin(user.id, body?.warehouse_id);
       const conflict = this.conflicts.find((entry) => entry.id === body?.conflict_id);
       if (!conflict) throw new HttpError(404, 'Conflict not found');
+      if (body?.resolution === 'keep_client' && conflict.entity_type === 'stock') {
+        const target = this.findItem(body.warehouse_id, conflict.entity_id);
+        target.stock = Number(conflict.client_payload['target_stock'] ?? target.stock);
+      }
       conflict.status = 'resolved';
       conflict.resolved_at = new Date().toISOString();
       return { body: { message: 'Resolved' } };
@@ -560,6 +599,7 @@ export class MockApi {
       const targetBox = this.findBox(warehouseId, body?.box_id);
       const created = item(`item-${this.nextId()}`, warehouseId, body.box_id, body.name, {
         description: body.description ?? null,
+        highlight_note: body.highlight_note ?? null,
         photo_url: body.photo_url ?? null,
         tags: body.tags ?? [],
         aliases: body.aliases ?? [],
@@ -634,11 +674,17 @@ export class MockApi {
         }
       }
     }
-    if ((match = m(/^\/items\/([^/]+)\/(favorite|restore|stock\/adjust)$/)) && method === 'POST') {
+    if ((match = m(/^\/items\/([^/]+)\/(favorite|restore|stock\/adjust|stock\/set)$/)) && method === 'POST') {
       const target = this.findItem(warehouseId, match[1], match[2] === 'restore');
       if (match[2] === 'favorite') target.is_favorite = !!body?.is_favorite;
       if (match[2] === 'restore') target.deleted_at = null;
       if (match[2] === 'stock/adjust') target.stock = Math.max(0, target.stock + Number(body?.delta ?? 0));
+      if (match[2] === 'stock/set') {
+        if (target.stock !== Number(body?.expected_stock)) {
+          throw new HttpError(409, 'Stock changed since editing began');
+        }
+        target.stock = Number(body?.target_stock ?? target.stock);
+      }
       target.version += 1;
       return { body: this.itemView(target) };
     }
@@ -646,7 +692,7 @@ export class MockApi {
       const target = this.findItem(warehouseId, match[1]);
       if (method === 'GET') return { body: this.itemView(target) };
       if (method === 'PATCH') {
-        Object.assign(target, pick(body, ['box_id', 'name', 'description', 'photo_url', 'tags', 'aliases']));
+        Object.assign(target, pick(body, ['box_id', 'name', 'description', 'highlight_note', 'photo_url', 'tags', 'aliases']));
         target.version += 1;
         return { body: this.itemView(target) };
       }
@@ -692,11 +738,15 @@ export class MockApi {
       }
       if (action === 'start' && method === 'POST') {
         for (const entry of this.draftsOf(target.id)) {
-          if (this.aiUnconfigured && entry.status === 'uploaded') {
+          if (body?.retry_errors && entry.status === 'error') {
+            entry.status = 'processing';
+            entry.error_message = null;
+            entry.can_save = false;
+          } else if (this.aiUnconfigured && entry.status === 'uploaded') {
             entry.status = 'error';
             entry.error_message = 'No hay API key de IA configurada para procesar el lote.';
             entry.can_save = false;
-          } else if (entry.status === 'uploaded' || (body?.retry_errors && entry.status === 'error')) {
+          } else if (entry.status === 'uploaded') {
             entry.status = 'ready';
             entry.name = entry.name ?? 'Objeto detectado';
             entry.error_message = null;
@@ -704,6 +754,9 @@ export class MockApi {
           }
         }
         this.refreshBatch(target);
+        if (body?.retry_errors && this.draftsOf(target.id).some((entry) => entry.status === 'processing')) {
+          target.status = 'processing';
+        }
         const response: IntakeBatchStartResponse = { message: 'Processing started', batch: target };
         return { body: response };
       }
@@ -713,6 +766,7 @@ export class MockApi {
           if (entry.status === 'ready' || (body?.include_review && entry.status === 'review')) {
             const newItem = item(`item-${this.nextId()}`, warehouseId, target.target_box_id, entry.name ?? 'Artículo', {
               tags: entry.tags,
+              highlight_note: entry.highlight_note,
               stock: entry.quantity,
             });
             this.items.push(newItem);
@@ -733,15 +787,14 @@ export class MockApi {
       if (!target) throw new HttpError(404, 'Draft not found');
       const parent = this.batches.find((entry) => entry.id === target.batch_id)!;
       if (match[2] && method === 'POST') {
-        target.status = 'ready';
-        target.name = target.name ?? 'Objeto detectado';
+        target.status = 'processing';
         target.error_message = null;
-        target.can_save = target.is_complete;
+        target.can_save = false;
         this.refreshBatch(parent);
         return { body: { message: 'Reprocessing', batch: parent } satisfies IntakeBatchStartResponse };
       }
       if (method === 'PATCH') {
-        Object.assign(target, pick(body, ['name', 'description', 'tags', 'aliases', 'quantity', 'medication_boxes', 'status']));
+        Object.assign(target, pick(body, ['name', 'description', 'highlight_note', 'tags', 'aliases', 'quantity', 'medication_boxes', 'status']));
         if (Array.isArray(body?.medication_boxes)) {
           target.quantity = body.medication_boxes.length;
           target.is_complete = body.medication_boxes.length > 0 && body.medication_boxes.every(
@@ -1446,7 +1499,7 @@ export class MockApi {
   }
 
   private listItems(warehouseId: string, query: URLSearchParams): Item[] {
-    const q = (query.get('q') ?? '').toLowerCase();
+    const q = normalizeSearchText(query.get('q') ?? '');
     const tag = query.get('tag');
     return this.items
       .filter((entry) => entry.warehouse_id === warehouseId)
@@ -1455,16 +1508,21 @@ export class MockApi {
       .filter((entry) => query.get('favorites_only') !== 'true' || entry.is_favorite)
       .filter((entry) => query.get('stock_zero') !== 'true' || entry.stock === 0)
       .filter((entry) => !query.has('with_photo') || (query.get('with_photo') === 'true') === !!entry.photo_url)
-      .filter((entry) => !q || [entry.name, entry.description ?? '', ...entry.tags, ...entry.aliases].join(' ').toLowerCase().includes(q))
+      .filter((entry) => !q || normalizeSearchText([entry.name, entry.description ?? '', entry.highlight_note ?? '', ...entry.tags, ...entry.aliases].join(' ')).includes(q))
       .map((entry) => this.itemView(entry));
   }
 
   private boxItems(warehouseId: string, boxId: string, q: string): BoxItem[] {
     this.findBox(warehouseId, boxId);
     const ids = new Set([boxId, ...this.descendants(boxId).map((entry) => entry.id)]);
-    const query = new URLSearchParams(q ? { q } : {});
-    return this.listItems(warehouseId, query)
-      .filter((entry) => ids.has(entry.box_id))
+    return this.items
+      .filter((entry) => entry.warehouse_id === warehouseId && !entry.deleted_at && ids.has(entry.box_id))
+      .filter((entry) => {
+        const needle = normalizeSearchText(q.trim());
+        const path = this.pathOf(entry.box_id).map((part) => part.name).join(' ');
+        return !needle || normalizeSearchText([entry.name, entry.description ?? '', entry.highlight_note ?? '', ...entry.tags, ...entry.aliases, path].join(' ')).includes(needle);
+      })
+      .map((entry) => this.itemView(entry))
       .map((entry) => ({ ...entry, box_path_ids: this.pathOf(entry.box_id).map((part) => part.id) }));
   }
 
@@ -1524,16 +1582,38 @@ export class MockApi {
     const warehouseId = body?.warehouse_id;
     this.requireMember(userId, warehouseId);
     const applied: string[] = [];
+    const conflicts: SyncConflict[] = [];
     for (const command of body?.commands ?? []) {
       this.pushed.push(command);
       const target = this.items.find((entry) => entry.id === command.entity_id);
       if (target && command.type === 'stock.adjust') target.stock = Math.max(0, target.stock + Number(command.payload?.delta ?? 0));
+      if (target && command.type === 'stock.set') {
+        if (target.stock !== Number(command.payload?.expected_stock)) {
+          const conflict: SyncConflict = {
+            id: `conflict-${this.nextId()}`,
+            warehouse_id: warehouseId,
+            command_id: command.command_id,
+            entity_type: 'stock',
+            entity_id: target.id,
+            base_version: null,
+            server_version: null,
+            client_payload: command.payload,
+            status: 'open',
+            created_at: new Date().toISOString(),
+            resolved_at: null,
+          };
+          this.conflicts.push(conflict);
+          conflicts.push(conflict);
+          continue;
+        }
+        target.stock = Number(command.payload?.target_stock ?? target.stock);
+      }
       if (target && command.type === 'item.favorite') target.is_favorite = true;
       if (target && command.type === 'item.unfavorite') target.is_favorite = false;
       applied.push(command.command_id);
       this.seq += 1;
     }
-    return { applied_command_ids: applied, skipped_command_ids: [], conflicts: [], last_seq: this.seq };
+    return { applied_command_ids: applied, skipped_command_ids: [], conflicts, last_seq: this.seq };
   }
 
   private nextId(): number {
@@ -1583,6 +1663,7 @@ function item(id: string, warehouseId: string, boxId: string, name: string, over
     box_id: boxId,
     name,
     description: null,
+    highlight_note: null,
     photo_url: null,
     tags: [],
     aliases: [],
@@ -1638,6 +1719,7 @@ function draft(id: string, batchId: string, position: number, status: IntakeDraf
     position,
     name: null,
     description: null,
+    highlight_note: null,
     tags: [],
     aliases: [],
     confidence: 0.9,

@@ -17,6 +17,7 @@ from app.models.refresh_token import RefreshToken
 from app.models.reorganization import ReorganizationPlan, ReorganizationStep
 from app.models.smtp_setting import SMTPSetting
 from app.models.stock_movement import StockMovement
+from app.models.stock_set_command import StockSetCommand
 from app.models.sync_conflict import SyncConflict
 from app.models.user import User
 from app.models.warehouse import Warehouse
@@ -44,6 +45,7 @@ __all__ = [
     "ReorganizationStep",
     "SMTPSetting",
     "StockMovement",
+    "StockSetCommand",
     "SyncConflict",
     "User",
     "Warehouse",

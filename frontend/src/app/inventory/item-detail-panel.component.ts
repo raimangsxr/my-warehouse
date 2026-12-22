@@ -11,10 +11,11 @@ import { MedicationBox, MedicationBoxService, MedicationContentLevel } from '../
 import { WarehouseService } from '../services/warehouse.service';
 import { MwButtonDirective } from '../ui/button.directive';
 import { compareMedicationBoxes } from '../ui/medication-expiry';
-import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwDirectQuantityComponent } from '../ui/direct-quantity.component';
 import { MwContentLevelToggleComponent } from '../ui/content-level-toggle.component';
 import { MwMedicationExpiryBadgeComponent } from '../ui/medication-expiry-badge.component';
 import { ItemRecentActivityComponent } from '../activity/item-recent-activity.component';
+import { ItemHighlightNoteComponent } from './item-highlight-note.component';
 
 /**
  * Item detail: photo, name, description, navigable box path, stock stepper, tags, aliases and
@@ -24,7 +25,7 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
 @Component({
   selector: 'app-item-detail-panel',
   standalone: true,
-  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MwButtonDirective, MwQuantityStepperComponent, MwContentLevelToggleComponent, MwMedicationExpiryBadgeComponent, ItemRecentActivityComponent],
+  imports: [PrivateMediaDirective, RouterLink, MatIconModule, MwButtonDirective, MwDirectQuantityComponent, MwContentLevelToggleComponent, MwMedicationExpiryBadgeComponent, ItemRecentActivityComponent, ItemHighlightNoteComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="mw-detail" [attr.aria-labelledby]="headingId()">
@@ -44,7 +45,13 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
           <mat-icon aria-hidden="true">image</mat-icon>
           <span>Sin foto</span>
         }
+        @if (item().highlight_note && item().photo_url) {
+          <mw-item-highlight-note [note]="item().highlight_note!" variant="overlay" />
+        }
       </div>
+      @if (item().highlight_note && !item().photo_url) {
+        <mw-item-highlight-note [note]="item().highlight_note!" />
+      }
 
       <div class="mw-detail__title-row">
         <h2 class="mw-detail__name" [id]="headingId()" tabindex="-1">{{ item().name }}</h2>
@@ -85,7 +92,7 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
       @if (item().box_kind !== 'medication') {
       <div class="mw-detail__stock">
         <span class="mw-detail__label">Stock</span>
-        <mw-quantity-stepper label="Stock" [value]="item().stock" [itemName]="item().name" (changed)="stockAdjust.emit($event)" />
+        <mw-direct-quantity label="Stock" [value]="item().stock" [itemName]="item().name" [min]="0" (confirmedWithExpected)="stockSet.emit($event)" />
       </div>
 
       }
@@ -181,6 +188,7 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
   styles: [
     `
       :host { display: block; min-width: 0; }
+      :host:has(.mq--sheet-open) { position: relative; z-index: 1302; }
       .mw-detail { display: grid; gap: var(--mw-space-4); min-width: 0; font-family: var(--mw-font-family); color: var(--mw-color-ink-2); }
       .mw-detail__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--mw-space-2); }
       .mw-detail__eyebrow { color: var(--mw-color-muted); font-size: var(--mw-font-size-xs); font-weight: var(--mw-font-weight-semibold); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -191,7 +199,7 @@ import { ItemRecentActivityComponent } from '../activity/item-recent-activity.co
       .mw-detail__close:hover, .mw-detail__star:hover { background: var(--mw-color-surface-hover); color: var(--mw-color-ink); }
       .mw-detail__star--on, .mw-detail__star--on:hover { color: var(--mw-color-warning); }
       .mw-detail__photo {
-        display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--mw-radius-lg); background: var(--mw-color-surface-muted);
+        position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--mw-radius-lg); background: var(--mw-color-surface-muted);
       }
       .mw-detail__photo img { min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: contain; object-position: center center; }
       .mw-detail__photo--empty { gap: var(--mw-space-1); align-content: center; color: var(--mw-color-subtle); font-size: var(--mw-font-size-sm); }
@@ -249,6 +257,7 @@ export class ItemDetailPanelComponent implements OnChanges {
   readonly closed = output<void>();
   readonly favoriteToggle = output<void>();
   readonly stockAdjust = output<1 | -1>();
+  readonly stockSet = output<{ target: number; expected: number }>();
   readonly move = output<void>();
   readonly trash = output<void>();
   readonly reprocess = output<void>();

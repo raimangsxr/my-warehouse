@@ -268,7 +268,7 @@ test.describe('Búsqueda global', () => {
 });
 
 test.describe('Indicador de sincronización', () => {
-  const stockRoute = /\/api\/warehouses\/[^/]+\/items\/[^/]+\/stock\/adjust$/;
+  const stockRoute = /\/api\/warehouses\/[^/]+\/items\/[^/]+\/stock\/set$/;
 
   async function queueOfflineStock(page: Page, context: import('@playwright/test').BrowserContext, testInfo: TestInfo): Promise<void> {
     await visit(page, testInfo, '/app/home', 'Juego de destornilladores');
@@ -276,8 +276,12 @@ test.describe('Indicador de sincronización', () => {
     await context.setOffline(true);
     await expect(syncPill(page)).toHaveAccessibleName('Estado de sincronización: Sin conexión');
     await page.route(stockRoute, (route) => route.abort('internetdisconnected'));
-    await page.getByRole('button', { name: 'Sumar una unidad a Juego de destornilladores' }).first().click();
-    await expectToast(page, 'Sin conexión: ajuste de stock en cola para sincronizar');
+    const control = page.locator('app-item-row, app-item-card').filter({ hasText: 'Juego de destornilladores' }).locator('mw-direct-quantity');
+    await control.getByRole('button', { name: 'Stock: 4, editar' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Editar stock de Juego de destornilladores' });
+    await dialog.getByRole('spinbutton', { name: 'Stock' }).fill('5');
+    await dialog.getByRole('button', { name: 'Confirmar' }).click();
+    await expectToast(page, 'Sin conexión: cambio de stock en cola para sincronizar');
     // Navigation keeps working while offline.
     await openNav(page, testInfo, 'Cajas');
     await expect(page).toHaveURL(/\/app\/boxes$/);
@@ -297,7 +301,7 @@ test.describe('Indicador de sincronización', () => {
       await expectToast(page, 'Sincronización completada.');
       await expect(syncPill(page)).toHaveAccessibleName('Estado de sincronización: Al día');
       expect(api.pushed).toHaveLength(1);
-      expect(api.pushed[0]).toMatchObject({ type: 'stock.adjust', entity_id: 'item-destornilladores', payload: { delta: 1 } });
+      expect(api.pushed[0]).toMatchObject({ type: 'stock.set', entity_id: 'item-destornilladores', payload: { target_stock: 5, expected_stock: 4 } });
       expect(api.callsTo('GET', /^\/sync\/pull$/)).toHaveLength(persona === 'ana' ? 1 : 0);
       await expectNoHorizontalOverflow(page, testInfo, 'sync popover');
     });

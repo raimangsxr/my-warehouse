@@ -35,7 +35,7 @@ describe('ItemDetailPanelComponent', () => {
     const events: string[] = [];
     const panel = fixture.componentInstance;
     for (const name of ['closed', 'favoriteToggle', 'move', 'trash', 'reprocess'] as const) panel[name].subscribe(() => events.push(name));
-    panel.stockAdjust.subscribe((delta) => events.push(`stock:${delta}`));
+    panel.stockSet.subscribe(({ target, expected }) => events.push(`stock:${target}:${expected}`));
     const button = (label: string) => Array.from(el.querySelectorAll('button')).find((node) => (node.getAttribute('aria-label') ?? node.textContent?.replace(node.querySelector('mat-icon')?.textContent ?? '', '').trim()) === label) as HTMLButtonElement | undefined;
     return { fixture, el, panel, events, button, httpMock };
   }
@@ -59,14 +59,22 @@ describe('ItemDetailPanelComponent', () => {
   });
 
   it('emits its actions and hides close and reprocess unless enabled', () => {
-    const { events, button } = render();
+    const { fixture, el, events, button } = render();
     expect(button('Cerrar detalle')).toBeUndefined();
     expect(button('Reprocesar etiquetas')).toBeUndefined();
     button('Favorito Taladro')!.click();
-    button('Sumar una unidad a Taladro')!.click();
+    button('Stock: 3, editar')!.click();
+    fixture.detectChanges();
+    const input = el.querySelector('.mq__input') as HTMLInputElement;
+    input.value = '8';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    const submit = el.querySelector('.mq__actions button[type="submit"]') as HTMLButtonElement;
+    submit.click();
+    fixture.detectChanges();
     button('Mover')!.click();
     button('Papelera')!.click();
-    expect(events).toEqual(['favoriteToggle', 'stock:1', 'move', 'trash']);
+    expect(events).toEqual(['favoriteToggle', 'stock:8:3', 'move', 'trash']);
   });
 
   it('offers close and reprocess when asked, and focuses the heading', () => {

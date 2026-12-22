@@ -2,7 +2,7 @@ import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import and_, delete, false, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ from app.models.item_tombstone import ItemTombstone
 from app.models.llm_setting import LLMSetting
 from app.models.medication_box import MedicationBox
 from app.models.stock_movement import StockMovement
+from app.models.stock_set_command import StockSetCommand
 from app.models.sync_conflict import SyncConflict
 from app.models.user import User
 from app.schemas.common import MessageResponse
@@ -34,8 +35,10 @@ from app.schemas.item import (
     ItemResponse,
     ItemUpdateRequest,
     StockAdjustRequest,
+    StockSetRequest,
 )
 from app.services.activity import record_activity
+from app.services.inventory_search import item_search_candidate_filter, item_search_relevance
 from app.services.item_media import (
     discard_quarantined_photo,
     quarantine_item_photo,
@@ -107,6 +110,13 @@ def _is_duplicate_stock_command_error(exc: IntegrityError) -> bool:
     return "UNIQUE constraint failed: stock_movements.item_id, stock_movements.command_id" in str(exc.orig)
 
 
+def _is_duplicate_stock_set_command_error(exc: IntegrityError) -> bool:
+    constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+    if constraint_name is not None:
+        return constraint_name == "uq_stock_set_commands_item_command"
+    return "UNIQUE constraint failed: stock_set_commands.item_id, stock_set_commands.command_id" in str(exc.orig)
+
+
 def _favorite_set(db: Session, user_id: str, item_ids: list[str]) -> set[str]:
     if not item_ids:
         return set()
@@ -139,49 +149,6 @@ def _box_path_from_map(boxes_by_id: dict[str, Box], box_id: str) -> list[str]:
     return path
 
 
-def _search_relevance_score(item: Item, normalized_q: str, path_text: str) -> int:
-    if not normalized_q:
-        return 0
-
-    name = _normalize_search_text(item.name)
-    aliases = [_normalize_search_text(alias) for alias in (item.aliases or [])]
-    tags = [_normalize_search_text(tag) for tag in (item.tags or [])]
-    description = _normalize_search_text(item.description or "")
-    query_terms = normalized_q.split()
-
-    if name == normalized_q:
-        return 100
-    if name.startswith(normalized_q):
-        return 90
-    if normalized_q in name:
-        return 80
-    if len(query_terms) > 1 and all(term in name for term in query_terms):
-        return 75
-    if any(alias == normalized_q or normalized_q in alias for alias in aliases):
-        return 70
-    if any(tag == normalized_q or normalized_q in tag for tag in tags):
-        return 60
-    if normalized_q in description or normalized_q in path_text:
-        return 50
-    if all(term in name or term in description for term in query_terms):
-        return 55
-    return 0
-
-
-def _search_candidate_filter(normalized_q: str, matching_box_ids: set[str]):
-    terms = normalized_q.split()
-    if not terms:
-        return false()
-
-    document_matches = and_(
-        *(Item.search_document.contains(term, autoescape=True) for term in terms)
-    )
-    candidates = [document_matches, Item.search_document.is_(None)]
-    if matching_box_ids:
-        candidates.append(Item.box_id.in_(matching_box_ids))
-    return or_(*candidates)
-
-
 def _serialize_item(
     boxes_by_id: dict[str, Box],
     item: Item,
@@ -196,6 +163,7 @@ def _serialize_item(
         box_id=item.box_id,
         name=item.name,
         description=item.description,
+        highlight_note=item.highlight_note,
         photo_url=item.photo_url,
         tags=item.tags or [],
         aliases=item.aliases or [],
@@ -311,7 +279,7 @@ def list_items(
         matching_box_ids = {
             box_id for box_id, path_text in box_path_texts.items() if normalized_q in path_text
         }
-        query = query.where(_search_candidate_filter(normalized_q, matching_box_ids))
+        query = query.where(item_search_candidate_filter(normalized_q, matching_box_ids))
 
     items = db.scalars(query).all()
 
@@ -328,7 +296,7 @@ def list_items(
         ranked: list[tuple[int, Item]] = []
         for item in items:
             path_text = box_path_texts.get(item.box_id, "")
-            score = _search_relevance_score(item, normalized_q, path_text)
+            score = item_search_relevance(item, normalized_q, path_text)
             if score > 0:
                 ranked.append((score, item))
         ranked.sort(key=lambda row: (-row[0], row[1].name.lower(), -row[1].created_at.timestamp()))
@@ -397,6 +365,7 @@ def create_item(
         box_id=payload.box_id,
         name=payload.name.strip(),
         description=payload.description,
+        highlight_note=payload.highlight_note,
         photo_url=payload.photo_url,
         tags=payload.tags,
         aliases=payload.aliases,
@@ -476,7 +445,7 @@ def create_item(
         entity_id=item.id,
         action="create",
         entity_version=item.version,
-        payload={"name": item.name, "box_id": item.box_id, "box_kind": target_box.kind},
+        payload={"name": item.name, "box_id": item.box_id, "box_kind": target_box.kind, "highlight_note": item.highlight_note},
     )
     if created_initial_stock:
         append_change_log(
@@ -594,11 +563,16 @@ def _record_item_update_activity(
     current = {
         "name": item.name,
         "description": item.description,
+        "highlight_note": item.highlight_note,
         "photo_url": item.photo_url,
         "tags": list(item.tags or []),
         "aliases": list(item.aliases or []),
     }
-    fields = [field for field in ("name", "description", "photo_url", "tags", "aliases") if current[field] != previous[field]]
+    fields = [
+        field
+        for field in ("name", "description", "highlight_note", "photo_url", "tags", "aliases")
+        if current[field] != previous[field]
+    ]
     if fields:
         record_activity(
             db,
@@ -632,6 +606,7 @@ def update_item(
         "box_id": item.box_id,
         "name": item.name,
         "description": item.description,
+        "highlight_note": item.highlight_note,
         "photo_url": item.photo_url,
         "tags": list(item.tags or []),
         "aliases": list(item.aliases or []),
@@ -654,6 +629,9 @@ def update_item(
         item.description = payload.description
         changed = True
         changed_text = True
+    if "highlight_note" in payload.model_fields_set:
+        item.highlight_note = payload.highlight_note
+        changed = True
     if payload.photo_url is not None:
         item.photo_url = payload.photo_url
         changed = True
@@ -695,6 +673,7 @@ def update_item(
                     "box_id": item.box_id,
                     "name": item.name,
                     "description": item.description,
+                    "highlight_note": item.highlight_note,
                     "photo_url": item.photo_url,
                     "tags": item.tags or [],
                     "aliases": item.aliases or [],
@@ -778,6 +757,12 @@ def purge_item(
             delete(StockMovement).where(
                 StockMovement.warehouse_id == warehouse_id,
                 StockMovement.item_id == item_id,
+            )
+        )
+        db.execute(
+            delete(StockSetCommand).where(
+                StockSetCommand.warehouse_id == warehouse_id,
+                StockSetCommand.item_id == item_id,
             )
         )
         db.execute(
@@ -913,6 +898,123 @@ def set_favorite(
     )
 
 
+@router.post("/{item_id}/stock/set", response_model=ItemResponse)
+def set_stock(
+    warehouse_id: str,
+    item_id: str,
+    payload: StockSetRequest,
+    _membership=Depends(require_warehouse_membership),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ItemResponse:
+    # Locking the item row makes the expected-stock check and command insert one
+    # operation across concurrent requests. No-op commands persist without a movement.
+    item = _get_item(db, warehouse_id, item_id, for_update=True)
+    item_box = _get_active_box(db, warehouse_id, item.box_id)
+    if item_box.kind == "medication":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Medication stock must be changed with physical box operations",
+        )
+
+    existing = db.scalar(
+        select(StockSetCommand).where(
+            StockSetCommand.item_id == item_id,
+            StockSetCommand.command_id == payload.command_id,
+        )
+    )
+    current_stock = _stock_map(db, [item.id]).get(item.id, 0)
+    if existing is not None and existing.target_stock != payload.target_stock:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": "Command ID was already used for a different stock target", "current_stock": current_stock},
+        )
+    if existing is None:
+        prior_movement = db.scalar(
+            select(StockMovement.id).where(
+                StockMovement.item_id == item_id,
+                StockMovement.command_id == payload.command_id,
+            )
+        )
+        if prior_movement is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"message": "Command ID was already used for a stock adjustment", "current_stock": current_stock},
+            )
+        if current_stock != payload.expected_stock:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": "Stock changed since editing began",
+                    "current_stock": current_stock,
+                },
+            )
+        delta = payload.target_stock - current_stock
+        db.add(
+            StockSetCommand(
+                warehouse_id=warehouse_id,
+                item_id=item.id,
+                command_id=payload.command_id,
+                expected_stock=payload.expected_stock,
+                target_stock=payload.target_stock,
+            )
+        )
+        try:
+            if delta:
+                db.add(
+                    StockMovement(
+                        warehouse_id=warehouse_id,
+                        item_id=item.id,
+                        delta=delta,
+                        command_id=payload.command_id,
+                    )
+                )
+                append_change_log(
+                    db,
+                    warehouse_id=warehouse_id,
+                    entity_type="stock",
+                    entity_id=item.id,
+                    action="set",
+                    payload={
+                        "target_stock": payload.target_stock,
+                        "expected_stock": payload.expected_stock,
+                        "command_id": payload.command_id,
+                        "delta": delta,
+                    },
+                )
+                record_activity(
+                    db,
+                    warehouse_id=warehouse_id,
+                    actor_user_id=current_user.id,
+                    event_type="stock.adjusted",
+                    entity_type="item",
+                    entity_id=item.id,
+                    metadata={
+                        "delta": delta,
+                        "stock_after": payload.target_stock,
+                        "name": item.name,
+                    },
+                )
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            if not _is_duplicate_stock_set_command_error(exc):
+                raise
+            duplicate = db.scalar(
+                select(StockSetCommand).where(
+                    StockSetCommand.item_id == item_id,
+                    StockSetCommand.command_id == payload.command_id,
+                )
+            )
+            if duplicate is None or duplicate.target_stock != payload.target_stock:
+                raise
+    stock = _stock_map(db, [item.id]).get(item.id, 0)
+    favorite = item.id in _favorite_set(db, current_user.id, [item.id])
+    boxes_by_id = _active_boxes_map(db, warehouse_id)
+    next_expiry = next_expiry_by_item(db, [item.id]).get(item.id)
+    return _serialize_item(boxes_by_id, item, stock, favorite, next_expiry)
+
+
 @router.post("/{item_id}/stock/adjust", response_model=ItemResponse)
 def adjust_stock(
     warehouse_id: str,
@@ -939,6 +1041,18 @@ def adjust_stock(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Medication stock must be changed with physical box operations",
+        )
+
+    prior_set = db.scalar(
+        select(StockSetCommand.id).where(
+            StockSetCommand.item_id == item_id,
+            StockSetCommand.command_id == payload.command_id,
+        )
+    )
+    if prior_set is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Command ID was already used for an absolute stock set",
         )
 
     existing = db.scalar(

@@ -10,16 +10,17 @@ import { MwChipInputComponent } from '../ui/chip-input.component';
 import { MwExpiryInputComponent } from '../ui/expiry-input.component';
 import { MwContentLevelToggleComponent } from '../ui/content-level-toggle.component';
 import { ExpiryMonthYear } from '../ui/medication-expiry';
-import { MwQuantityStepperComponent } from '../ui/quantity-stepper.component';
+import { MwDirectQuantityComponent } from '../ui/direct-quantity.component';
 import { MwStatusBadgeComponent, MwTone } from '../ui/status-badge.component';
 import { DraftUiStatus, UI_STATUS_LABEL, canAdjustQuantity, canMarkReady, draftTitle, uiStatusOf } from './batch-model';
 
-export type DraftField = 'name' | 'description' | 'tags' | 'aliases';
+export type DraftField = 'name' | 'description' | 'highlight_note' | 'tags' | 'aliases';
 
 /** Local edits of a draft; fields marked dirty survive the 5 s refresh. */
 export interface DraftEditorState {
   name: string;
   description: string;
+  highlight_note: string;
   tags: string[];
   aliases: string[];
   medicationBoxes: IntakeDraftMedicationBoxInput[];
@@ -38,6 +39,7 @@ export const STATUS_TONE: Record<DraftUiStatus, MwTone> = {
 export function serverValue(draft: IntakeDraft, field: DraftField): string | string[] {
   if (field === 'name') return draft.name || '';
   if (field === 'description') return draft.description || '';
+  if (field === 'highlight_note') return draft.highlight_note || '';
   return [...((field === 'tags' ? draft.tags : draft.aliases) || [])];
 }
 
@@ -49,6 +51,7 @@ export function editorStateFor(draft: IntakeDraft): DraftEditorState {
   return {
     name: draft.name || '',
     description: draft.description || '',
+    highlight_note: draft.highlight_note || '',
     tags: [...(draft.tags || [])],
     aliases: [...(draft.aliases || [])],
     medicationBoxes: (draft.medication_boxes || []).map((box) => ({
@@ -58,7 +61,7 @@ export function editorStateFor(draft: IntakeDraft): DraftEditorState {
       content_level: box.content_level,
     })),
     dirtyMedicationBoxes: false,
-    dirty: { name: false, description: false, tags: false, aliases: false },
+    dirty: { name: false, description: false, highlight_note: false, tags: false, aliases: false },
   };
 }
 
@@ -83,7 +86,7 @@ export function mergeEditorState(draft: IntakeDraft, existing?: DraftEditorState
   const server = editorStateFor(draft);
   if (!existing) return server;
   const merged = editorStateFor(draft);
-  for (const field of ['name', 'description', 'tags', 'aliases'] as DraftField[]) {
+  for (const field of ['name', 'description', 'highlight_note', 'tags', 'aliases'] as DraftField[]) {
     const keep = existing.dirty[field] && !same(existing[field], server[field]);
     (merged as unknown as Record<DraftField, string | string[]>)[field] = keep ? existing[field] : server[field];
     merged.dirty[field] = keep;
@@ -125,7 +128,7 @@ export function editMedicationBoxes(
 @Component({
   selector: 'app-draft-editor',
   standalone: true,
-  imports: [FormsModule, RouterLink, MatIconModule, PrivateMediaDirective, MwButtonDirective, MwChipInputComponent, MwQuantityStepperComponent, MwStatusBadgeComponent, MwExpiryInputComponent, MwContentLevelToggleComponent],
+  imports: [FormsModule, RouterLink, MatIconModule, PrivateMediaDirective, MwButtonDirective, MwChipInputComponent, MwDirectQuantityComponent, MwStatusBadgeComponent, MwExpiryInputComponent, MwContentLevelToggleComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="de" aria-label="Editar borrador">
@@ -142,6 +145,9 @@ export function editMedicationBoxes(
 
       @if (draft().error_message) {
         <p class="de__error" role="alert">{{ draft().error_message }}</p>
+      }
+      @if (reprocessing()) {
+        <p class="de__processing" role="status" aria-live="polite">Reprocesando…</p>
       }
       @if (draft().warnings.length) {
         <p class="de__warnings">{{ draft().warnings.join(' · ') }}</p>
@@ -168,6 +174,18 @@ export function editMedicationBoxes(
           [ngModel]="state().description"
           (ngModelChange)="changed.emit({ field: 'description', value: $event })"
         ></textarea>
+      </label>
+      <label class="de__field">
+        <span class="de__label">Nota destacada</span>
+        <input
+          class="de__control"
+          maxlength="40"
+          placeholder="Una nota breve para destacar"
+          [disabled]="readOnly()"
+          [ngModel]="state().highlight_note"
+          (ngModelChange)="changed.emit({ field: 'highlight_note', value: $event })"
+        />
+        <span class="de__quantity-hint">Una línea, máximo 40 caracteres.</span>
       </label>
       <mw-chip-input
         label="Etiquetas"
@@ -228,14 +246,14 @@ export function editMedicationBoxes(
       } @else {
         <div class="de__quantity">
           <span class="de__label">{{ draft().status === 'committed' ? 'Stock' : 'Unidades' }}</span>
-          <mw-quantity-stepper
+          <mw-direct-quantity
             [label]="draft().status === 'committed' ? 'Stock' : 'Unidades'"
             [itemName]="title()"
             [value]="draft().quantity"
             [min]="1"
             [max]="9999"
-            [disabled]="committing() || !quantityEditable()"
-            (changed)="quantity.emit($event)"
+            [disabled]="committing() || reprocessing() || !quantityEditable()"
+            (confirmed)="quantity.emit($event)"
           />
           <span class="de__quantity-hint">{{ draft().status === 'committed' ? 'Edita el stock del artículo guardado.' : 'Cantidad que se guardará.' }}</span>
         </div>
@@ -281,6 +299,7 @@ export function editMedicationBoxes(
         margin: 0; padding: var(--mw-space-2) var(--mw-space-3); border-radius: var(--mw-radius-md); background: var(--mw-color-danger-tint);
         color: var(--mw-color-danger); font-size: var(--mw-font-size-sm); overflow-wrap: anywhere;
       }
+      .de__processing { margin: 0; padding: var(--mw-space-2) var(--mw-space-3); border-radius: var(--mw-radius-md); background: var(--mw-color-accent-tint); color: var(--mw-color-accent-strong); font-size: var(--mw-font-size-sm); }
       .de__warnings { margin: 0; color: var(--mw-color-warning); font-size: var(--mw-font-size-sm); }
       .de__field { display: grid; gap: var(--mw-space-1); }
       .de__label { color: var(--mw-color-ink-2); font-size: var(--mw-font-size-sm); font-weight: var(--mw-font-weight-medium); }
@@ -319,6 +338,8 @@ export class DraftEditorComponent {
   readonly state = input.required<DraftEditorState>();
   /** While the batch is being saved nothing can change. */
   readonly committing = input(false, { transform: booleanAttribute });
+  /** Locks this draft from the start of the save/request until a refresh reports its outcome. */
+  readonly reprocessing = input(false, { transform: booleanAttribute });
   readonly closable = input(true, { transform: booleanAttribute });
   readonly medicationTarget = input(false, { transform: booleanAttribute });
   readonly changed = output<{ field: DraftField; value: string | string[] }>();
@@ -335,7 +356,7 @@ export class DraftEditorComponent {
   readonly statusLabel = computed(() => UI_STATUS_LABEL[this.uiStatus()]);
   readonly tone = computed(() => STATUS_TONE[this.uiStatus()]);
   /** Read-only while saving, while processing and once saved. */
-  readonly readOnly = computed(() => this.committing() || this.draft().status === 'processing' || this.draft().status === 'committed');
+  readonly readOnly = computed(() => this.committing() || this.reprocessing() || this.draft().status === 'processing' || this.draft().status === 'committed');
   readonly markable = computed(() => canMarkReady(this.draft()));
   readonly quantityEditable = computed(() => canAdjustQuantity(this.draft()));
   readonly confidenceLabel = computed(() => {

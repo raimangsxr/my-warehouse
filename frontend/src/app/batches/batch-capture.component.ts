@@ -60,7 +60,13 @@ export const PHOTO_ACCEPT = 'image/png,image/jpeg,image/jpg,image/webp,image/hei
       </section>
     }
 
-    <input #photoInput type="file" class="bc__file" [accept]="accept" capture="environment" multiple (change)="onFilesSelected($event)" />
+    <input #cameraInput data-testid="batch-camera-input" type="file" class="bc__file" [accept]="accept" capture="environment" (change)="onFilesSelected($event)" />
+    <input #galleryInput data-testid="batch-gallery-input" type="file" class="bc__file" [accept]="accept" multiple (change)="onFilesSelected($event)" />
+
+    <div class="bc__source-actions" role="group" aria-label="Añadir fotos al lote">
+      <button type="button" mwButton="primary" [disabled]="disabled()" (click)="openCamera()">Hacer foto</button>
+      <button type="button" mwButton="secondary" [disabled]="disabled()" (click)="openPicker()">Elegir de galería</button>
+    </div>
 
     @if (overlayOpen()) {
       <div class="bc__backdrop" (click)="closeCamera()" aria-hidden="true"></div>
@@ -101,6 +107,7 @@ export const PHOTO_ACCEPT = 'image/png,image/jpeg,image/jpg,image/webp,image/hei
     `
       :host { display: contents; }
       .bc__file, .bc__canvas { display: none; }
+      .bc__source-actions { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
       .bc__queue {
         display: grid; gap: var(--mw-space-2); padding: var(--mw-space-3) var(--mw-space-4); border: 1px solid var(--mw-color-border);
         border-radius: var(--mw-radius-lg); background: var(--mw-color-surface); font-family: var(--mw-font-family);
@@ -169,7 +176,8 @@ export class BatchCaptureComponent implements OnDestroy {
   /** Photos still to be sent (queued or uploading). */
   readonly busy = computed(() => this.queuedCount() + this.uploadingCount() > 0);
 
-  private readonly photoInput = viewChild<ElementRef<HTMLInputElement>>('photoInput');
+  private readonly cameraInput = viewChild<ElementRef<HTMLInputElement>>('cameraInput');
+  private readonly galleryInput = viewChild<ElementRef<HTMLInputElement>>('galleryInput');
   private readonly cameraVideo = viewChild<ElementRef<HTMLVideoElement>>('cameraVideo');
   private readonly cameraCanvas = viewChild<ElementRef<HTMLCanvasElement>>('cameraCanvas');
   private stream: MediaStream | null = null;
@@ -190,16 +198,19 @@ export class BatchCaptureComponent implements OnDestroy {
     return UPLOAD_STATUS_LABEL[status];
   }
 
-  /** «Añadir fotos»: the camera when the device has one, otherwise the file picker. */
-  open(): void {
+  /** Opens the continuous camera when available, with a native capture input as fallback. */
+  openCamera(): void {
     if (this.disabled()) return;
-    if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function') void this.openCamera();
-    else this.openPicker();
+    if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+      this.openCameraPicker();
+      return;
+    }
+    void this.openCameraStream();
   }
 
   openPicker(): void {
     if (this.disabled()) return;
-    const input = this.photoInput()?.nativeElement;
+    const input = this.galleryInput()?.nativeElement;
     if (!input) return;
     input.value = '';
     input.click();
@@ -264,7 +275,7 @@ export class BatchCaptureComponent implements OnDestroy {
     this.stopStream();
   }
 
-  private async openCamera(): Promise<void> {
+  private async openCameraStream(): Promise<void> {
     this.overlayOpen.set(true);
     this.cameraError.set('');
     this.cameraLoading.set(true);
@@ -275,8 +286,15 @@ export class BatchCaptureComponent implements OnDestroy {
       this.overlayOpen.set(false);
       this.cameraLoading.set(false);
       this.notificationService.info('No se pudo abrir la cámara del dispositivo. Se abrirá el selector de archivos.');
-      this.openPicker();
+      this.openCameraPicker();
     }
+  }
+
+  private openCameraPicker(): void {
+    const input = this.cameraInput()?.nativeElement;
+    if (!input) return;
+    input.value = '';
+    input.click();
   }
 
   private attachStream(): void {

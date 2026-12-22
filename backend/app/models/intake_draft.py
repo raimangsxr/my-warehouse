@@ -15,6 +15,7 @@ class IntakeDraft(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     suggested_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    highlight_note: Mapped[str | None] = mapped_column(String(40), nullable=True)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)

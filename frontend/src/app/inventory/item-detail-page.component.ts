@@ -55,6 +55,7 @@ export const SWIPE_BACK_PX = 100;
           [isReprocessing]="reprocessing()"
           (favoriteToggle)="toggleFavorite(current)"
           (stockAdjust)="adjustStock(current, $event)"
+          (stockSet)="setStock(current, $event.target, $event.expected)"
           (medicationStockChanged)="refreshMedicationItem(current)"
           (move)="move(current)"
           (trash)="trash(current)"
@@ -161,6 +162,12 @@ export class ItemDetailPageComponent implements OnInit {
     }
     const updated = await this.itemActions.adjustStock(this.warehouseId, item, delta);
     if (updated) this.item.set(updated);
+  }
+
+  async setStock(item: Item, target: number, expected: number): Promise<void> {
+    if (!this.warehouseId) return;
+    const result = await this.itemActions.setStock(this.warehouseId, item, target, expected);
+    if (result) this.item.set(result.item);
   }
 
   refreshMedicationItem(item: Item): void {

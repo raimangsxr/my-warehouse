@@ -64,9 +64,33 @@ def assert_succeeded(result):
 
 def assert_item_search_schema(engine):
     with engine.connect() as connection:
+        inspector = inspect(connection)
+        stock_set_columns = {column["name"] for column in inspector.get_columns("stock_set_commands")}
+        assert {"item_id", "command_id", "expected_stock", "target_stock"} <= stock_set_columns
+        assert {
+            "uq_stock_set_commands_item_command",
+            "ck_stock_set_expected_range",
+            "ck_stock_set_target_range",
+        } <= {
+            constraint["name"]
+            for constraint in inspector.get_unique_constraints("stock_set_commands")
+            + inspector.get_check_constraints("stock_set_commands")
+        }
+        highlighted_note = next(
+            column for column in inspector.get_columns("items")
+            if column["name"] == "highlight_note"
+        )
+        assert highlighted_note["nullable"] is True
+        assert highlighted_note["type"].length == 40
+        draft_note = next(
+            column for column in inspector.get_columns("intake_drafts")
+            if column["name"] == "highlight_note"
+        )
+        assert draft_note["nullable"] is True
+        assert draft_note["type"].length == 40
+
         column = next(
-            column
-            for column in inspect(connection).get_columns("items")
+            column for column in inspector.get_columns("items")
             if column["name"] == "search_document"
         )
         assert column["nullable"] is True
@@ -219,6 +243,14 @@ def test_item_search_migration_backfills_and_invalidates_legacy_write(
         assert connection.execute(
             text("SELECT description FROM items WHERE id = 'item-1'")
         ).scalar_one() == "Cambio heredado"
+
+        connection.execute(
+            text("UPDATE items SET highlight_note = 'Caja azul' WHERE id = 'item-1'")
+        )
+        stale_document = connection.execute(
+            text("SELECT search_document FROM items WHERE id = 'item-1'")
+        ).scalar_one_or_none()
+        assert stale_document is None
 
     engine.dispose()
 

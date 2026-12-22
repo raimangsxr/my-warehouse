@@ -74,6 +74,22 @@ describe('ItemPhotoCaptureComponent', () => {
     expect(component.cancelRouterLink).toEqual(['/app/boxes', 'box-ctx']);
   });
 
+  it('opens distinct camera and gallery inputs, and only camera requests capture', async () => {
+    const fixture = await createComponent();
+    const cameraInput = fixture.nativeElement.querySelector('[data-testid="item-camera-input"]') as HTMLInputElement;
+    const galleryInput = fixture.nativeElement.querySelector('[data-testid="item-gallery-input"]') as HTMLInputElement;
+    const cameraClick = vi.spyOn(cameraInput, 'click').mockImplementation(() => undefined);
+    const galleryClick = vi.spyOn(galleryInput, 'click').mockImplementation(() => undefined);
+
+    fixture.componentInstance.openCamera();
+    fixture.componentInstance.openPicker();
+
+    expect(cameraClick).toHaveBeenCalledOnce();
+    expect(galleryClick).toHaveBeenCalledOnce();
+    expect(cameraInput.getAttribute('capture')).toBe('environment');
+    expect(galleryInput.hasAttribute('capture')).toBe(false);
+  });
+
   it('rejects invalid file type on selection', async () => {
     const fixture = await createComponent();
     const component = fixture.componentInstance;

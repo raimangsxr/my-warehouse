@@ -19,6 +19,7 @@ def build_search_document(
     description: str | None,
     aliases: list[str] | None,
     tags: list[str] | None,
+    highlight_note: str | None = None,
 ) -> str:
-    values = [name, description or "", *(aliases or []), *(tags or [])]
+    values = [name, description or "", highlight_note or "", *(aliases or []), *(tags or [])]
     return " ".join(normalize_search_text(value) for value in values if value)

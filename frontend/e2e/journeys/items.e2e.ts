@@ -13,6 +13,7 @@ test.describe('Formulario de artículo', () => {
     await page.getByRole('textbox', { name: 'Nombre' }).fill('Linterna');
     await chooseOption(page, 'Caja', /Garaje > Herramientas/);
     await page.getByRole('textbox', { name: 'Descripción' }).fill('Linterna frontal');
+    await page.getByRole('textbox', { name: 'Nota destacada' }).fill('Estante azul');
     await expect(page.getByRole('textbox', { name: /Ubicación física/ })).toHaveCount(0);
     const tags = page.getByRole('textbox', { name: 'Etiquetas' });
     await tags.fill('iluminación');
@@ -30,6 +31,7 @@ test.describe('Formulario de artículo', () => {
     expect(api.items.find((item) => item.name === 'Linterna')).toMatchObject({
       box_id: 'box-herramientas',
       description: 'Linterna frontal',
+      highlight_note: 'Estante azul',
       tags: ['iluminación', 'camping'],
       aliases: ['frontal'],
     });
@@ -41,7 +43,7 @@ test.describe('Formulario de artículo', () => {
     await page.getByRole('textbox', { name: 'Nombre' }).fill('Artículo sin ubicación');
     await chooseOption(page, 'Caja', /Garaje > Herramientas/);
     await page.getByRole('textbox', { name: 'Descripción' }).fill('Prueba de detalle responsive');
-    await expect(page.locator('.mw-form__fields > mat-form-field')).toHaveCount(3);
+    await expect(page.locator('.mw-form__fields > mat-form-field')).toHaveCount(4);
     await page.locator('input.mw-photo__file').setInputFiles(PHOTO);
     await expect(page.getByRole('img', { name: 'Foto de Artículo sin ubicación' })).toBeVisible();
     await expect(page.getByRole('textbox', { name: /Ubicación física/ })).toHaveCount(0);
@@ -60,7 +62,7 @@ test.describe('Formulario de artículo', () => {
     await firstDetail.getByRole('link', { name: 'Editar' }).click();
     await expect(page).toHaveURL(new RegExp(`/app/items/${created.id}$`));
     await expect(page.getByRole('textbox', { name: /Ubicación física/ })).toHaveCount(0);
-    await expect(page.locator('.mw-form__fields > mat-form-field')).toHaveCount(3);
+    await expect(page.locator('.mw-form__fields > mat-form-field')).toHaveCount(4);
     await page.getByRole('textbox', { name: 'Nombre' }).fill('Artículo editado');
     await page.getByRole('textbox', { name: 'Descripción' }).fill('Detalle actualizado sin campo de ubicación');
     await page.getByRole('button', { name: 'Guardar' }).click();
@@ -98,6 +100,57 @@ test.describe('Formulario de artículo', () => {
       await page.getByRole('button', { name: 'Volver a la lista' }).click();
       await expect(page).toHaveURL(/\/app\/home$/);
     }
+  });
+
+  test('crear, editar, borrar y mostrar una nota destacada en tarjeta, vista rápida y detalle', async ({ page, api }, testInfo) => {
+    const note = 'Caja azul en balda superior del armario';
+    await visit(page, testInfo, '/app/items/item-sarten', 'Editar artículo');
+    await page.getByRole('textbox', { name: 'Nota destacada' }).fill(note);
+    await page.getByRole('button', { name: 'Guardar' }).click();
+    await expectToast(page, 'Artículo actualizado correctamente');
+    expect(api.items.find((item) => item.id === 'item-sarten')?.highlight_note).toBe(note);
+
+    await visit(page, testInfo, '/app/home', 'Sartén 28 cm');
+    const itemSurface = page.locator('app-item-row, app-item-card').filter({ hasText: 'Sartén 28 cm' }).first();
+    const inlineOrOverlay = itemSurface.locator('mw-item-highlight-note .mw-highlight-note');
+    await expect(inlineOrOverlay).toHaveText(note);
+    await expect(inlineOrOverlay).toHaveAttribute('title', note);
+    if (testInfo.project.name === 'desktop') {
+      expect(await inlineOrOverlay.evaluate((element) => getComputedStyle(element).textOverflow)).toBe('ellipsis');
+      await expect(inlineOrOverlay).toHaveClass(/mw-highlight-note--overlay/);
+    } else {
+      await expect(inlineOrOverlay).not.toHaveClass(/mw-highlight-note--overlay/);
+    }
+    await expectNoHorizontalOverflow(page, testInfo, 'highlight note on inventory surface');
+
+    await itemSurface.getByRole('button', { name: 'Foto de Sartén 28 cm' }).click();
+    const preview = page.getByLabel('Detalle de Sartén 28 cm').first();
+    const previewNote = preview.locator('mw-item-highlight-note .mw-highlight-note');
+    await expect(previewNote).toHaveText(note);
+    await expect(previewNote).toHaveAttribute('aria-label', `Nota destacada: ${note}`);
+    await expect(previewNote).toHaveClass(/mw-highlight-note--overlay/);
+    await expectNoHorizontalOverflow(page, testInfo, 'highlight note in quick view');
+    if (testInfo.project.name === 'desktop') {
+      await page.keyboard.press('Escape');
+      await page.mouse.move(1, 1);
+    } else {
+      await preview.getByRole('button', { name: 'Cerrar detalle de Sartén 28 cm' }).click();
+    }
+    await expect(page.getByLabel('Detalle de Sartén 28 cm')).toHaveCount(0);
+
+    const detail = await openItem(page, testInfo, 'Sartén 28 cm');
+    const detailNote = detail.locator('mw-item-highlight-note .mw-highlight-note');
+    await expect(detailNote).toHaveText(note);
+    await expect(detailNote).toHaveAttribute('title', note);
+    await expect(detailNote).toHaveClass(/mw-highlight-note--overlay/);
+    await expectNoHorizontalOverflow(page, testInfo, 'highlight note in item detail');
+    await detail.getByRole('link', { name: 'Editar' }).click();
+    await page.getByRole('textbox', { name: 'Nota destacada' }).fill('');
+    await page.getByRole('button', { name: 'Guardar' }).click();
+    await expectToast(page, 'Artículo actualizado correctamente');
+    expect(api.items.find((item) => item.id === 'item-sarten')?.highlight_note).toBeNull();
+    await visit(page, testInfo, '/app/home', 'Sartén 28 cm');
+    await expect(page.locator('mw-item-highlight-note')).toHaveCount(0);
   });
 
   test('crear una caja desde el selector de tipo', async ({ page, api }, testInfo) => {
@@ -189,7 +242,8 @@ test.describe('Formulario de artículo', () => {
   test('un borrador de foto rellena el formulario con la confianza de la IA', async ({ page, api }, testInfo) => {
     void api;
     await visit(page, testInfo, '/app/items/from-photo', 'Añadir artículo por foto');
-    await page.locator('input[type="file"]').setInputFiles(PHOTO);
+    await page.getByRole('button', { name: 'Elegir de galería' }).click();
+    await page.locator('[data-testid="item-gallery-input"]').setInputFiles(PHOTO);
     await page.getByRole('button', { name: 'Analizar foto' }).click();
     await expect(page).toHaveURL(/\/app\/items\/new/);
     await expect(page.getByRole('textbox', { name: 'Nombre' })).toHaveValue('Linterna LED');
@@ -199,10 +253,22 @@ test.describe('Formulario de artículo', () => {
     await expectNoHorizontalOverflow(page, testInfo);
   });
 
+  test('Hacer foto en el alta individual conserva el flujo de análisis', async ({ page }, testInfo) => {
+    await visit(page, testInfo, '/app/items/from-photo', 'Añadir artículo por foto');
+    await page.getByRole('button', { name: 'Hacer foto' }).click();
+    await page.locator('[data-testid="item-camera-input"]').setInputFiles(PHOTO);
+    await page.getByRole('button', { name: 'Analizar foto' }).click();
+    await expect(page).toHaveURL(/\/app\/items\/new/);
+    await expect(page.getByRole('textbox', { name: 'Nombre' })).toHaveValue('Linterna LED');
+    await expect(page.getByRole('img', { name: 'Foto de Linterna LED' })).toBeVisible();
+    await expectNoHorizontalOverflow(page, testInfo);
+  });
+
   test('si la IA falla, el alta se abre solo con la foto', async ({ page, api }, testInfo) => {
     api.fail('POST', /\/items\/draft-from-photo$/, 502, 'LLM unavailable');
     await visit(page, testInfo, '/app/items/from-photo?boxId=box-cocina&lockBox=1', 'Añadir artículo por foto');
-    await page.locator('input[type="file"]').setInputFiles(PHOTO);
+    await page.getByRole('button', { name: 'Elegir de galería' }).click();
+    await page.locator('[data-testid="item-gallery-input"]').setInputFiles(PHOTO);
     await page.getByRole('button', { name: 'Analizar foto' }).click();
     await expect(page).toHaveURL(/\/app\/items\/new\?boxId=box-cocina&lockBox=1/);
     await expect(page.getByRole('textbox', { name: 'Nombre' })).toHaveValue('');
@@ -213,7 +279,7 @@ test.describe('Formulario de artículo', () => {
   test('un archivo que no es imagen se rechaza en línea', async ({ page, api }, testInfo) => {
     void api;
     await visit(page, testInfo, '/app/items/from-photo', 'Añadir artículo por foto');
-    await page.locator('input[type="file"]').setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') });
+    await page.locator('[data-testid="item-gallery-input"]').setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') });
     await expect(page.getByText(/formato|imagen|tipo de archivo/i).first()).toBeVisible();
   });
 

@@ -323,7 +323,7 @@ export class SyncService {
     const commandsToRemove = queued
       .filter((command) => {
         const type = command.type.trim().toLowerCase();
-        if (!type.startsWith('item.') && type !== 'stock.adjust') return false;
+        if (!type.startsWith('item.') && type !== 'stock.adjust' && type !== 'stock.set') return false;
         const payloadId = command.payload['id'];
         const itemId = command.entity_id ?? (typeof payloadId === 'string' ? payloadId : null);
         return itemId !== null && purgedItemIds.has(itemId);

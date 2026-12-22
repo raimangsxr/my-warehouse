@@ -171,6 +171,7 @@ function plural(count: number, one: string, many: string): string {
                     (selectionToggle)="toggleSelected(item.id)"
                     (favoriteToggle)="toggleFavorite(item, true)"
                     (stockAdjust)="adjustStock(item, $event)"
+                    (stockSet)="setStock(item, $event.target, $event.expected)"
                     (move)="moveItems([item])"
                     (trash)="trashItems([item])"
                     (longPress)="startSelection(item.id)"
@@ -194,6 +195,7 @@ function plural(count: number, one: string, many: string): string {
               (selectionToggle)="toggleSelected($event)"
               (favoriteToggle)="toggleFavorite($event)"
               (stockAdjust)="adjustStock($event.item, $event.delta)"
+              (stockSet)="setStock($event.item, $event.target, $event.expected)"
               (reprocess)="reprocessTags($event)"
               (deleteItem)="trashItems([$event])"
               (avatarMouseEnter)="preview.onPhotoEnter($event.item, $event.event)"
@@ -217,6 +219,7 @@ function plural(count: number, one: string, many: string): string {
                   (selectionToggle)="toggleSelected(item.id)"
                   (favoriteToggle)="toggleFavorite(item)"
                   (stockAdjust)="adjustStock(item, $event)"
+                  (stockSet)="setStock(item, $event.target, $event.expected)"
                   (reprocess)="reprocessTags(item)"
                   (deleteItem)="trashItems([item])"
                   (avatarMouseEnter)="preview.onPhotoEnter(item, $event)"
@@ -243,6 +246,7 @@ function plural(count: number, one: string, many: string): string {
                 (closed)="closePanel()"
                 (favoriteToggle)="toggleFavorite(item)"
                 (stockAdjust)="adjustStock(item, $event)"
+                (stockSet)="setStock(item, $event.target, $event.expected)"
                 (medicationStockChanged)="reload()"
                 (move)="moveItems([item])"
                 (trash)="trashItems([item])"
@@ -679,6 +683,12 @@ export class HomeComponent implements OnInit {
     }
     const updated = await this.itemActions.adjustStock(this.selectedWarehouseId, item, delta);
     if (updated) this.upsertItem(updated);
+  }
+
+  async setStock(item: Item, target: number, expected: number): Promise<void> {
+    if (!this.selectedWarehouseId) return;
+    const result = await this.itemActions.setStock(this.selectedWarehouseId, item, target, expected);
+    if (result) this.upsertItem(result.item);
   }
 
   /** Asks for a box and moves the items there. Resolves to true when they moved. */

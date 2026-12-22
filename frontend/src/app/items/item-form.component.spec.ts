@@ -75,7 +75,8 @@ describe('ItemFormComponent', () => {
       boxPhysicalLocation: 'Drawer 3',
       photoUrl: '',
       tags: [],
-      aliases: []
+      aliases: [],
+      highlightNote: ''
     });
     component.save();
 
@@ -131,7 +132,8 @@ describe('ItemFormComponent', () => {
       boxPhysicalLocation: '',
       photoUrl: '',
       tags: ['tools'],
-      aliases: []
+      aliases: [],
+      highlightNote: 'Top shelf'
     });
     expect(fixture.nativeElement.textContent).not.toContain('Ubicación física');
     component.save();
@@ -141,7 +143,8 @@ describe('ItemFormComponent', () => {
     expect(req.request.body).toMatchObject({
       box_id: 'box-test',
       name: 'New hammer',
-      tags: ['tools']
+      tags: ['tools'],
+      highlight_note: 'Top shelf'
     });
     expect(req.request.body.medication_box).toBeUndefined();
     expect(req.request.body.physical_location).toBeUndefined();
@@ -154,7 +157,7 @@ describe('ItemFormComponent', () => {
   it('requires and submits the first physical box when creating a medication item', async () => {
     const fixture = await createForm({}, {}, [boxNode('med-root', 'Botiquín', 'medication')]);
     const component = fixture.componentInstance;
-    component.form.patchValue({ name: 'Analgésico', boxId: 'med-root' });
+    component.form.patchValue({ name: 'Analgésico', boxId: 'med-root', highlightNote: 'Armario azul' });
     fixture.detectChanges();
 
     expect(component.requiresInitialMedicationBox).toBe(true);
@@ -177,6 +180,7 @@ describe('ItemFormComponent', () => {
     expect(req.request.body).toMatchObject({
       box_id: 'med-root',
       name: 'Analgésico',
+      highlight_note: 'Armario azul',
       medication_box: {
         expiry_month: 9,
         expiry_year: 2028,

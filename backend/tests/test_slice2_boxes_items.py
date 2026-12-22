@@ -345,4 +345,4 @@ def test_box_recursive_items_include_home_payload(client):
         headers=headers,
     )
     assert description_only.status_code == 200
-    assert description_only.json() == []
+    assert [candidate["id"] for candidate in description_only.json()] == [item["id"]]

@@ -2,7 +2,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.item import normalize_highlight_note
 
 
 class IntakeDraftStatus(str, Enum):
@@ -60,11 +62,17 @@ class IntakeBatchCommitRequest(BaseModel):
 class IntakeDraftUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=1000)
+    highlight_note: str | None = Field(default=None, max_length=40)
     tags: list[str] | None = None
     aliases: list[str] | None = None
     quantity: int | None = Field(default=None, ge=1, le=9999)
     medication_boxes: list[IntakeDraftMedicationBoxInput] | None = Field(default=None, max_length=9999)
     status: IntakeDraftStatus | None = None
+
+    @field_validator("highlight_note", mode="before")
+    @classmethod
+    def clean_highlight_note(cls, value: object) -> str | None:
+        return normalize_highlight_note(value)
 
 
 class IntakeDraftReprocessRequest(BaseModel):
@@ -82,6 +90,7 @@ class IntakeDraftResponse(BaseModel):
     position: int
     name: str | None
     description: str | None
+    highlight_note: str | None
     tags: list[str]
     aliases: list[str]
     confidence: float = Field(ge=0.0, le=1.0)

@@ -193,6 +193,7 @@ def _serialize_draft(draft: IntakeDraft, *, resolved_quantity: int | None = None
         position=draft.position,
         name=draft.name,
         description=draft.description,
+        highlight_note=draft.highlight_note,
         tags=draft.tags or [],
         aliases=draft.aliases or [],
         confidence=float(draft.confidence or 0.0),
@@ -773,6 +774,8 @@ def update_draft(
         draft.name = payload.name.strip()[:160] if payload.name else None
     if "description" in changed_fields:
         draft.description = " ".join((payload.description or "").strip().split())[:1000] or None
+    if "highlight_note" in changed_fields and draft.status != IntakeDraftStatus.committed.value:
+        draft.highlight_note = payload.highlight_note
     if "tags" in changed_fields:
         draft.tags = _sanitize_list(payload.tags, max_count=10)
     if "aliases" in changed_fields:
@@ -1053,6 +1056,7 @@ def commit_batch(
                 box_id=batch.target_box_id,
                 name=name,
                 description=(draft.description or None),
+                highlight_note=draft.highlight_note,
                 photo_url=item_photo_url,
                 tags=draft.tags or [],
                 aliases=draft.aliases or [],
@@ -1067,7 +1071,12 @@ def commit_batch(
                 entity_id=item.id,
                 action="create",
                 entity_version=item.version,
-                payload={"name": item.name, "box_id": item.box_id, "box_kind": batch.target_box.kind},
+                payload={
+                    "name": item.name,
+                    "box_id": item.box_id,
+                    "box_kind": batch.target_box.kind,
+                    "highlight_note": item.highlight_note,
+                },
             )
 
             if medication_target:

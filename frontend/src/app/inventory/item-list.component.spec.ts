@@ -70,15 +70,20 @@ describe('ItemListComponent', () => {
     expect(fixture.componentInstance.pathIdsFor(item)).toEqual(['box-1', 'box-2']);
   });
 
-  it('gives a contributor both stock buttons in the list view', async () => {
-    const fixture = await createList(undefined, { canReprocess: false });
+  it('gives normal items direct stock editing in the list view', async () => {
+    const fixture = await createList(testItem({ id: 'item-1', name: 'Martillo', box_path: ['Root', 'Shelf'], stock: 1 }), { canReprocess: false });
     const spy = vi.fn();
-    fixture.componentInstance.stockAdjust.subscribe(spy);
-    const minus = fixture.nativeElement.querySelector('[aria-label="Restar una unidad de Martillo"]') as HTMLButtonElement;
-    expect(minus).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('[aria-label="Sumar una unidad a Martillo"]')).toBeTruthy();
-    minus.click();
-    expect(spy).toHaveBeenCalledWith({ item: fixture.componentInstance.items()[0], delta: -1 });
+    fixture.componentInstance.stockSet.subscribe(spy);
+    const trigger = fixture.nativeElement.querySelector('[aria-label="Stock: 1, editar"]') as HTMLButtonElement;
+    expect(trigger).toBeTruthy();
+    trigger.click();
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('.mq__input') as HTMLInputElement;
+    input.value = '5';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('button[type="submit"]') as HTMLButtonElement).click();
+    expect(spy).toHaveBeenCalledWith({ item: fixture.componentInstance.items()[0], target: 5, expected: 1 });
   });
 
   it('opens the item from its name when openable', async () => {

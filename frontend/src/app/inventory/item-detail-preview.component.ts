@@ -5,11 +5,12 @@ import { MatIconModule } from '@angular/material/icon';
 
 import { PrivateMediaDirective } from '../core/private-media.directive';
 import { Item } from '../services/item.service';
+import { ItemHighlightNoteComponent } from './item-highlight-note.component';
 
 @Component({
   selector: 'app-item-detail-preview',
   standalone: true,
-  imports: [CommonModule, PrivateMediaDirective, MatButtonModule, MatIconModule],
+  imports: [CommonModule, PrivateMediaDirective, MatButtonModule, MatIconModule, ItemHighlightNoteComponent],
   template: `
     <section
       class="item-detail-preview"
@@ -17,15 +18,18 @@ import { Item } from '../services/item.service';
       [attr.aria-modal]="isModal ? 'true' : null"
       [attr.aria-label]="'Detalle de ' + item.name"
     >
-      <img
-        *ngIf="item.photo_url"
-        class="item-detail-photo"
-        [privateMedia]="item.photo_url"
-        [alt]="'Foto de ' + item.name"
-      />
+      <div *ngIf="item.photo_url" class="item-detail-photo-wrap">
+        <img
+          class="item-detail-photo"
+          [privateMedia]="item.photo_url"
+          [alt]="'Foto de ' + item.name"
+        />
+        <mw-item-highlight-note *ngIf="item.highlight_note" [note]="item.highlight_note" variant="overlay" />
+      </div>
 
       <div class="item-detail-content">
         <h2 class="item-detail-name">{{ item.name }}</h2>
+        <mw-item-highlight-note *ngIf="item.highlight_note && !item.photo_url" [note]="item.highlight_note" />
         <p class="item-detail-description" *ngIf="item.description">{{ item.description }}</p>
 
         <p class="item-detail-field item-detail-stock">
@@ -78,6 +82,7 @@ import { Item } from '../services/item.service';
       }
 
       .item-detail-preview {
+        position: relative;
         display: flex;
         flex-direction: column;
         gap: 10px;
@@ -86,11 +91,16 @@ import { Item } from '../services/item.service';
         min-height: 0;
       }
 
+      .item-detail-photo-wrap {
+        position: relative;
+        min-width: 0;
+        flex: 0 0 auto;
+      }
+
       .item-detail-photo {
         display: block;
         width: 100%;
         max-height: min(220px, 35vh);
-        flex: 0 0 auto;
         border-radius: 10px;
         background: var(--mw-color-surface-muted);
         object-fit: contain;

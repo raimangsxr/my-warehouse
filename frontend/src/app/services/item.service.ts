@@ -10,6 +10,7 @@ export interface Item {
   box_id: string;
   name: string;
   description: string | null;
+  highlight_note: string | null;
   photo_url: string | null;
   tags: string[];
   aliases: string[];
@@ -100,6 +101,7 @@ export class ItemService {
       box_id: string;
       name: string;
       description?: string | null;
+      highlight_note?: string | null;
       photo_url?: string | null;
       tags?: string[];
       aliases?: string[];
@@ -134,6 +136,7 @@ export class ItemService {
       box_id?: string;
       name?: string;
       description?: string | null;
+      highlight_note?: string | null;
       photo_url?: string | null;
       tags?: string[];
       aliases?: string[];
@@ -171,6 +174,20 @@ export class ItemService {
       delta,
       command_id: commandId,
       note
+    });
+  }
+
+  setStock(
+    warehouseId: string,
+    itemId: string,
+    targetStock: number,
+    expectedStock: number,
+    commandId: string
+  ): Observable<Item> {
+    return this.http.post<Item>(`${environment.apiBaseUrl}/warehouses/${warehouseId}/items/${itemId}/stock/set`, {
+      target_stock: targetStock,
+      expected_stock: expectedStock,
+      command_id: commandId,
     });
   }
 

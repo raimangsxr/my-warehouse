@@ -59,6 +59,7 @@ export interface IntakeDraft {
   position: number;
   name: string | null;
   description: string | null;
+  highlight_note: string | null;
   tags: string[];
   aliases: string[];
   confidence: number;
@@ -150,6 +151,7 @@ export class IntakeService {
     payload: {
       name?: string | null;
       description?: string | null;
+      highlight_note?: string | null;
       tags?: string[];
       aliases?: string[];
       quantity?: number;
